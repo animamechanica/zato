@@ -1,0 +1,15 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: stt-quality-adapter
+version: example-not-certified
+management:
+  mode: native
+  health_path: /zato/v1/health
+  status_path: /zato/v1/status
+operations:
+- id: audio.transcribe
+  profile: openai.transcription.v1
+  method: POST
+  path: /v1/audio/transcriptions
+  request: multipart
+  response: json

@@ -1,0 +1,16 @@
+{
+  "api_version": "zato.status/v1alpha1",
+  "app_id": "image-adapter",
+  "status": "ready",
+  "observed_at": "2026-09-26T12:00:00Z",
+  "offerings": [
+    {
+      "model": "demo/image@r1",
+      "operation": "image.generate",
+      "status": "ready",
+      "inflight": 0,
+      "capacity": 1
+    }
+  ],
+  "fixture_only": true
+}

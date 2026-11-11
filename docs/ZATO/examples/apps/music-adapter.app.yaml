@@ -1,0 +1,15 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: music-adapter
+version: example-not-certified
+management:
+  mode: native
+  health_path: /zato/v1/health
+  status_path: /zato/v1/status
+operations:
+- id: music.generate
+  profile: zato.music-job.v1
+  method: POST
+  path: /api/v1/music/generations
+  request: json
+  response: native-job

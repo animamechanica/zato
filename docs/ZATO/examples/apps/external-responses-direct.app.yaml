@@ -1,0 +1,14 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: external-responses-direct
+version: example-not-certified
+management:
+  mode: external
+  health_path: /v1/models
+operations:
+- id: llm.responses
+  profile: openai.responses.stateless.v1
+  method: POST
+  path: /v1/responses
+  request: json
+  response: json-or-sse

@@ -1,0 +1,15 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: speaker-adapter
+version: example-not-certified
+management:
+  mode: native
+  health_path: /zato/v1/health
+  status_path: /zato/v1/status
+operations:
+- id: audio.embed.speaker
+  profile: zato.speaker-embeddings.v1
+  method: POST
+  path: /api/v1/audio/embeddings
+  request: multipart
+  response: json

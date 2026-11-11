@@ -1,0 +1,14 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: embedding-direct
+version: example-not-certified
+management:
+  mode: external
+  health_path: /health
+operations:
+- id: text.embed
+  profile: openai.embeddings.v1
+  method: POST
+  path: /v1/embeddings
+  request: json
+  response: json

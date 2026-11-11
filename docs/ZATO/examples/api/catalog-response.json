@@ -1,0 +1,43 @@
+{
+  "object": "catalog",
+  "revision": "example-only",
+  "models": [
+    {
+      "id": "demo/chat-small@r1-q4",
+      "aliases": [
+        "chat/default"
+      ],
+      "operations": [
+        "llm.chat",
+        "llm.responses"
+      ],
+      "providers": [
+        "home",
+        "private-lab"
+      ],
+      "offerings": [
+        {
+          "provider": "home",
+          "profile": "openai.chat.v1",
+          "features": [
+            "sse",
+            "tools"
+          ],
+          "status": "ready",
+          "status_source": "fixture"
+        },
+        {
+          "provider": "private-lab",
+          "profile": "openai.chat.v1",
+          "features": [
+            "sse",
+            "tools",
+            "json_schema"
+          ],
+          "status": "ready",
+          "status_source": "fixture"
+        }
+      ]
+    }
+  ]
+}

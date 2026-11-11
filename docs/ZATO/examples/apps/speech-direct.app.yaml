@@ -1,0 +1,20 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: speech-direct
+version: example-not-certified
+management:
+  mode: external
+  health_path: /health
+operations:
+- id: audio.transcribe
+  profile: openai.transcription.v1
+  method: POST
+  path: /v1/audio/transcriptions
+  request: multipart
+  response: json
+- id: audio.speak
+  profile: openai.speech.v1
+  method: POST
+  path: /v1/audio/speech
+  request: json
+  response: binary

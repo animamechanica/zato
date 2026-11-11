@@ -1,0 +1,484 @@
+api_version: zato.registry/v1alpha1
+fixture_only: true
+providers:
+- id: home
+  label: Owned private servers
+  data_policy: private
+  processing_chain_private: true
+- id: private-lab
+  label: Other approved private servers
+  data_policy: private
+  processing_chain_private: true
+- id: neuraldeep
+  label: External provider — operator verification required
+  data_policy: external
+  processing_chain_private: false
+models:
+- id: demo/chat-small@r1-q4
+  revision: demo-weights-r1-q4
+  operations:
+  - llm.chat
+  - llm.responses
+  output_fingerprint: null
+- id: demo/stt@r1
+  revision: demo-stt-r1
+  operations:
+  - audio.transcribe
+  output_fingerprint: null
+- id: demo/stt-quality@r2
+  revision: demo-stt-r2
+  operations:
+  - audio.transcribe
+  output_fingerprint: null
+- id: demo/tts@r1
+  revision: demo-tts-r1
+  operations:
+  - audio.speak
+  output_fingerprint: null
+- id: demo/text-embed@r1
+  revision: demo-embed-r1
+  operations:
+  - text.embed
+  output_fingerprint: demo-text-space-r1
+- id: demo/speaker-embed@r1
+  revision: demo-speaker-r1
+  operations:
+  - audio.embed.speaker
+  output_fingerprint: demo-speaker-space-r1
+- id: demo/decision@r1
+  revision: demo-decision-r1
+  operations:
+  - decision.evaluate
+  output_fingerprint: demo-scoring-r1
+- id: demo/image@r1
+  revision: demo-image-r1
+  operations:
+  - image.generate
+  - image.edit
+  output_fingerprint: null
+- id: demo/music@r1
+  revision: demo-music-r1
+  operations:
+  - music.generate
+  output_fingerprint: null
+- id: demo/external-responses@r1
+  revision: operator-must-verify
+  operations:
+  - llm.responses
+  output_fingerprint: null
+aliases:
+  chat/default: demo/chat-small@r1-q4
+  stt/default: demo/stt@r1
+  stt/quality: demo/stt-quality@r2
+  tts/default: demo/tts@r1
+  embed/text-r1: demo/text-embed@r1
+  embed/speaker-r1: demo/speaker-embed@r1
+  decisions/default: demo/decision@r1
+  images/default: demo/image@r1
+  music/default: demo/music@r1
+  responses/external: demo/external-responses@r1
+deployments:
+- id: home-ollama-01
+  provider: home
+  app: ollama-direct
+  base_url: https://host-a.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/home-app
+  enabled: true
+  observed_state: ready
+  capacity_group: home-shared
+  offerings:
+  - id: home-ollama-01.chat
+    model: demo/chat-small@r1-q4
+    operation: llm.chat
+    profile: openai.chat.v1
+    upstream_model: local-chat
+    parameters:
+    - messages
+    - stream
+    - temperature
+    - max_tokens
+    - tools
+    - tool_choice
+    - response_format
+    features:
+    - sse
+    - tools
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+  - id: home-ollama-01.responses
+    model: demo/chat-small@r1-q4
+    operation: llm.responses
+    profile: openai.responses.stateless.v1
+    upstream_model: local-chat
+    parameters:
+    - input
+    - instructions
+    - stream
+    - store
+    features:
+    - sse
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+- id: private-vllm-01
+  provider: private-lab
+  app: vllm-direct
+  base_url: https://host-b.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/private-app
+  enabled: true
+  observed_state: ready
+  capacity_group: lab-llm
+  offerings:
+  - id: private-vllm-01.chat
+    model: demo/chat-small@r1-q4
+    operation: llm.chat
+    profile: openai.chat.v1
+    upstream_model: served-chat
+    parameters:
+    - messages
+    - stream
+    - temperature
+    - max_tokens
+    - tools
+    - tool_choice
+    - response_format
+    features:
+    - sse
+    - tools
+    - json_schema
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+- id: home-stt-01
+  provider: home
+  app: speech-direct
+  base_url: https://speech-a.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/speech-a
+  enabled: true
+  observed_state: ready
+  capacity_group: speech-a
+  offerings:
+  - id: home-stt-01.transcribe
+    model: demo/stt@r1
+    operation: audio.transcribe
+    profile: openai.transcription.v1
+    upstream_model: stt-base
+    parameters:
+    - file
+    - language
+    - response_format
+    features:
+    - segments
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 268435456
+      max_inflight: 4
+    approved: true
+  - id: home-stt-01.tts
+    model: demo/tts@r1
+    operation: audio.speak
+    profile: openai.speech.v1
+    upstream_model: tts-local
+    parameters:
+    - input
+    - voice
+    - response_format
+    features:
+    - wav
+    - mp3
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+- id: private-stt-02
+  provider: private-lab
+  app: speech-direct
+  base_url: https://speech-b.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/speech-b
+  enabled: true
+  observed_state: ready
+  capacity_group: speech-b
+  offerings:
+  - id: private-stt-02.transcribe
+    model: demo/stt@r1
+    operation: audio.transcribe
+    profile: openai.transcription.v1
+    upstream_model: stt-other-name
+    parameters:
+    - file
+    - language
+    - response_format
+    features:
+    - segments
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 268435456
+      max_inflight: 4
+    approved: true
+- id: private-stt-quality
+  provider: private-lab
+  app: stt-quality-adapter
+  base_url: https://quality.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/quality
+  enabled: true
+  observed_state: ready
+  capacity_group: speech-quality
+  offerings:
+  - id: private-stt-quality.quality
+    model: demo/stt-quality@r2
+    operation: audio.transcribe
+    profile: openai.transcription.v1
+    upstream_model: quality-pipeline
+    parameters:
+    - file
+    - language
+    - response_format
+    features:
+    - segments
+    - diarization
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 268435456
+      max_inflight: 4
+    approved: true
+- id: home-embed
+  provider: home
+  app: embedding-direct
+  base_url: https://embed-a.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/embed-a
+  enabled: true
+  observed_state: ready
+  capacity_group: embed-a
+  offerings:
+  - id: home-embed.embed
+    model: demo/text-embed@r1
+    operation: text.embed
+    profile: openai.embeddings.v1
+    upstream_model: text-space
+    parameters:
+    - input
+    - encoding_format
+    features:
+    - float
+    output_fingerprint: demo-text-space-r1
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+- id: private-embed
+  provider: private-lab
+  app: embedding-direct
+  base_url: https://embed-b.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/embed-b
+  enabled: true
+  observed_state: ready
+  capacity_group: embed-b
+  offerings:
+  - id: private-embed.embed
+    model: demo/text-embed@r1
+    operation: text.embed
+    profile: openai.embeddings.v1
+    upstream_model: same-text-space
+    parameters:
+    - input
+    - encoding_format
+    features:
+    - float
+    output_fingerprint: demo-text-space-r1
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+- id: home-speaker
+  provider: home
+  app: speaker-adapter
+  base_url: https://speaker.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/speaker
+  enabled: true
+  observed_state: ready
+  capacity_group: speaker
+  offerings:
+  - id: home-speaker.speaker
+    model: demo/speaker-embed@r1
+    operation: audio.embed.speaker
+    profile: zato.speaker-embeddings.v1
+    upstream_model: speaker-space
+    parameters:
+    - file
+    features:
+    - float
+    output_fingerprint: demo-speaker-space-r1
+    limits:
+      max_input_bytes: 67108864
+      max_inflight: 4
+    approved: true
+- id: home-decisions
+  provider: home
+  app: decision-adapter
+  base_url: https://decisions.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/decisions
+  enabled: true
+  observed_state: ready
+  capacity_group: decision
+  offerings:
+  - id: home-decisions.typed
+    model: demo/decision@r1
+    operation: decision.evaluate
+    profile: typesafe.evaluate.v1
+    upstream_model: decision-local
+    parameters:
+    - state
+    - questions
+    features:
+    - choice
+    - noul
+    - score
+    output_fingerprint: demo-scoring-r1
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+  - id: home-decisions.native
+    model: demo/decision@r1
+    operation: decision.evaluate
+    profile: zato.decisions.v1
+    upstream_model: decision-local
+    parameters:
+    - state
+    - questions
+    features:
+    - choice
+    - noul
+    - score
+    - native_scores
+    output_fingerprint: demo-scoring-r1
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+- id: private-images
+  provider: private-lab
+  app: image-adapter
+  base_url: https://images.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/images
+  enabled: true
+  observed_state: ready
+  capacity_group: media
+  offerings:
+  - id: private-images.generate
+    model: demo/image@r1
+    operation: image.generate
+    profile: openai.images.v1
+    upstream_model: approved-workflow
+    parameters:
+    - prompt
+    - size
+    - n
+    - response_format
+    features:
+    - base64
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+  - id: private-images.edit
+    model: demo/image@r1
+    operation: image.edit
+    profile: openai.images-edit.v1
+    upstream_model: approved-edit-workflow
+    parameters:
+    - image
+    - mask
+    - prompt
+    - size
+    features:
+    - mask
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 268435456
+      max_inflight: 4
+    approved: true
+- id: private-music
+  provider: private-lab
+  app: music-adapter
+  base_url: https://music.zato.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/music
+  enabled: true
+  observed_state: ready
+  capacity_group: music
+  offerings:
+  - id: private-music.generate
+    model: demo/music@r1
+    operation: music.generate
+    profile: zato.music-job.v1
+    upstream_model: music-pipeline
+    parameters:
+    - prompt
+    - duration
+    - lyrics
+    features:
+    - durable_jobs
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true
+- id: neuraldeep-responses
+  provider: neuraldeep
+  app: external-responses-direct
+  base_url: https://replace-with-approved-provider.example
+  auth:
+    mode: file
+    ref: file:/run/secrets/neuraldeep
+  enabled: true
+  observed_state: ready
+  capacity_group: external
+  offerings:
+  - id: neuraldeep-responses.responses
+    model: demo/external-responses@r1
+    operation: llm.responses
+    profile: openai.responses.stateless.v1
+    upstream_model: REPLACE_WITH_PROVIDER_MODEL
+    parameters:
+    - input
+    - instructions
+    - stream
+    - store
+    features:
+    - sse
+    output_fingerprint: null
+    limits:
+      max_input_bytes: 8388608
+      max_inflight: 4
+    approved: true

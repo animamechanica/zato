@@ -1,0 +1,26 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: vllm-direct
+version: example-not-certified
+management:
+  mode: external
+  health_path: /health
+operations:
+- id: llm.chat
+  profile: openai.chat.v1
+  method: POST
+  path: /v1/chat/completions
+  request: json
+  response: json-or-sse
+- id: llm.responses
+  profile: openai.responses.stateless.v1
+  method: POST
+  path: /v1/responses
+  request: json
+  response: json-or-sse
+- id: text.embed
+  profile: openai.embeddings.v1
+  method: POST
+  path: /v1/embeddings
+  request: json
+  response: json

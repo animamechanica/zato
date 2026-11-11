@@ -1,0 +1,21 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: decision-adapter
+version: example-not-certified
+management:
+  mode: native
+  health_path: /zato/v1/health
+  status_path: /zato/v1/status
+operations:
+- id: decision.evaluate
+  profile: typesafe.evaluate.v1
+  method: POST
+  path: /v1/systemone
+  request: json
+  response: json
+- id: decision.evaluate
+  profile: zato.decisions.v1
+  method: POST
+  path: /api/v1/decisions
+  request: json
+  response: json

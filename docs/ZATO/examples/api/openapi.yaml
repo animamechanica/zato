@@ -1,0 +1,111 @@
+openapi: 3.1.0
+info:
+  title: ZATO native API subset
+  version: 0.3.0-design
+  description: Proposed native subset; admin API is described separately. No live server or certification included. OpenAI/TypeSafe profiles are specified
+    separately.
+servers:
+- url: https://zato.example
+security:
+- BearerKey: []
+paths:
+  /api/v1/catalog:
+    get:
+      operationId: catalog
+      responses:
+        '200':
+          description: ACL-filtered catalog
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Invalid API key
+  /api/v1/music/generations:
+    post:
+      operationId: createMusicJob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MusicRequest'
+      responses:
+        '202':
+          description: Durable job accepted by an approved app
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          description: Invalid or unsupported input
+        '503':
+          description: No eligible app or submission indeterminate
+  /api/v1/jobs/{job_id}:
+    get:
+      operationId: getJob
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Tenant-owned job status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '404':
+          description: Not visible or not found
+        '503':
+          description: Owner unavailable
+components:
+  securitySchemes:
+    BearerKey:
+      type: http
+      scheme: bearer
+  schemas:
+    MusicRequest:
+      type: object
+      required:
+      - model
+      - prompt
+      - duration
+      additionalProperties: false
+      properties:
+        model:
+          type: string
+        prompt:
+          type: string
+          minLength: 1
+        duration:
+          type: number
+          exclusiveMinimum: 0
+        lyrics:
+          type: string
+    Job:
+      type: object
+      required:
+      - id
+      - status
+      properties:
+        id:
+          type: string
+        status:
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - cancelled
+          - indeterminate
+        model:
+          type: string
+        status_url:
+          type: string
+        result_url:
+          type:
+          - string
+          - 'null'

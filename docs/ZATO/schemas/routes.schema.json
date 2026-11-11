@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "const": "zato.routes/v1alpha1"
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "POST",
+              "GET"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/(?!/)(?!.*\\.\\.)(?!.*[?#])[A-Za-z0-9_./{}-]*$",
+            "maxLength": 512
+          },
+          "operation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "profile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "request": {
+            "enum": [
+              "json",
+              "multipart",
+              "query"
+            ]
+          },
+          "response": {
+            "enum": [
+              "json",
+              "json-or-sse",
+              "binary",
+              "websocket",
+              "native-job"
+            ]
+          },
+          "model_selector": {
+            "enum": [
+              "json.model",
+              "multipart.model",
+              "query.model"
+            ]
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "operation",
+          "profile",
+          "request",
+          "response",
+          "model_selector"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "api_version",
+    "routes"
+  ]
+}

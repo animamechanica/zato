@@ -1,0 +1,4 @@
+# Versions used by the local validation environment for this document bundle.
+# This is NOT the future Rust gateway runtime dependency set.
+PyYAML==6.0.3
+jsonschema==4.26.0

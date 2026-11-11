@@ -1,0 +1,22 @@
+{
+  "model": "chat/default",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hello"
+    }
+  ],
+  "provider": {
+    "only": [
+      "home",
+      "private-lab"
+    ],
+    "order": [
+      "private-lab",
+      "home"
+    ],
+    "allow_fallbacks": true,
+    "require_parameters": true
+  },
+  "stream": true
+}

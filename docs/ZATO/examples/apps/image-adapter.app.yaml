@@ -1,0 +1,21 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: image-adapter
+version: example-not-certified
+management:
+  mode: native
+  health_path: /zato/v1/health
+  status_path: /zato/v1/status
+operations:
+- id: image.generate
+  profile: openai.images.v1
+  method: POST
+  path: /v1/images/generations
+  request: json
+  response: json
+- id: image.edit
+  profile: openai.images-edit.v1
+  method: POST
+  path: /v1/images/edits
+  request: multipart
+  response: json

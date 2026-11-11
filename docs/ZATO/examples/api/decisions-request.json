@@ -1,0 +1,15 @@
+{
+  "model": "decisions/default",
+  "state": "A user asks to transcribe an attached recording.",
+  "questions": {
+    "category": {
+      "type": "choice",
+      "instructions": "Choose the requested operation.",
+      "criteria": {
+        "stt": "Speech to text",
+        "tts": "Text to speech",
+        "other": "Another operation"
+      }
+    }
+  }
+}

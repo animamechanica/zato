@@ -1,0 +1,15 @@
+api_version: zato.app/v1alpha1
+kind: AppManifest
+id: realtime-adapter
+version: example-not-certified
+management:
+  mode: native
+  health_path: /zato/v1/health
+  status_path: /zato/v1/status
+operations:
+- id: audio.realtime
+  profile: openai.realtime-transcription.v1
+  method: GET
+  path: /v1/realtime
+  request: query
+  response: websocket
