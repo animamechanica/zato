@@ -78,6 +78,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                         "processing_chain_private":provider.is_some_and(|p|p.processing_chain_private),
                         "dimensions":o.dimensions(), "parameters":o.parameters,
                         "domains":o.domains, "max_input_bytes":o.limits.max_input_bytes,
+                        "max_audio_seconds":o.limits.max_audio_seconds,
                         "features":o.features, "limit":o.limits.max_inflight
                     }));
                 }

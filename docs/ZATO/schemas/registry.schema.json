@@ -219,6 +219,12 @@
                       "type": "integer",
                       "minimum": 1
                     },
+                    "max_audio_seconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 86400,
+                      "description": "Decoded duration enforced by the speech app."
+                    },
                     "max_inflight": {
                       "type": "integer",
                       "minimum": 1

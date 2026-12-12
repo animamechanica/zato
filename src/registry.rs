@@ -127,6 +127,7 @@ pub enum Domain {
 #[derive(Deserialize)]
 pub struct Limits {
     pub max_input_bytes: u64,
+    pub max_audio_seconds: Option<u32>,
     pub max_inflight: usize,
 }
 

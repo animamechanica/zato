@@ -117,6 +117,7 @@ async function run(page){
   await close();
 
   await open('stt');
+  assert.match(await page.innerText('#audioHint'),/до 60 с/);
   await click('submit');
   await shown('#feedback');
   assert.match(await page.innerText('#feedback'),/аудиофайл/);
@@ -163,6 +164,7 @@ async function run(page){
   assert.equal(await page.inputValue('#deployment'),'a-01');
   assert(!await page.locator('#sendOutside').isVisible());
   assert.equal(await page.innerText('#speakerWidth'),'256D');
+  assert.match(await page.innerText('#audioHint'),/до 10 с/);
   await page.setInputFiles('#audioFile',{...clip,buffer:Buffer.alloc(16384)});
   await click('submit');
   await shown('#feedback');

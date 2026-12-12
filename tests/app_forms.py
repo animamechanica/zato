@@ -27,6 +27,8 @@ def operations(origin, registry, routes, bindings):
     speech.contracts(registry, routes, bindings)
     for node in registry["deployments"]:
         stt, tts, speaker = node["offerings"][-3:]
+        stt["limits"]["max_audio_seconds"] = 60
+        speaker["limits"]["max_audio_seconds"] = 10
         stt["features"] = ["diarization"]
         stt["domains"] = {"language": ["ru", "en"]}
         tts["parameters"] = [*tts["parameters"], "language"]

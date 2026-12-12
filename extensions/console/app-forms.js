@@ -68,7 +68,8 @@ function speechSettings(o){
   if(transcribe||speaker){
     const limit=o.max_input_bytes;
     $('audioHint').textContent='WAV, MP3, M4A и другие форматы · до '+
-      (limit<1048576?number(limit/1024)+' КиБ':number(limit/1048576)+' МиБ')+'. Имя файла не отправляется.';
+      (limit<1048576?number(limit/1024)+' КиБ':number(limit/1048576)+' МиБ')+
+      (o.max_audio_seconds?' · до '+number(o.max_audio_seconds)+' с':'')+'. Имя файла не отправляется.';
   }
   if(speaker){
     $('speakerWidth').textContent=number(o.dimensions)+'D';
