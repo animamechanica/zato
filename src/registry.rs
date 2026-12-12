@@ -456,6 +456,23 @@ fn check_origin(d: &Deployment) -> Result<(), String> {
 }
 
 impl Registry {
+    // A literal name (including legacy names containing slashes) always wins.
+    // Strip at most one known provider. Never resolve a chain of prefixes.
+    fn named_model(&self, name: &str) -> Option<&Model> {
+        self.model(self.aliases.get(name).map_or(name, String::as_str))
+    }
+    pub fn resolve_model(&self, name: &str) -> Option<(&Model, Option<&String>)> {
+        if let Some(m) = self.named_model(name) {
+            return Some((m, None));
+        }
+        let (prefix, rest) = name.split_once('/')?;
+        let provider = self.provider(prefix)?;
+        Some((self.named_model(rest)?, Some(&provider.id)))
+    }
+    pub fn qualified_name(&self, provider: &str, name: &str) -> Option<String> {
+        let qualified = format!("{provider}/{name}");
+        (qualified.len() <= 256 && self.named_model(&qualified).is_none()).then_some(qualified)
+    }
     pub fn provider(&self, id: &str) -> Option<&Provider> {
         self.providers.iter().find(|p| p.id == id)
     }

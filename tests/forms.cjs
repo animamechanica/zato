@@ -109,6 +109,8 @@ async function run(page) {
   await shown('#prompt');
   assert.equal(await page.locator('#secret').count(),0);
   await page.fill('#prompt','browser-fixture');
+  await page.selectOption('#chatModel','a/chat/default');
+  assert.equal(await page.locator('#deployment option').count(),2);
   await page.selectOption('#deployment','a-01');
   await shot('chat');
   await click('submit');
@@ -119,8 +121,11 @@ async function run(page) {
   await click('test');
   await shown('#plan .ok');
   assert.equal(await page.locator('#run').count(),0);
+  await page.selectOption('#model','a/demo/chat@r1');
+  await shown('#plan .ok');
   await shot('preview');
   await click('toChat');
+  assert.equal(await page.inputValue('#chatModel'),'a/demo/chat@r1');
   await page.setInputFiles('#dataFile',await file.path());
   await page.waitForFunction(()=>document.getElementById('dataKey').value.startsWith('zk_'));
   await storage(true);

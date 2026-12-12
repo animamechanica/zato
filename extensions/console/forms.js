@@ -415,7 +415,8 @@ function reviewPackage(revision,digest,next) {
 }
 function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textOperations)) {
   const catalog=snapshot.models.filter(m=>m.offers.some(isText));
-  const find=id=>catalog.find(m=>m.id===id||m.aliases.includes(id));
+  const routes=routesFor();
+  const find=id=>routes.get(id)?.model;
   const modes=Object.keys(textOperations).filter(op=>allowed.includes(op)&&catalog.some(m=>m.offers.some(o=>o.operation===op)));
   const startMode=modes.find(op=>find(model)?.offers.some(o=>o.operation===op))||modes[0];
   const title=modes.length>1?'Запрос к модели':startMode==='llm.chat'?'Чат с моделью':textOperations[startMode][0];
@@ -522,7 +523,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
   function settings(force) {
     const id=$('chatModel').value;
     const op=$('apiMode').value, embed=op==='text.embed', selected=find(id);
-    const offers=selected.offers.filter(o=>o.operation===op);
+    const offers=routesFor(op).get(id).offers;
     $('response').hidden=true;
     $('answer').textContent=$('usage').textContent='';
     $('modelHint').hidden=op==='llm.chat';
@@ -549,8 +550,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
     input.value=Math.max(Number(input.min),Math.min(Number(input.max),input.valueAsNumber||96));
   }
   function chooseMode(id){
-    const choices=catalog.filter(m=>m.offers.some(o=>o.operation===$('apiMode').value))
-      .flatMap(m=>[...m.aliases,m.id]).map(name=>[name,name]);
+    const choices=[...routesFor($('apiMode').value).keys()].map(name=>[name,name]);
     $('chatModel').innerHTML=options(choices,id);
     settings(true);
   }

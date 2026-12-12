@@ -10,7 +10,10 @@ use axum::{
 };
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::json;
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 use tokio::time::timeout;
 use uuid::Uuid;
 use zato::{
@@ -219,7 +222,7 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
     let result = async {
         let p = s.store.authenticate(bearer(&h)?).await?.policy;
         let r = &s.bundle.registry;
-        let mut visible = BTreeSet::new();
+        let mut visible = BTreeMap::new();
         // Catalog membership is independent of transient load and health.
 
         for d in &r.deployments {
@@ -233,7 +236,10 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
                         && p.models.contains(&o.model)
                         && p.operations.contains(&o.operation)
                     {
-                        visible.insert(&o.model);
+                        visible
+                            .entry(&o.model)
+                            .or_insert_with(BTreeSet::new)
+                            .insert(&d.provider);
                     }
                 }
             }
@@ -241,13 +247,29 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
         let aliases = r
             .aliases
             .iter()
-            .filter(|(_, m)| visible.contains(m))
+            .filter(|(_, m)| visible.contains_key(m))
             .map(|(a, _)| a);
         let data: Vec<_> = aliases
-            .chain(visible.iter().copied())
+            .chain(visible.keys().copied())
             .map(|id| {
                 let mut row = json!({"id":id,"object":"model","created":0,"owned_by":"zato"});
-                let model = r.model(r.aliases.get(id).unwrap_or(id));
+                let canonical = r.aliases.get(id).unwrap_or(id);
+                let names: Vec<_> = visible[canonical]
+                    .iter()
+                    .filter_map(|provider| {
+                        if visible[canonical].len() == 1
+                            && id
+                                .split_once('/')
+                                .is_some_and(|(prefix, _)| prefix == *provider)
+                        {
+                            Some(id.clone())
+                        } else {
+                            r.qualified_name(provider, id)
+                        }
+                    })
+                    .collect();
+                row["provider_models"] = json!(names);
+                let model = r.model(canonical);
                 if let Some(m) = model.filter(|m| {
                     m.operations
                         .iter()

@@ -29,6 +29,28 @@ const textOperations = {
 const isText = offer => Object.hasOwn(textOperations,offer.operation);
 const isChat = offer => offer.operation==='llm.chat';
 const chatModels = () => snapshot.models.filter(m=>m.offers.some(isChat));
+// Literal names, including aliases with slashes, take precedence on the gateway.
+function routesFor(op) {
+  const routes=new Map();
+  const names=m=>[...m.aliases,m.id];
+  const reserved=new Set(snapshot.models.flatMap(names));
+  for(const model of snapshot.models){
+    const offers=model.offers.filter(o=>!op||op===o.operation);
+    if(!offers.length)continue;
+    for(const id of names(model))routes.set(id,{model,offers});
+    if(snapshot.stand)continue;
+    for(const provider of new Set(offers.map(o=>o.provider))){
+      const pinned=offers.filter(o=>o.provider===provider);
+      for(const name of names(model)){
+        const id=provider+'/'+name;
+        if(!provider||id.length>256||reserved.has(id))continue;
+        if(name.startsWith(provider+'/')&&pinned.length===offers.length)continue;
+        routes.set(id,{model,offers:pinned,provider});
+      }
+    }
+  }
+  return routes;
+}
 const chatKeys = () => snapshot.keys.filter(k=>k.policy.operations.includes('llm.chat'));
 const keyCount = () => snapshot.keys.length+(snapshot.more_keys?'+':'');
 const operatorSession='zato.operator';
@@ -275,7 +297,9 @@ function inspect(section,v) {
       ...(v.last_error?[['Последний сбой проверки',probe(v.last_error)]]:[]),
       ['В работе',v.inflight],...(v.max_inflight?[['Лимит узла',v.max_inflight]]:[]),['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
+    const pinned=[...routesFor()].filter(([,r])=>r.provider&&r.model===v).map(([id])=>id);
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
+      ...(pinned.length?[['С провайдером',pinned.join(', ')]]:[]),
       ...(v.output_fingerprint?[['Отпечаток',v.output_fingerprint]]:[]),
       ...v.offers.map(o=>[o.node+(o.external?' · внешний':''),!isText(o)?o.operation:
         textOperations[o.operation][0]+' · '+(o.dimensions?o.dimensions+'D · '+o.features.join(', '):
@@ -351,7 +375,8 @@ setInterval(()=>{
 
 function testRoute() {
   const keys=chatKeys().map(k=>[k.id,keyName(k)]);
-  const models=chatModels().flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
+  const routes=routesFor('llm.chat');
+  const models=[...routes.keys()].map(id=>[id,id]);
   lastLimit??=Math.min(96,chatModels()[0].offers.find(isChat)?.tokens?.[1]||16);
   show('Проверка маршрута',
     '<label>Модель<select id="model">'+options(models,selectedModel)+'</select></label>'+
@@ -382,8 +407,8 @@ function testRoute() {
     try {
       const data=await api(admin+'route-preview',payload);
       if(sequence!==planSequence)return;
-      const model=snapshot.models.find(m=>m.id===selectedModel||m.aliases.includes(selectedModel));
-      const reasons={provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',node_capacity:'Узел занят',
+      const {model}=routes.get(selectedModel);
+      const reasons={provider_pin:'Другой провайдер',provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',node_capacity:'Узел занят',
         capacity:'Нет мест',parameter_value:'Лимит вне диапазона',parameters:'Параметр не поддержан',
         privacy_chain:'Ограничение приватности',input_size:'Слишком большой запрос'};
       const rows=model.offers.filter(isChat).map(o=>{

@@ -1,6 +1,6 @@
 //! Pure routing decisions for both operator previews and the data listener.
 //! The ordered candidate list alone never authorizes a retry.
-use crate::registry::{Deployment, Domain, Offer, Registry, SPEAKER};
+use crate::registry::{Deployment, Domain, Model, Offer, Registry, SPEAKER};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -85,7 +85,18 @@ impl Selection<'_> {
     }
 }
 
-fn check_controls(r: &Registry, q: &Request, p: &Policy) -> Result<(), &'static str> {
+fn check_controls<'a>(
+    r: &'a Registry,
+    q: &'a Request,
+    p: &Policy,
+) -> Result<(&'a Model, Option<&'a String>), &'static str> {
+    let (model, prefix) = r.resolve_model(&q.model).ok_or("model_not_found")?;
+    if let (Some(a), Some(b)) = (prefix, &q.provider_pin)
+        && a != b
+    {
+        return Err("conflicting_provider_controls");
+    }
+    let pin = prefix.or(q.provider_pin.as_ref());
     let c = &q.controls;
     if c.require_parameters == Some(false) {
         return Err("parameter_dropping_forbidden");
@@ -102,8 +113,7 @@ fn check_controls(r: &Registry, q: &Request, p: &Policy) -> Result<(), &'static 
         }
     }
     if c.only.iter().any(|id| c.ignore.contains(id))
-        || q.provider_pin
-            .as_ref()
+        || pin
             .is_some_and(|id| (!c.only.is_empty() && !c.only.contains(id)) || c.ignore.contains(id))
     {
         return Err("conflicting_provider_controls");
@@ -111,11 +121,9 @@ fn check_controls(r: &Registry, q: &Request, p: &Policy) -> Result<(), &'static 
     if c.allow_fallbacks && !p.allow_fallbacks {
         return Err("fallback_policy_forbidden");
     }
-    let id = r.aliases.get(&q.model).unwrap_or(&q.model);
-    let model = r
-        .model(id)
-        .filter(|_| p.models.contains(id))
-        .ok_or("model_not_found")?;
+    if !p.models.contains(&model.id) {
+        return Err("model_not_found");
+    }
     if !p.operations.contains(&q.operation) {
         return Err("operation_forbidden");
     }
@@ -125,7 +133,7 @@ fn check_controls(r: &Registry, q: &Request, p: &Policy) -> Result<(), &'static 
     if q.fingerprint.is_some() && q.fingerprint != model.output_fingerprint {
         return Err("fingerprint_mismatch");
     }
-    if let (Some(provider), Some(deployment)) = (&q.provider_pin, &q.deployment_pin)
+    if let (Some(provider), Some(deployment)) = (pin, &q.deployment_pin)
         && r.deployments
             .iter()
             .any(|d| d.id == *deployment && d.provider != *provider)
@@ -136,12 +144,12 @@ fn check_controls(r: &Registry, q: &Request, p: &Policy) -> Result<(), &'static 
         .iter()
         .chain(&c.ignore)
         .chain(&c.order)
-        .chain(&q.provider_pin)
+        .chain(pin)
         .any(|id| r.provider(id).is_none())
     {
         return Err("invalid_provider_selection");
     }
-    Ok(())
+    Ok((model, pin))
 }
 
 fn domain_support(o: &Offer, q: &Request) -> bool {
@@ -171,9 +179,9 @@ pub fn select<'a>(
     if r.fixture_only && !allow_fixture {
         return Err("fixture_registry_forbidden");
     }
-    check_controls(r, q, p)?;
-    let id = r.aliases.get(&q.model).unwrap_or(&q.model);
-    let fingerprint = &r.model(id).ok_or("model_not_found")?.output_fingerprint;
+    let (model, pin) = check_controls(r, q, p)?;
+    let id = &model.id;
+    let fingerprint = &model.output_fingerprint;
     let c = &q.controls;
     let count = |o: &Offer| obs.inflight.get(&o.id).copied().unwrap_or_default();
     // Both preview and dispatch must enforce these even for an unrestricted key.
@@ -213,7 +221,7 @@ pub fn select<'a>(
                 "provider_only"
             } else if c.ignore.contains(pid) {
                 "provider_ignore"
-            } else if q.provider_pin.as_ref().is_some_and(|v| v != pid) {
+            } else if pin.is_some_and(|v| v != pid) {
                 "provider_pin"
             } else if q.deployment_pin.as_ref().is_some_and(|v| *v != d.id) {
                 "deployment_pin"
