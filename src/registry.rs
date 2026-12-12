@@ -119,6 +119,7 @@ pub struct App {
 }
 #[derive(Deserialize)]
 pub struct Management {
+    pub mode: String,
     pub health_path: String,
 }
 #[derive(Deserialize)]

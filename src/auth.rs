@@ -49,6 +49,7 @@ pub struct Store {
     workers: Arc<Semaphore>,
 }
 
+#[derive(PartialEq)]
 pub struct Identity {
     pub tenant_id: String,
     pub key_id: String,
@@ -236,6 +237,18 @@ impl Store {
     pub async fn check_operator(&self, token: String) -> Result<()> {
         self.run(false, move |db, s| s.operator(db, &token).map(|_| ()))
             .await
+    }
+
+    pub async fn ready(&self) -> Result<()> {
+        self.run(false, |db, _| {
+            db.query_row(
+                "SELECT activation FROM active_config WHERE singleton=1",
+                [],
+                |_| Ok(()),
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn issue(&self, operator: String, grant: Grant) -> Result<Value> {

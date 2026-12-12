@@ -1,0 +1,350 @@
+"""Exercise the actual gateway over loopback. Add --sdk for OpenAI Python."""
+
+import argparse
+from contextlib import contextmanager
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+import time
+from uuid import UUID
+
+from mock_chat import ALIAS, BIN, MODEL, PROFILE, ROUTE, backend, bundle
+
+ADMIN = "/admin/v1"
+KEYS = ADMIN + "/keys"
+PREVIEW = ADMIN + "/route-preview"
+MODELS = "/v1/models"
+MARKER = "private-prompt-marker"
+POLICY = {"operations": ["llm.chat"], "models": [MODEL], "providers": ["a", "b"],
+          "private_only": True, "allow_fallbacks": True, "max_inflight": 1}
+PLAN = {"model": ALIAS, "operation": "llm.chat", "profile": PROFILE,
+        "parameters": {"max_tokens": 16}, "features": [], "input_bytes": 64}
+
+
+def chat(prompt=MARKER, **kw):
+    return dict({"model": ALIAS, "max_tokens": 16,
+                 "messages": [{"role": "user", "content": prompt}]}, **kw)
+
+
+def connect(url, timeout=4):
+    return http.client.HTTPConnection(url.removeprefix("http://"), timeout=timeout)
+
+
+def request(url, path, key, payload=None, headers=None, timeout=4):
+    conn = connect(url, timeout)
+    h = {"Authorization": "Bearer " + key, "Content-Type": "application/json",
+         "X-Request-ID": "untrusted", "Cookie": "client-cookie"}
+    h.update(headers or {})
+    conn.request("GET" if payload is None else "POST", path,
+                 None if payload is None else json.dumps(payload), h)
+    return conn, conn.getresponse()
+
+
+def call(url, path, key, payload=None, status=200, headers=None):
+    conn, response = request(url, path, key, payload, headers)
+    try:
+        body = response.read()
+        assert response.status == status, (path, status, response.status)
+        if not body and status == 404:
+            return {}
+        assert UUID(response.headers["X-Request-ID"]).version == 4
+        assert response.headers["Cache-Control"] == "no-store"
+        assert not response.headers.get("Set-Cookie")
+        if path == ADMIN + "/config":
+            assert response.headers["ETag"] == f'"{json.loads(body)["revision"]}"'
+        data = json.loads(body)
+        if status != 200:
+            assert set(data["error"]) == {"code", "message"}
+            assert b"sensitive" not in body and MARKER.encode() not in body
+        return data
+    finally:
+        conn.close()
+
+
+def wait_until(predicate):
+    for _ in range(150):
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise AssertionError("condition not reached")
+
+
+def check_publication(root, servers):
+    digest = bundle(root, servers)
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
+    db = root / "control.db"
+    subprocess.check_output([BIN, "bootstrap", db], env=env)
+
+    def rejected(reason):
+        run = subprocess.run([BIN, "serve", root, db, "0", "0"], env=env,
+                             capture_output=True, timeout=4)
+        assert run.returncode != 0 and not run.stdout and reason in run.stderr
+        assert not any(s.probes or s.calls for s in servers.values())
+
+    cert = root / "certificates/a.chat.json"
+    data = json.loads(cert.read_text())
+    cert.write_text(json.dumps(dict(data, tests_passed=False)))
+    rejected(b"certificate mismatch")
+    cert.write_text(json.dumps(data))
+    registry = root / "registry.yaml"
+    config = json.loads(registry.read_text())
+    config["deployments"][0]["base_url"] = "http://192.0.2.1:8080"
+    registry.write_text(json.dumps(config))
+    rejected(b"certificate mismatch")
+    new = json.loads(subprocess.check_output([BIN, "validate", root]))["digest"]
+    assert new != digest
+    for path in (root / "certificates").glob("*.json"):
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), contract_sha256=new)))
+    rejected(b"loopback")
+    print("ok  failed report, changed digest and remote origin blocked before probes")
+
+
+@contextmanager
+def gateway(root, servers):
+    digest = bundle(root, servers)
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
+    db = root / "control.db"
+    op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
+    path = root / "events.log"
+    with path.open("w") as log:
+        proc = subprocess.Popen([BIN, "serve", root, db, "0", "0"], env=env,
+                                stdout=subprocess.PIPE, stderr=log)
+        try:
+            line = proc.stdout.readline()
+            assert line, path.read_text()
+            info = json.loads(line)
+            admin = info["admin"]
+            assert info["data"] != admin
+            rev = {"digest": digest, "revision": info["revision"]}
+            assert call(admin, ADMIN + "/config", op) == rev
+            assert call(admin, ADMIN + "/status", op) == {"ready": True, "config": rev}
+            wait_until(lambda: all(d["state"] == "ready" for d in
+                                   call(admin, ADMIN + "/deployments", op)))
+            yield info["data"], admin, op, path
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+            proc.stdout.close()
+
+
+def issue(admin, op, status=200, **policy):
+    grant = {"tenant_id": "test", "expires_at": None, "policy": dict(POLICY, **policy)}
+    return call(admin, KEYS, op, grant, status)
+
+
+def access(data, admin, op, a, b):
+    key = issue(admin, op)
+    token = key["secret"]
+    call(data, ADMIN + "/status", op, status=404)
+    call(admin, MODELS, token, status=404)
+    call(admin, ADMIN + "/status", token, status=401)
+    call(admin, KEYS, token, {}, 401)
+    call(data, MODELS, op, status=401)
+    issue(admin, op, 400, models=[ALIAS])
+    issue(admin, op, 400, providers=["hidden"])
+    plan = dict(PLAN, key_id=key["key_id"])
+    assert call(admin, PREVIEW, op, plan)["selected"] == "a.chat"
+    bad = dict(plan, parameters={"max_tokens": 33})
+    preview = call(admin, PREVIEW, op, bad)
+    assert preview["selected"] is None
+    assert [r["reason"] for r in preview["rejected"]] == ["parameter_value"] * 2
+    assert not a.calls and not b.calls
+    assert {m["id"] for m in call(data, MODELS, token)["data"]} == {MODEL, ALIAS}
+    call(data, ROUTE, token, chat(model="invisible"), 404)
+    for payload in [chat(max_tokens=33), chat(max_tokens=None), chat(unknown=True),
+                    chat(stream_options={"include_usage": True}),
+                    chat(provider={"require_parameters": False})]:
+        call(data, ROUTE, token, payload, 400)
+    call(data, ROUTE, token, chat("x" * 4100), 413)
+    call(data, ROUTE, token, chat(), 400, {"X-Zato-Policy": "public"})
+    call(data, ROUTE, token, chat(provider={"only": ["a"]}), 400,
+         {"X-Zato-Provider": "b"})
+    restricted = issue(admin, op, providers=["b"], allow_fallbacks=False)["secret"]
+    call(data, ROUTE, restricted, chat(), 503, {"X-Zato-Provider": "a"})
+    call(data, ROUTE, restricted, chat(provider={"allow_fallbacks": True}), 403)
+    assert not a.calls and not b.calls
+    answer = call(data, ROUTE, token, chat(provider={"order": ["b"]}))
+    assert answer["choices"][0]["message"]["content"] == "ok"
+    path, headers, body = b.calls[-1]
+    assert path == "/engine/chat" and body == chat(model="b-internal")
+    assert UUID(headers["X-Request-ID"]).version == 4
+    assert not ({"authorization", "cookie", "x-zato-provider"} &
+                {h.lower() for h in headers.keys()})
+    call(data, ROUTE, token, chat("missing"), headers={"X-Zato-Deployment": "a-01"})
+    assert len(a.calls) == len(b.calls) == 1
+    print("ok  separated listeners, policy, preview, scoped models, JSON, safe headers")
+    return key, restricted
+
+
+def streaming(data, admin, op, key, restricted, a, b):
+    token = key["secret"]
+    conn, response = request(data, ROUTE, token, chat(
+        "pause", stream=True, stream_options={"include_usage": True}))
+    assert response.status == 200 and response.headers["Content-Type"] == "text/event-stream"
+    assert "ёж" in response.readline().decode()
+    assert not a.release.is_set()
+    active = call(admin, ADMIN + "/deployments", op)
+    assert [d["inflight"] for d in active] == [1, 0]
+    call(data, ROUTE, token, chat(), 429)
+    call(data, ROUTE, restricted, chat(), 503)
+    plan = call(admin, PREVIEW, op, dict(PLAN, key_id=key["key_id"]))
+    assert all(r["reason"] == "group_capacity" for r in plan["rejected"])
+    a.release.set()
+    raw = response.read()
+    conn.close()
+    assert b'"prompt_tokens": 10' in raw and raw.endswith(b"[DONE]\r\n\r\n")
+    assert len(b.calls) == 1
+    print("ok  first SSE event before EOF, shared capacity, key limit, usage, DONE")
+
+
+def failure_paths(data, token, a, b):
+    controls = {"allow_fallbacks": True}
+    before = len(b.calls)
+    for prompt in ("drop", "redirect", "failed", "overload", "invalid"):
+        n = len(a.calls)
+        call(data, ROUTE, token, chat(prompt, provider=controls), 502)
+        assert len(a.calls) == n + 1 and len(b.calls) == before
+    for prompt in ("partial", "cancel"):
+        a.release.clear()
+        conn, response = request(data, ROUTE, token,
+                                 chat(prompt, provider=controls, stream=True))
+        assert response.status == 200 and "ёж" in response.readline().decode()
+        if prompt == "partial":
+            a.release.set()
+            try:
+                response.read()
+            except http.client.IncompleteRead as err:
+                assert b"error" not in err.partial and b"[DONE]" not in err.partial
+            else:
+                raise AssertionError("missing DONE accepted as clean EOF")
+        response.close()
+        conn.close()
+        assert len(b.calls) == before
+    assert a.cancelled.wait(timeout=3)
+    print("ok  no replay on POST drop, redirect, 429/503, bad JSON, SSE loss, cancel")
+
+
+def deadline(data, token, a, b):
+    before = len(a.calls), len(b.calls)
+    start = time.monotonic()
+    payload = chat("stall", provider={"allow_fallbacks": True})
+    conn, response = request(data, ROUTE, token, payload, timeout=37)
+    assert response.status == 504
+    assert json.loads(response.read())["error"]["code"] == "upstream_timeout"
+    conn.close()
+    elapsed = time.monotonic() - start
+    assert 29 <= elapsed < 35 and (len(a.calls), len(b.calls)) == (before[0]+1, before[1])
+    print(f"ok  response-header timeout {elapsed:.2f}s without replay")
+
+
+def fallback(data, token, a, b):
+    a.shutdown()
+    a.server_close()
+    before = len(b.calls)
+    call(data, ROUTE, token, chat(), 502)
+    payload = chat(provider={"allow_fallbacks": True})
+    call(data, ROUTE, token, payload, 502, {"X-Zato-Deployment": "a-01"})
+    assert len(b.calls) == before
+    call(data, ROUTE, token, payload)
+    assert len(b.calls) == before + 1
+    print("ok  connect refusal retries once with opt-in, never when pinned")
+
+
+def sdk(data, token, b):
+    import openai
+    with openai.OpenAI(api_key=token, base_url=data + "/v1",
+                       max_retries=0, timeout=4) as client:
+        assert {m.id for m in client.models.list()} == {MODEL, ALIAS}
+        result = client.chat.completions.create(**chat())
+        assert result.choices[0].message.content == "ok"
+        b.release.clear()
+        with client.chat.completions.create(
+            **chat("pause"), stream=True, stream_options={"include_usage": True}
+        ) as events:
+            assert next(events).choices[0].delta.content == "ёж"
+            b.release.set()
+            tail = list(events)
+            assert tail[-1].usage.total_tokens == 14
+        try:
+            client.chat.completions.create(**chat(max_tokens=99))
+        except openai.BadRequestError as e:
+            assert e.code == "invalid_request" and e.request_id
+        else:
+            raise AssertionError("expected SDK error")
+    print(f"ok  openai-python {openai.__version__} models, JSON, SSE and errors")
+
+
+def revoke(data, admin, op, key):
+    token = key["secret"]
+    # Hold the last bytes back until the key is revoked.
+    raw = json.dumps(chat()).encode()
+    conn = connect(data)
+    conn.putrequest("POST", ROUTE)
+    conn.putheader("Authorization", "Bearer " + token)
+    conn.putheader("Content-Type", "application/json")
+    conn.putheader("Content-Length", str(len(raw)))
+    conn.endheaders(raw[:-1])
+    time.sleep(0.05)
+    path = KEYS + "/" + key["key_id"] + "/revoke"
+    call(admin, path, op, {"reason": "acceptance"})
+    conn.send(raw[-1:])
+    assert conn.getresponse().status == 401
+    conn.close()
+    call(data, MODELS, token, status=401)
+    call(admin, PREVIEW, op, dict(PLAN, key_id=key["key_id"]), 404)
+    print("ok  revoke during upload, revoked bearer and preview denied")
+
+
+def logs(path, secrets_to_check):
+    wait_until(lambda: '"outcome":"invalid_key"' in path.read_text())
+    raw = path.read_text()
+    assert all(s not in raw for s in secrets_to_check + [
+        MARKER, "client-cookie", "sensitive-upstream-error", "should-not-escape"])
+    events = [json.loads(line) for line in raw.splitlines()]
+    finished = [e for e in events if e["event"] == "request_finished"]
+    assert len(finished) == sum(e["event"] == "request_started" for e in events)
+    for end in finished:
+        attempts = [e for e in events if e["event"] == "attempt_finished"
+                    and e["request_id"] == end["request_id"]]
+        assert [x["attempt_id"] for x in attempts] == list(range(1, end["attempts"] + 1))
+        if end["attempts"] == 2:
+            assert [x["outcome"] for x in attempts] == ["connect_failed", "ok"]
+    assert sum(e["attempts"] == 2 for e in finished) == 1
+    assert sum(e["outcome"] == "incomplete" for e in finished) == 2
+    assert any(e.get("cancel_requested") and e["cancel_confirmed"] is None
+               for e in finished)
+    successes = [e["usage"] for e in finished if e["outcome"] == "ok"]
+    assert any(not u["complete"] and u["prompt_tokens"] is None for u in successes)
+    assert sum(u["input_uncached"] == 7 and u["output_text"] == 3 and
+               u["complete"] for u in successes) >= 3
+    print(f"ok  {len(finished)} requests, matched attempts, counters, log privacy")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sdk", action="store_true")
+    parser.add_argument("--slow", action="store_true")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temp, backend() as a, backend() as b:
+        with tempfile.TemporaryDirectory() as negative:
+            check_publication(Path(negative), {"a": a, "b": b})
+        with gateway(Path(temp), {"a": a, "b": b}) as (data, admin, op, path):
+            key, restricted = access(data, admin, op, a, b)
+            token = key["secret"]
+            streaming(data, admin, op, key, restricted, a, b)
+            failure_paths(data, token, a, b)
+            if args.slow:
+                deadline(data, token, a, b)
+            fallback(data, token, a, b)
+            if args.sdk:
+                sdk(data, restricted, b)
+            revoke(data, admin, op, key)
+            logs(path, [op, token, restricted])
+
+
+if __name__ == "__main__":
+    main()

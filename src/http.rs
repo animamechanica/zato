@@ -1,0 +1,302 @@
+//! OpenAI-compatible text Chat and key-scoped model discovery.
+use crate::{dispatch, server::Shared};
+use axum::{
+    Json, Router,
+    body::to_bytes,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::json;
+use std::{collections::BTreeSet, time::Duration};
+use tokio::time::timeout;
+use uuid::Uuid;
+use zato::{
+    auth,
+    registry::{CHAT, CHAT_PROFILE},
+    selection::{self, Controls},
+    usage::Trace,
+};
+
+pub fn router(s: Shared) -> Router {
+    Router::new()
+        .route("/v1/models", get(models))
+        .route("/v1/chat/completions", post(chat))
+        .with_state(s)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Fault(pub u16, pub &'static str);
+pub const INVALID: Fault = Fault(400, "invalid_request");
+pub const TOO_LARGE: Fault = Fault(413, "payload_too_large");
+pub const UNAVAILABLE: Fault = Fault(503, "no_eligible_offering");
+pub const UPSTREAM: Fault = Fault(502, "upstream_error");
+pub const TIMEOUT: Fault = Fault(504, "upstream_timeout");
+
+impl IntoResponse for Fault {
+    fn into_response(self) -> Response {
+        (
+            StatusCode::from_u16(self.0).unwrap(),
+            Json(json!({"error":{"code":self.1,"message":self.1}})),
+        )
+            .into_response()
+    }
+}
+impl From<auth::Error> for Fault {
+    fn from(e: auth::Error) -> Self {
+        match e {
+            auth::Error::Denied => Fault(401, "invalid_key"),
+            auth::Error::UnknownKey => Fault(404, "key_not_found"),
+            auth::Error::Unavailable => Fault(503, "control_unavailable"),
+            _ => INVALID,
+        }
+    }
+}
+
+pub fn policy_error(e: &str) -> Fault {
+    match e {
+        "model_not_found" => Fault(404, "model_not_found"),
+        "operation_forbidden" | "fallback_policy_forbidden" => Fault(403, "operation_forbidden"),
+        _ => INVALID,
+    }
+}
+
+pub fn reply(id: Uuid, result: Result<Response, Fault>) -> Response {
+    let mut res = result.unwrap_or_else(IntoResponse::into_response);
+    res.headers_mut()
+        .insert("x-request-id", id.to_string().parse().unwrap());
+    res.headers_mut()
+        .insert("cache-control", "no-store".parse().unwrap());
+    res
+}
+
+fn single<'a>(h: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Fault> {
+    let mut values = h.get_all(name).iter();
+    let first = values.next();
+    if values.next().is_some() {
+        return Err(INVALID);
+    }
+    first.map(|v| v.to_str().map_err(|_| INVALID)).transpose()
+}
+
+pub fn bearer(h: &HeaderMap) -> Result<String, Fault> {
+    single(h, "authorization")?
+        .and_then(|v| v.split_once(' '))
+        .filter(|(kind, v)| kind.eq_ignore_ascii_case("bearer") && !v.is_empty() && v.len() <= 128)
+        .map(|(_, v)| v.to_owned())
+        .ok_or(Fault(401, "invalid_key"))
+}
+
+pub fn content_type(h: &HeaderMap, kind: &str) -> bool {
+    matches!(single(h,"content-type"),Ok(Some(v))
+        if v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case(kind))
+}
+
+pub async fn read_json<T: DeserializeOwned>(req: Request, max: usize) -> Result<(T, usize), Fault> {
+    if req.uri().query().is_some()
+        || !content_type(req.headers(), "application/json")
+        || req.headers().contains_key("content-encoding")
+    {
+        return Err(INVALID);
+    }
+    let bytes = timeout(Duration::from_secs(10), to_bytes(req.into_body(), max))
+        .await
+        .map_err(|_| INVALID)?
+        .map_err(|_| TOO_LARGE)?;
+    Ok((
+        serde_json::from_slice(&bytes).map_err(|_| INVALID)?,
+        bytes.len(),
+    ))
+}
+
+async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
+    let result = async {
+        let p = s.store.authenticate(bearer(&h)?).await?.policy;
+        let r = &s.bundle.registry;
+        let mut visible = BTreeSet::new();
+        // Catalog membership is independent of transient load and health.
+        if p.operations.iter().any(|op| op == CHAT) {
+            for d in &r.deployments {
+                if d.enabled && p.providers.contains(&d.provider) {
+                    for o in &d.offerings {
+                        if o.approved && p.models.contains(&o.model) {
+                            visible.insert(&o.model);
+                        }
+                    }
+                }
+            }
+        }
+        let aliases = r
+            .aliases
+            .iter()
+            .filter(|(_, m)| visible.contains(m))
+            .map(|(a, _)| a);
+        let data: Vec<_> = aliases
+            .chain(visible.iter().copied())
+            .map(|id| json!({"id":id,"object":"model","created":0,"owned_by":"zato"}))
+            .collect();
+        Ok(Json(json!({"object":"list","data":data})).into_response())
+    }
+    .await;
+    reply(Uuid::new_v4(), result)
+}
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chat {
+    pub model: String,
+    messages: Vec<Message>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    max_tokens: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    temperature: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stream: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    stream_options: Option<StreamOptions>,
+    #[serde(default, skip_serializing)]
+    provider: Controls,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StreamOptions {
+    include_usage: bool,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Message {
+    role: String,
+    content: String,
+}
+
+impl Chat {
+    fn requirements(&mut self, h: &HeaderMap, bytes: usize) -> Result<selection::Request, Fault> {
+        if self.model.is_empty()
+            || self.model.len() > 256
+            || self.messages.is_empty()
+            || self.messages.iter().any(|m| {
+                !matches!(
+                    m.role.as_str(),
+                    "user" | "system" | "assistant" | "developer"
+                )
+            })
+            || self.max_tokens == Some(0)
+            || self.temperature.is_some_and(|t| !(0.0..=2.0).contains(&t))
+            || self.stream_options.is_some() && self.stream != Some(true)
+            || h.keys().any(|k| {
+                k.as_str().starts_with("x-zato-")
+                    && !matches!(
+                        k.as_str(),
+                        "x-zato-provider" | "x-zato-deployment" | "x-zato-policy"
+                    )
+            })
+        {
+            return Err(INVALID);
+        }
+        let pin = |name| -> Result<Option<String>, Fault> {
+            let value = single(h, name)?;
+            if value.is_some_and(|v| {
+                v.is_empty()
+                    || v.len() > 80
+                    || !v.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)
+                    })
+            }) {
+                return Err(INVALID);
+            }
+            Ok(value.map(str::to_owned))
+        };
+        let mut q = selection::Request {
+            model: self.model.clone(),
+            operation: CHAT.into(),
+            profile: CHAT_PROFILE.into(),
+            provider_pin: pin("x-zato-provider")?,
+            deployment_pin: pin("x-zato-deployment")?,
+            private_only: match single(h, "x-zato-policy")? {
+                None => false,
+                Some("private-only") => true,
+                _ => return Err(INVALID),
+            },
+            input_bytes: bytes as i64,
+            controls: std::mem::take(&mut self.provider),
+            ..Default::default()
+        };
+        q.parameters.insert("messages".into());
+        if let Some(n) = self.max_tokens {
+            q.values.insert("max_tokens".into(), json!(n));
+        }
+        if let Some(t) = self.temperature {
+            q.values.insert("temperature".into(), json!(t));
+        }
+        if let Some(stream) = self.stream {
+            q.values.insert("stream".into(), json!(stream));
+            if stream {
+                q.features.insert("sse".into());
+            }
+        }
+        if self.stream_options.is_some() {
+            q.parameters.insert("stream_options".into());
+        }
+        q.parameters.extend(q.values.keys().cloned());
+        Ok(q)
+    }
+}
+
+async fn chat(State(s): State<Shared>, req: Request) -> Response {
+    let id = Uuid::new_v4();
+    let mut trace = Trace::start(id, s.revision);
+    let result = async {
+        let global = s
+            .global
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| UNAVAILABLE)?;
+        let token = bearer(req.headers())?;
+        let identity = s.store.authenticate(token.clone()).await?;
+        trace.identify(&identity.tenant_id, &identity.key_id);
+        let key = s.admit(&identity)?;
+        let headers = req.headers().clone();
+        let (mut chat, n) = read_json::<Chat>(req, 1024 * 1024).await?;
+        let q = chat.requirements(&headers, n)?;
+        let response = dispatch::send(&s, &q, &mut chat, &identity, &token, &mut trace).await?;
+        Ok((response, global, key))
+    }
+    .await;
+    let response = match result {
+        Ok((dispatch::Reply::Json(value), _global, _key)) => {
+            trace.finish(200, "ok");
+            Ok(Json(value).into_response())
+        }
+        Ok((dispatch::Reply::Stream(upstream, offer), global, key)) => {
+            Ok(crate::stream::relay(upstream, trace, (global, key, offer)))
+        }
+        Err(e) => {
+            let e: Fault = e;
+            trace.finish(e.0, e.1);
+            Err(e)
+        }
+    };
+    reply(id, response)
+}

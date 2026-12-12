@@ -1,5 +1,10 @@
+mod admin;
+mod dispatch;
+mod http;
 mod pilot;
 mod proxy;
+mod server;
+mod stream;
 
 use axum::{
     Router,
@@ -19,6 +24,17 @@ struct Gateway {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [cmd, root, db, ports @ ..] = args.as_slice()
+        && cmd == "serve"
+    {
+        let (data, admin) = match ports {
+            [] => (8080, 9091),
+            [data, admin] => (data.parse()?, admin.parse()?),
+            _ => return Err("usage: zato serve DIR DB [DATA_PORT ADMIN_PORT]".into()),
+        };
+        let store = zato::auth::Store::new(db.into(), env::var("ZATO_MASTER_KEY")?)?;
+        return server::serve(root.as_ref(), store, data, admin).await;
+    }
     if let [cmd, db] = args.as_slice()
         && matches!(cmd.as_str(), "bootstrap" | "rotate-operator")
     {
