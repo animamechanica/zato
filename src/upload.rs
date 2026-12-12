@@ -37,15 +37,15 @@ static SCRATCH: Semaphore = Semaphore::const_new(2 * 1024 * 1024 * 1024 / MAX_RE
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Speech {
-    pub model: String,
-    pub input: String,
+    model: String,
+    input: String,
     voice: String,
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub response_format: Option<String>,
+    response_format: Option<String>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -54,6 +54,42 @@ pub struct Speech {
     language: Option<String>,
     #[serde(default, skip_serializing)]
     provider: Controls,
+}
+
+impl Speech {
+    pub fn bind(&mut self, provider: &str, model: &str) -> Result<(), Fault> {
+        // This hosted API limits Unicode characters in addition to wire bytes.
+        if provider == "neuraldeep" && model == "qwen3-tts" && self.input.chars().count() > 5000 {
+            return Err(TOO_LARGE);
+        }
+        self.model = model.to_owned();
+        Ok(())
+    }
+
+    pub fn check_audio(
+        &self,
+        mime: &str,
+        headers: &reqwest::header::HeaderMap,
+    ) -> Result<zato::usage::Usage, Fault> {
+        if self.response_format.as_deref() == Some("wav")
+            && !matches!(mime, "audio/wav" | "audio/x-wav")
+        {
+            return Err(crate::http::UPSTREAM);
+        }
+        let mut usage = zato::usage::Usage::default();
+        usage
+            .service
+            .insert("tts_characters", self.input.chars().count().into());
+        if let Some(engine) = headers.get("x-tts-engine")
+            && matches!(engine.as_bytes(), b"qwen" | b"espeech")
+        {
+            usage.service.insert("tts_qwen", (engine == "qwen").into());
+            usage
+                .service
+                .insert("tts_espeech", (engine == "espeech").into());
+        }
+        Ok(usage)
+    }
 }
 
 pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
@@ -65,7 +101,7 @@ pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, 
     let (mut speech, n) = read_json::<Speech>(req, 1024 * 1024).await?;
     if speech.model.is_empty()
         || speech.model.len() > 256
-        || speech.input.is_empty()
+        || speech.input.trim().is_empty()
         || speech.voice.is_empty()
         || speech.voice.len() > 256
     {
@@ -296,4 +332,28 @@ pub fn transcription(body: &Value, diarized: bool) -> bool {
                     (Some(start), Some(end)) if start >= 0.0 && end >= start)
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hosted_tts_bounds_characters_before_dispatch() {
+        let mut speech: Speech = serde_json::from_value(json!({
+            "model":"tts/qwen3","voice":"serena","input":"я".repeat(5000),"response_format":"wav"
+        }))
+        .unwrap();
+        assert!(speech.bind("neuraldeep", "qwen3-tts").is_ok());
+        speech.input.push('!');
+        assert!(matches!(
+            speech.bind("neuraldeep", "qwen3-tts"),
+            Err(Fault(413, _))
+        ));
+        assert!(speech.bind("home", "other").is_ok());
+        assert!(
+            speech
+                .check_audio("audio/mpeg", &Default::default())
+                .is_err()
+        );
+    }
 }

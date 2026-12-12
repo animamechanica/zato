@@ -81,7 +81,7 @@ pub async fn send(
                 request.json(r)
             }
             Payload::Speech(speech) => {
-                speech.model.clone_from(&o.upstream_model);
+                speech.bind(&d.provider, &o.upstream_model)?;
                 request.json(speech)
             }
             Payload::Multipart(form) => request.multipart(
@@ -166,30 +166,7 @@ pub async fn send(
             .into_iter()
             .find(|ty| content_type(upstream.headers(), ty))
             .ok_or(UPSTREAM)?;
-            if speech.response_format.as_deref() == Some("wav")
-                && !matches!(mime, "audio/wav" | "audio/x-wav")
-            {
-                return Err(UPSTREAM);
-            }
-            trace
-                .usage
-                .service
-                .insert("tts_characters", speech.input.chars().count().into());
-            if let Some(engine) = upstream.headers().get("x-tts-engine") {
-                match engine.as_bytes() {
-                    b"qwen" | b"espeech" => {
-                        trace
-                            .usage
-                            .service
-                            .insert("tts_qwen", (engine == "qwen").into());
-                        trace
-                            .usage
-                            .service
-                            .insert("tts_espeech", (engine == "espeech").into());
-                    }
-                    _ => {}
-                }
-            }
+            trace.usage = speech.check_audio(mime, upstream.headers())?;
             return Ok(Reply::Stream(upstream, permit, Kind::Audio(mime)));
         }
         let stream = match payload {

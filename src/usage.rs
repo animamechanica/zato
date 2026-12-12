@@ -527,6 +527,8 @@ impl Trace {
         v["usage_complete"] = json!(self.usage.complete);
         v["usage_source"] = json!(if self.usage.from_timings {
             "timings"
+        } else if self.usage.service.contains_key("tts_characters") {
+            "gateway"
         } else if self.usage.prompt_tokens.is_some()
             || self.usage.completion_tokens.is_some()
             || !self.usage.service.is_empty()

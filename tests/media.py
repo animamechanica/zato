@@ -199,6 +199,9 @@ def exercise(root, server):
             conn.close()
         wait_until(lambda: call(admin, CONSOLE, op)["requests"][0]["outcome"] == "incomplete")
         assert len(server.calls) == 5
+        row = call(admin, CONSOLE, op)["requests"][0]
+        assert row["usage"]["service"] == {"tts_characters": len(SPEECH["input"])}
+        assert row["usage_source"] == "gateway"
         assert all(text not in log.read_text() for text in
                    (key, "sensitive.wav", "private-", "stt-internal"))
         print("ok  early binary chunk, permit held to EOF, truncation, no retry, private logs")
