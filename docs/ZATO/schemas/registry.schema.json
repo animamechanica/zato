@@ -231,6 +231,38 @@
                 },
                 "approved": {
                   "type": "boolean"
+                },
+                "domains": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "min",
+                          "max"
+                        ],
+                        "properties": {
+                          "min": {
+                            "type": "integer"
+                          },
+                          "max": {
+                            "type": "integer"
+                          }
+                        }
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
                 }
               },
               "required": [
@@ -256,12 +288,20 @@
           "base_url",
           "auth",
           "enabled",
-          "observed_state",
           "capacity_group",
           "offerings"
         ]
       },
       "minItems": 1
+    },
+    "capacity_groups": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      }
     }
   },
   "required": [

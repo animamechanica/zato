@@ -71,6 +71,10 @@ def validate(root: Path, *, allow_fixture: bool = False,
     for deployment in deployments.values():
         if deployment['provider'] not in providers or deployment['app'] not in apps:
             raise ConfigError('deployment references unknown provider/app')
+        if deployment['capacity_group'] not in registry.get('capacity_groups', {}):
+            raise ConfigError('undefined capacity group')
+        if registry['fixture_only'] != ('observed_state' in deployment):
+            raise ConfigError('observed_state is required only in fixtures')
         origin = urlsplit(deployment['base_url'])
         if (origin.scheme not in ('http', 'https') or not origin.hostname or origin.username
                 or origin.password or origin.query or origin.fragment or origin.path not in ('', '/')):
@@ -89,6 +93,11 @@ def validate(root: Path, *, allow_fixture: bool = False,
         for offer in deployment['offerings']:
             if offer['id'] in offering_ids:
                 raise ConfigError('offering IDs must be unique')
+            for name, domain in offer.get('domains', {}).items():
+                if name not in offer['parameters']:
+                    raise ConfigError('domain for undeclared parameter')
+                if isinstance(domain, dict) and domain['min'] > domain['max']:
+                    raise ConfigError('empty parameter domain')
             offering_ids.add(offer['id'])
             if offer['model'] not in models:
                 raise ConfigError('unknown offering model')

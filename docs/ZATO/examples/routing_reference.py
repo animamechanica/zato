@@ -133,7 +133,7 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
                 reason = 'privacy_chain'
             elif not deployment['enabled'] or not offer['approved']:
                 reason = 'not_approved_or_enabled'
-            elif deployment['observed_state'] != 'ready':
+            elif deployment.get('observed_state') != 'ready':
                 reason = 'not_ready'
             elif offer['profile'] != request.profile:
                 reason = 'profile'

@@ -77,6 +77,19 @@ aliases:
   images/default: demo/image@r1
   music/default: demo/music@r1
   responses/external: demo/external-responses@r1
+capacity_groups:
+  decision: 4
+  embed-a: 4
+  embed-b: 4
+  external: 4
+  home-shared: 4
+  lab-llm: 4
+  media: 4
+  music: 4
+  speaker: 4
+  speech-a: 4
+  speech-b: 4
+  speech-quality: 4
 deployments:
 - id: home-ollama-01
   provider: home
@@ -92,6 +105,8 @@ deployments:
   - id: home-ollama-01.chat
     model: demo/chat-small@r1-q4
     operation: llm.chat
+    domains:
+      max_tokens: {min: 1, max: 4096}
     profile: openai.chat.v1
     upstream_model: local-chat
     parameters:
@@ -141,6 +156,8 @@ deployments:
   - id: private-vllm-01.chat
     model: demo/chat-small@r1-q4
     operation: llm.chat
+    domains:
+      max_tokens: {min: 1, max: 4096}
     profile: openai.chat.v1
     upstream_model: served-chat
     parameters:

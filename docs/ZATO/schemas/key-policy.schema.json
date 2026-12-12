@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9._-]{0,79}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_./:@+-]*$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9._-]{0,79}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "private_only": {
+      "type": "boolean"
+    },
+    "allow_fallbacks": {
+      "type": "boolean"
+    },
+    "max_inflight": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    }
+  },
+  "required": [
+    "operations",
+    "models",
+    "providers",
+    "private_only",
+    "allow_fallbacks",
+    "max_inflight"
+  ]
+}

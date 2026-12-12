@@ -1,0 +1,520 @@
+openapi: 3.1.0
+info:
+  title: ZATO operator API
+  version: 0.3.0-design
+servers:
+- url: http://127.0.0.1:9091
+security:
+- Operator: []
+paths:
+  /admin/v1/status:
+    get:
+      operationId: status
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  ready:
+                    type: boolean
+                  config:
+                    $ref: '#/components/schemas/Revision'
+                required:
+                - ready
+                - config
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/v1/config:
+    get:
+      operationId: activeConfig
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revision'
+          headers:
+            ETag:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/v1/config/validate:
+    post:
+      operationId: validateConfig
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  digest:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+                  valid:
+                    type: boolean
+                  errors:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                required:
+                - digest
+                - valid
+                - errors
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                digest:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+              required:
+              - digest
+  /admin/v1/config/activate:
+    post:
+      operationId: activateConfig
+      parameters:
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^"[1-9][0-9]*"$
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revision'
+        '412':
+          description: Stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: Precondition required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                digest:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+              required:
+              - digest
+  /admin/v1/route-preview:
+    post:
+      operationId: preview
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  selected:
+                    type:
+                    - string
+                    - 'null'
+                  rejected:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      properties:
+                        offering:
+                          type: string
+                          minLength: 1
+                        reason:
+                          type: string
+                          minLength: 1
+                      required:
+                      - offering
+                      - reason
+                required:
+                - selected
+                - rejected
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Preview'
+  /admin/v1/deployments:
+    get:
+      operationId: deployments
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Deployment'
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/v1/deployments/{id}/drain:
+    post:
+      operationId: drain
+      parameters:
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^"[1-9][0-9]*"$
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revision'
+        '412':
+          description: Stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: Precondition required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+              required:
+              - reason
+  /admin/v1/keys:
+    post:
+      operationId: issueKey
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  key_id:
+                    type: string
+                    minLength: 1
+                  secret:
+                    type: string
+                    minLength: 1
+                    description: Returned once. Never log.
+                required:
+                - key_id
+                - secret
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                const: no-store
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Key'
+  /admin/v1/keys/{id}/revoke:
+    post:
+      operationId: revokeKey
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  key_id:
+                    type: string
+                    minLength: 1
+                  revoked_at:
+                    type: integer
+                    minimum: 1
+                required:
+                - key_id
+                - revoked_at
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+              required:
+              - reason
+components:
+  securitySchemes:
+    Operator:
+      type: http
+      scheme: bearer
+  schemas:
+    KeyPolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        operations:
+          type: array
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9._-]{0,79}$
+          minItems: 1
+          uniqueItems: true
+        models:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 256
+            pattern: ^[A-Za-z0-9][A-Za-z0-9_./:@+-]*$
+          minItems: 1
+          uniqueItems: true
+        providers:
+          type: array
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9._-]{0,79}$
+          minItems: 1
+          uniqueItems: true
+        private_only:
+          type: boolean
+        allow_fallbacks:
+          type: boolean
+        max_inflight:
+          type: integer
+          minimum: 1
+          maximum: 65535
+      required:
+      - operations
+      - models
+      - providers
+      - private_only
+      - allow_fallbacks
+      - max_inflight
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              minLength: 1
+            message:
+              type: string
+              minLength: 1
+          required:
+          - code
+          - message
+      required:
+      - error
+    Revision:
+      type: object
+      additionalProperties: false
+      properties:
+        revision:
+          type: integer
+          minimum: 1
+        digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+      required:
+      - revision
+      - digest
+    Deployment:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        provider:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          enum:
+          - unknown
+          - ready
+          - cold
+          - unavailable
+          - draining
+        inflight:
+          type: integer
+          minimum: 0
+        capacity_group:
+          type: string
+          minLength: 1
+      required:
+      - id
+      - provider
+      - state
+      - inflight
+      - capacity_group
+    Key:
+      type: object
+      additionalProperties: false
+      properties:
+        tenant_id:
+          type: string
+          minLength: 1
+        policy:
+          $ref: '#/components/schemas/KeyPolicy'
+        expires_at:
+          type:
+          - integer
+          - 'null'
+      required:
+      - tenant_id
+      - policy
+      - expires_at
+    Preview:
+      type: object
+      additionalProperties: false
+      properties:
+        key_id:
+          type: string
+          minLength: 1
+        operation:
+          type: string
+          minLength: 1
+        model:
+          type: string
+          minLength: 1
+        profile:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+        features:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        input_bytes:
+          type: integer
+          minimum: 0
+      required:
+      - key_id
+      - operation
+      - model
+      - profile
+      - parameters
+      - features
+      - input_bytes

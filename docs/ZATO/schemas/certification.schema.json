@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "offering": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]{0,79}$"
+    },
+    "model_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "profile": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "runtime": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "sdk": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "suite": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "checked_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "environment": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "contract_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "tests_passed": {
+      "const": true
+    }
+  },
+  "required": [
+    "offering",
+    "model_revision",
+    "profile",
+    "runtime",
+    "sdk",
+    "suite",
+    "checked_at",
+    "environment",
+    "contract_sha256",
+    "tests_passed"
+  ]
+}

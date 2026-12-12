@@ -1,0 +1,15 @@
+{
+  "operations": [
+    "llm.chat"
+  ],
+  "models": [
+    "demo/chat-small@r1-q4"
+  ],
+  "providers": [
+    "home",
+    "private-lab"
+  ],
+  "private_only": true,
+  "allow_fallbacks": false,
+  "max_inflight": 2
+}
