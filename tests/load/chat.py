@@ -77,7 +77,8 @@ def configure(registry):
 
 @contextmanager
 def router(root, stderr, **policy):
-    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32), ZATO_STDERR_LOGS="1")
+    env.pop("ZATO_OTLP_LOGS_ENDPOINT", None)
     env.pop("ZATO_ORIGINS", None)
     db = root / "state.db"
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
@@ -88,7 +89,7 @@ def router(root, stderr, **policy):
         admin = info["admin"]
         wait_until(lambda: call(admin, ADMIN + "/deployments", op)[0]["state"] == "ready")
         key = issue(admin, op, providers=["a"], max_inflight=32, **policy)["secret"]
-        yield proc, info["data"], key
+        yield proc, info["data"], key, admin, op
     finally:
         proc.terminate()
         proc.wait(timeout=4)
@@ -160,7 +161,7 @@ def measure(url, key, stream, process, count=SAMPLES, worker=client):
 
 
 def compare(root, app):
-    with tempfile.TemporaryFile() as logs, router(root, logs) as (proc, url, key):
+    with tempfile.TemporaryFile() as logs, router(root, logs) as (proc, url, key, admin, op):
         for stream in (False, True):
             for address, credential, pid in [(f"http://127.0.0.1:{app.server_port}", "", app.pid),
                                               (url, key, proc.pid)]:
@@ -178,12 +179,17 @@ def compare(root, app):
         assert all(e["attempts"] == 1 and e["outcome"] == "ok"
                    for e in events if e["event"] == "request_finished")
         assert not any(e["dropped_events"] for e in events)
-        print("PASS", n, "proxied, no errors, retries or dropped events")
+        def report():
+            return call(admin, ADMIN + "/analytics", op, dict(hours=1, group="tenant"))
+
+        wait_until(lambda: report()["total"]["requests"] == n)
+        assert not report()["dropped"]
+        print("PASS", n, "proxied and aggregated, no errors, retries or dropped events")
 
 
 def blocked(root):
     # A full stderr pipe must not hold any HTTP worker or slot.
-    with router(root, subprocess.PIPE) as (proc, url, key):
+    with router(root, subprocess.PIPE) as (proc, url, key, admin, op):
         metrics = measure(url, key, False, psutil.Process(proc.pid), 2200)
         dropped = threading.Event()
 

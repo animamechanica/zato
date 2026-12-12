@@ -105,9 +105,13 @@ def check_publication(root, servers):
 
 
 @contextmanager
-def gateway(root, servers, *, extra=None, **options):
+def gateway(root, servers, *, extra=None, stderr_logs=True, otlp_port=None, **options):
     digest = bundle(root, servers, extra=extra)
-    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32), ZATO_STDERR_LOGS="1" if stderr_logs else "0")
+    env.pop("ZATO_OTLP_LOGS_ENDPOINT", None)
+    env.pop("ZATO_OTLP_BEARER_FILE", None)
+    if otlp_port:
+        env["ZATO_OTLP_LOGS_ENDPOINT"] = f"http://127.0.0.1:{otlp_port}/v1/logs"
     db = root / "control.db"
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
     path = root / "events.log"

@@ -35,6 +35,7 @@ pub fn router(s: Runtime) -> Router {
         .route("/admin/v1/console/packages", get(packages))
         .route("/admin/v1/console", get(console))
         .route("/admin/v1/analytics", post(crate::analytics::report))
+        .route("/admin/v1/logging", post(logging))
         .route("/admin/v1/deployments", get(deployments))
         .route("/admin/v1/keys", post(issue))
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
@@ -117,8 +118,41 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
     }
     Ok(Json(
         json!({"config":revision(&s),"nodes":nodes,"models":models,"data_port":s.data_port,
-         "keys":keys,"more_keys":more,"requests":s.recent.snapshot()}),
+         "keys":keys,"more_keys":more,"requests":s.recent.snapshot(),
+         "logging":s.recent.history.as_ref().map(|h|h.status())}),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Logging {
+    local: bool,
+    otel: bool,
+}
+
+async fn logging(
+    State(s): State<Shared>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    let revision = expected(&h)?;
+    let (choice, _) = read_json::<Logging>(req, 512).await?;
+    let unavailable = Fault(503, "analytics_unavailable");
+    let history = s.recent.history.clone().ok_or(unavailable)?;
+    if choice.otel && history.status()["destination"].is_null() {
+        return Err(INVALID);
+    }
+    tokio::task::spawn_blocking(move || {
+        if !history
+            .configure(revision, choice.local, choice.otel)
+            .map_err(|_| unavailable)?
+        {
+            return Err(Fault(412, "revision_conflict"));
+        }
+        Ok(Json(history.status()))
+    })
+    .await
+    .map_err(|_| unavailable)?
 }
 
 #[derive(Deserialize)]

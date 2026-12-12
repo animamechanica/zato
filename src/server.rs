@@ -477,7 +477,10 @@ pub async fn serve(
     };
     let server = Arc::new(Server {
         revision,
-        recent: Recent::with_history(zato::history::History::open(store.history_path())),
+        recent: Recent::with_history(zato::history::History::open(
+            store.history_path(),
+            zato::otel::Exporter::from_env()?,
+        )),
         store,
         bundle: prepared.bundle,
         upstreams: prepared.upstreams,

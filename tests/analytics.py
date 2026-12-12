@@ -129,10 +129,13 @@ def reports(admin, op, ids, rows):
     hit = report(tenant="alpha", key_id=ids[0], node="a-01", model=ALIAS)
     assert hit["total"]["requests"] == 1 and hit["total"]["hit_rate"] == 1
     assert report(key_id=ids[0], tenant="beta")["groups"] == []
-    for hours in (1, 6, 24, 168, 720):
+    for hours in (1, 6, 24, 168, 720, 2160, 8760, 17520):
         period = report(hours=hours)
-        assert period["end"] - period["start"] == hours * 3600000 == period["step"] * 30
-        assert len(period["series"]) == 30
+        columns = {168: 28, 8760: 73, 17520: 73}.get(hours, 30)
+        assert period["end"] - period["start"] == hours * 3600000 == period["step"] * columns
+        assert len(period["series"]) == columns
+        unit = 60_000 if hours <= 24 else 3600_000 if hours <= 720 else 86_400_000
+        assert period["start"] % unit == period["step"] % unit == 0
         for field in ("requests", "errors", "cache_samples", "cache_input", "cached"):
             assert sum(b[field] for b in period["series"]) == total[field]
     return full
@@ -160,7 +163,11 @@ def test(root, a, b):
     assert history.is_file() and history.stat().st_mode & 0o077 == 0
     with sqlite3.connect(history) as sql:
         saved = [json.loads(body) for body, in sql.execute("SELECT body FROM requests")]
-    assert len(saved) == len(rows) and {r["id"]: r for r in saved} == {r["id"]: r for r in rows}
+        assert not saved
+        stored = sql.execute("SELECT at,labels,stats FROM rollups").fetchall()
+        assert all(at % 60_000 == 0 for at, _, _ in stored)
+        assert not any(row["id"] in json.dumps(stored) for row in rows)
+        assert sum(json.loads(entry[2])["totals"]["requests"] for entry in stored) == 21
     private = [MARKER, REPLY, "client-cookie", "sensitive-upstream-error", "private_metric",
                op, env["ZATO_MASTER_KEY"], *(g["secret"] for g in grants)]
     raw = json.dumps([result, rows, saved])
@@ -174,6 +181,8 @@ def test(root, a, b):
         for field in ("total", "groups", "metrics", "filters"):
             assert restored[field] == result[field]
         assert ids[0] in restored["filters"]["key_id"]
+        # The default never writes a stream of diagnostic events to stderr.
+        assert not call(admin, CONSOLE, op)["logging"]["stderr"]
 
 
 if __name__ == "__main__":

@@ -1,0 +1,196 @@
+//! Mergeable request statistics. No per-request IDs, timestamps or payloads.
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub const DIMENSIONS: [&str; 4] = ["tenant", "key_id", "node", "model"];
+pub type Labels = [String; 4];
+pub type Metrics = BTreeMap<String, (f64, usize)>;
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Summary {
+    pub totals: Totals,
+    pub metrics: Metrics,
+}
+
+impl Summary {
+    pub fn record(&mut self, row: &Value) {
+        self.totals.record(row);
+        // Only fields normalized by Usage are present. Count each independently.
+        let mut observe = |name: &str, v: &Value| {
+            if let Some(n) = v
+                .as_f64()
+                .or_else(|| v.as_bool().map(|b| u8::from(b) as f64))
+                && (0.0..=9_007_199_254_740_991.0).contains(&n)
+            {
+                let m = self.metrics.entry(name.to_owned()).or_default();
+                m.0 += n;
+                m.1 += 1;
+            }
+        };
+        for field in [
+            "headers_ms",
+            "input_bytes",
+            "output_bytes",
+            "ms",
+            "attempts",
+            "ttfb_ms",
+            "ttft_ms",
+        ] {
+            observe(field, &row[field]);
+        }
+        let usage = &row["usage"];
+        for field in [
+            "prompt_tokens",
+            "completion_tokens",
+            "input_cache_read",
+            "input_cache_write",
+            "input_uncached",
+            "output_text",
+            "output_reasoning",
+        ] {
+            observe(field, &usage[field]);
+        }
+        if let Some(provider) = usage["gufo"].as_object() {
+            for (field, v) in provider {
+                if field.len() <= 48 && field.bytes().all(|c| c.is_ascii_lowercase() || c == b'_') {
+                    observe(&format!("gufo.{field}"), v);
+                }
+            }
+        }
+    }
+
+    pub fn merge(&mut self, source: &Self) {
+        self.totals.merge(&source.totals);
+        for (field, (sum, count)) in &source.metrics {
+            let m = self.metrics.entry(field.clone()).or_default();
+            m.0 += sum;
+            m.1 += count;
+        }
+    }
+}
+
+// Milliseconds up to 1023 are exact. Larger samples share the first ten
+// significant bits, bounding error below 0.2% regardless of retention.
+#[derive(Default, Serialize, Deserialize)]
+struct Histogram(BTreeMap<u64, usize>);
+impl Histogram {
+    fn observe(&mut self, sample: &Value) {
+        if let Some(ms) = sample.as_u64() {
+            let shift = ms.checked_ilog2().unwrap_or(0).saturating_sub(9);
+            *self.0.entry(ms >> shift << shift).or_default() += 1;
+        }
+    }
+    fn count(&self) -> usize {
+        self.0.values().sum()
+    }
+    fn merge(&mut self, other: &Self) {
+        for (&ms, n) in &other.0 {
+            *self.0.entry(ms).or_default() += n;
+        }
+    }
+    fn percentile(&self, pct: usize) -> Option<u64> {
+        let mut rank = (self.count() * pct).div_ceil(100);
+        for (&ms, &n) in &self.0 {
+            if n >= rank {
+                return Some(ms);
+            }
+            rank -= n;
+        }
+        None
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Totals {
+    pub requests: usize,
+    errors: usize,
+    complete: usize,
+    prompt: Option<u64>,
+    output: Option<u64>,
+    cache_samples: usize,
+    cache_input: u64,
+    cached: u64,
+    durations: Histogram,
+    ttfb: Histogram,
+    ttft: Histogram,
+}
+
+fn tokens(value: &Value) -> Option<u64> {
+    // Limit outliers to a range that can also be added exactly by the UI.
+    value.as_u64().filter(|n| *n <= u32::MAX.into())
+}
+
+impl Totals {
+    pub fn merge(&mut self, other: &Self) {
+        self.requests += other.requests;
+        self.errors += other.errors;
+        self.complete += other.complete;
+        if let Some(n) = other.prompt {
+            *self.prompt.get_or_insert(0) += n;
+        }
+        if let Some(n) = other.output {
+            *self.output.get_or_insert(0) += n;
+        }
+        self.cache_samples += other.cache_samples;
+        self.cache_input += other.cache_input;
+        self.cached += other.cached;
+        self.durations.merge(&other.durations);
+        self.ttfb.merge(&other.ttfb);
+        self.ttft.merge(&other.ttft);
+    }
+    fn record(&mut self, r: &Value) {
+        self.requests += 1;
+        self.errors += usize::from(r["outcome"] != "ok");
+        self.durations.observe(&r["ms"]);
+        self.ttfb.observe(&r["ttfb_ms"]);
+        self.ttft.observe(&r["ttft_ms"]);
+        let u = &r["usage"];
+        self.complete += usize::from(u["complete"] == true);
+        if let Some(input) = tokens(&u["prompt_tokens"]) {
+            *self.prompt.get_or_insert(0) += input;
+            if let Some(read) = tokens(&u["input_cache_read"]).filter(|n| *n <= input) {
+                self.cache_samples += 1;
+                self.cache_input += input;
+                self.cached += read;
+            }
+        }
+        if let Some(count) = tokens(&u["completion_tokens"]) {
+            *self.output.get_or_insert(0) += count;
+        }
+    }
+
+    pub fn result(self) -> Value {
+        json!({
+            "requests": self.requests,"errors":self.errors,"complete":self.complete,
+            "input": self.prompt, "output": self.output, "cache_samples":self.cache_samples,
+            "cache_input":self.cache_input, "cached":self.cached,
+            "hit_rate":(self.cache_input>0).then(||self.cached as f64/self.cache_input as f64),
+            "p50_ms":self.durations.percentile(50), "p95_ms":self.durations.percentile(95),
+            "ttfb_ms":self.ttfb.percentile(50), "ttft_ms":self.ttft.percentile(50),
+            "ttft_samples":self.ttft.count()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn weighted_hits_and_missing_timings() {
+        let mut t = Totals::default();
+        for (total, read) in [(20, Some(20)), (80, Some(0)), (100, None), (2, Some(3))] {
+            t.record(
+                &json!({"usage":{"prompt_tokens":total,"input_cache_read":read},
+                "ms":total, "outcome":"ok"}),
+            );
+        }
+        let v = t.result();
+        assert_eq!(v["hit_rate"], 0.2);
+        assert_eq!(v["cache_samples"], 2);
+        assert_eq!(v["p95_ms"], 100);
+        assert_eq!(v["p50_ms"], 20);
+        assert!(v["ttft_ms"].is_null() && v["output"].is_null());
+        assert!(Totals::default().result()["hit_rate"].is_null());
+    }
+}

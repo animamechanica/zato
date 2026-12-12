@@ -13,6 +13,12 @@ use std::{
 };
 use uuid::Uuid;
 
+pub fn stderr_enabled() -> bool {
+    static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var("ZATO_STDERR_LOGS").as_deref() == Ok("1"));
+    *ENABLED
+}
+
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static LOG: LazyLock<SyncSender<Value>> = LazyLock::new(|| {
     let (writer, reader) = sync_channel(4096);
@@ -321,13 +327,16 @@ pub struct Recent {
 
 impl Recent {
     pub fn snapshot(&self) -> Vec<Value> {
-        self.rows.lock().unwrap().iter().cloned().collect()
+        let mut rows = self.rows.lock().unwrap();
+        let cutoff = crate::history::now().saturating_sub(86_400_000);
+        rows.retain(|row| row["at"].as_i64().is_some_and(|at| at >= cutoff));
+        rows.iter().cloned().collect()
     }
 
     pub fn with_history(history: crate::history::History) -> Self {
         Self {
+            rows: Arc::new(Mutex::new(history.restore().unwrap_or_default())),
             history: Some(history),
-            ..Self::default()
         }
     }
 
@@ -459,6 +468,9 @@ impl Trace {
         self.emit("request_finished", outcome);
     }
     fn emit(&self, event: &str, outcome: &str) {
+        if event != "request_finished" && !stderr_enabled() {
+            return;
+        }
         let mut v = self.meta.clone();
         v["event"] = json!(event);
         v["timestamp_ms"] = json!(
@@ -488,7 +500,7 @@ impl Trace {
         if event == "request_finished" {
             self.recent.record(&v);
         }
-        if LOG.try_send(v).is_err() {
+        if stderr_enabled() && LOG.try_send(v).is_err() {
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -521,8 +533,10 @@ mod tests {
     fn operator_history_is_bounded_and_only_includes_public_identifiers() {
         let recent = Recent::default();
         for i in 1..=51 {
-            recent.record(&json!({"request_id": i, "key_id":"public-id",
-                "tenant_id":"demo", "secret":"hidden", "payload":"hidden"}));
+            recent.record(
+                &json!({"request_id": i, "timestamp_ms":crate::history::now(), "key_id":"public-id",
+                "tenant_id":"demo", "secret":"hidden", "payload":"hidden"}),
+            );
         }
         let rows = recent.snapshot();
         assert_eq!(rows.len(), 50);

@@ -125,16 +125,18 @@ async fn dispatch(g: &Gateway, req: Request, id: Uuid, ip: Option<IpAddr>) -> Re
     let count = |key: &str| result.as_ref().ok()?.get("usage")?.get(key)?.as_u64();
     let input = count("prompt_tokens");
     let output = count("completion_tokens");
-    eprintln!(
-        "{}",
-        json!({
-            "event":"attempt_finished","request_id":id.to_string(),"attempt_id":1,
-            "provider":target.provider,"deployment":target.deployment,"model":g.snapshot.model,
-            "http_status":result.as_ref().err().map_or(200,|e|e.0.as_u16()),
-            "usage":{"prompt_tokens":input,"completion_tokens":output},
-            "usage_complete":input.is_some() && output.is_some()
-        })
-    );
+    if zato::usage::stderr_enabled() {
+        eprintln!(
+            "{}",
+            json!({
+                "event":"attempt_finished","request_id":id.to_string(),"attempt_id":1,
+                "provider":target.provider,"deployment":target.deployment,"model":g.snapshot.model,
+                "http_status":result.as_ref().err().map_or(200,|e|e.0.as_u16()),
+                "usage":{"prompt_tokens":input,"completion_tokens":output},
+                "usage_complete":input.is_some() && output.is_some()
+            })
+        );
+    }
     result
 }
 

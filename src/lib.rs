@@ -10,5 +10,7 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 pub mod auth;
 pub mod history;
+pub mod otel;
+pub mod rollup;
 pub mod selection;
 pub mod usage;
