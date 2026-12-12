@@ -1,7 +1,8 @@
 'use strict';
 
 const dimensions={tenant:'Клиент',key_id:'Ключ',node:'Узел',model:'Модель'};
-const periods=[['1','За час'],['6','За 6 часов'],['24','За сутки'],['168','За 7 дней'],['720','За 30 дней']];
+const periods=[['1','За час'],['6','За 6 часов'],['24','За сутки'],['168','За 7 дней'],['720','За 30 дней'],
+  ['2160','За 90 дней'],['8760','За год'],['17520','За 2 года']];
 const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
 const number=n=>Number.isFinite(n)?fmt.format(n):'—';
 const ms=n=>Number.isFinite(n)?number(n)+' мс':'—';
@@ -69,25 +70,29 @@ const charts={
   ttft_ms:['Первый токен SSE · p50',ms],input:['Входные токены',number],
   output:['Выходные токены',number],cached:['Токены из кеша',number]
 };
-const stamp=(at,step)=>new Date(at).toLocaleString('ru-RU',step<24*3600000/30?
+const stamp=(at,step)=>new Date(at).toLocaleString('ru-RU',step>=86400000?
+  {day:'2-digit',month:'2-digit',year:'2-digit'}:step<24*3600000/30?
   {hour:'2-digit',minute:'2-digit'}:{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const interval=step=>step>=86400000?number(step/86400000)+' дн.':
+  step>=3600000?number(step/3600000)+' ч':number(step/60000)+' мин';
 function chart(report,field) {
   const [title,format]=charts[field];
   const values=report.series.map(row=>field==='cached'&&!row.cache_samples?null:row[field]);
   const max=field==='hit_rate'?1:Math.max(...values,1);
   const x=i=>stamp(report.start+i*report.step,report.step);
+  const width=300/values.length;
   const bars=values.map((n,i)=>{
     const y=n==null?0:Math.min(96,Math.max(2,96*n/max));
     const text=x(i)+' – '+x(i+1)+' · '+format(n);
     return '<g data-info="'+esc(text)+'"><title>'+esc(text)+'</title>'+
-      '<rect class="zone" x="'+i*10+'" width="10" height="100"/>'+
-      (y?'<rect x="'+(i*10+1)+'" y="'+(98-y)+'" width="8" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+'</g>';
+      '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
+      (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+'</g>';
   }).join('');
   return '<div class="sheet plot"><div class="detailAction"><h3>'+title+'</h3><span>'+format(max)+'</span></div>'+
     '<svg role="img" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
     '<path d="M0 2H300 M0 50H300 M0 98H300"/>'+bars+'</svg>'+
     '<div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
-    '<p role="status">'+(values.some(Number.isFinite)?'Интервал · '+number(report.step/60000)+' мин':'Нет замеров за период')+'</p></div>';
+    '<p role="status">'+(values.some(Number.isFinite)?'Интервал · '+interval(report.step):'Нет замеров за период')+'</p></div>';
 }
 function breakdown(data) {
   const field=statsQuery.group;
@@ -140,7 +145,7 @@ function drawReport(data) {
   const expanded=Array.from(root.querySelectorAll('details'),d=>d.open);
   const nodes=snapshot.nodes.filter(n=>!statsQuery.filters.node||statsQuery.filters.node===n.id);
   root.innerHTML=warning+summary+notes+plots+breakdown(data)+metricTable(data.metrics)+
-    nodes.map(nodeSummary).join('')+'<p class="help">История · до 100 000 последних запросов за 30 дней. Пропуски отмечены прочерком.</p>';
+    nodes.map(nodeSummary).join('')+'<p class="help">Статистика хранится 2 года независимо от журнала. Прочерк означает, что замеров нет.</p>';
   root.querySelectorAll('details').forEach((el,i)=>el.open=!!expanded[i]);
   $('chooseMetric').onchange=e=>$('thirdPlot').innerHTML=chart(data,e.target.value);
   root.onpointerover=e=>{

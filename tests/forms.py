@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 
 from core import ADMIN, CONSOLE, backend, call, gateway
+from logging_options import Collector
 from media import audio
 from mock_chat import App, bundle
 from text import FINGERPRINT, HEADER, Text, text
@@ -105,8 +106,11 @@ def main():
             registry["deployments"][1].update(base_url=origin,
                 auth={"mode": "file", "ref": "file:/run/secrets/synthetic"})
 
-        with patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
-                root, {"a": a}) as (data, admin, op, path):
+        with backend(handler=Collector) as sink, patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
+                root, {"a": a}, stderr_logs=False,
+                otlp_port=sink.server_port if args.browser == "webkit" else None
+        ) as (data, admin, op, path):
+            sink.mode = "ok"
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"
             stage.mkdir(parents=True)
@@ -114,6 +118,9 @@ def main():
             stage.rename(stage.with_name(digest))
             run_browser(args, admin, data, op, digest)
             state = call(admin, CONSOLE, op)
+            assert not state["logging"]["local"] and not state["logging"]["otel"]
+            assert len(sink.calls) == (1 if args.browser == "webkit" else 0)
+            assert all(b"browser-fixture" not in raw for _, _, raw in sink.calls)
             assert not state["keys"] and len(state["nodes"]) == 2
             assert state["config"]["digest"] == digest
             assert state["config"]["revision"] > initial["revision"]

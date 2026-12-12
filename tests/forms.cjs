@@ -85,6 +85,31 @@ async function run(page) {
   await shown('#requestCount');
   assert.equal(await page.innerText('#requestCount'),'0');
   assert.equal(await page.innerText('#hitRate'),'—');
+  await click('logging');
+  await shown('#logLocal');
+  assert(!await page.isChecked('#logLocal'));
+  const collector=engine==='webkit';
+  assert.equal(await page.isEnabled('#logOtel'),collector);
+  assert(!await page.isChecked('#logOtel'));
+  await shot('logging');
+  await page.setViewportSize({width:390,height:844});
+  await shot('logging-390');
+  await page.setViewportSize({width:320,height:640});
+  await shot('logging-320');
+  if(collector)await page.check('#logOtel');
+  await page.check('#logLocal');
+  await click('submit');
+  await page.locator('#modal').waitFor({state:'hidden'});
+  await page.setViewportSize({width:1280,height:840});
+  await nav('requests');
+  await click('logging');
+  await shown('#logLocal');
+  assert(await page.isChecked('#logLocal'));
+  assert.equal(await page.isChecked('#logOtel'),collector);
+  await page.uncheck('#logLocal');
+  await click('submit');
+  await page.locator('#modal').waitFor({state:'hidden'});
+  assert.match(await page.innerText('#subtitle'),/в памяти/);
   await nav('overview');
   await click('action');
   await shown('#tenant');
@@ -118,6 +143,22 @@ async function run(page) {
   assert.equal(await page.innerText('#answer'),'ok');
   await page.keyboard.press('Escape');
   await shown('tr[data-section=requests]');
+  if(collector){
+    await page.waitForFunction(async()=>{
+      const session=sessionStorage.getItem('zato.operator');
+      const response=await fetch('/admin/v1/console',{headers:{Authorization:'Bearer '+session,'X-Zato-Console':'1'}});
+      return (await response.json()).logging.sent===1;
+    });
+    await nav('requests');
+    await click('logging');
+    await shown('#logOtel');
+    assert(await page.isChecked('#logOtel'));
+    assert(!await page.isChecked('#logLocal'));
+    await page.uncheck('#logOtel');
+    await click('submit');
+    await page.locator('#modal').waitFor({state:'hidden'});
+    await nav('overview');
+  }
   await click('test');
   await shown('#plan .ok');
   assert.equal(await page.locator('#run').count(),0);
@@ -297,6 +338,10 @@ async function run(page) {
   await nav('analytics');
   await shown('#requestCount');
   assert.equal(await page.innerText('#requestCount'),'5');
+  await page.selectOption('#period','17520');
+  await shown('#report:not([aria-busy])');
+  assert.equal(await page.innerText('#requestCount'),'5');
+  assert.equal(await page.locator('.plot svg').first().locator('g').count(),73);
   await page.selectOption('#by-tenant','browser-client');
   await page.getByText('30%',{exact:true}).first().waitFor();
   await page.waitForFunction(()=>document.getElementById('requestCount')?.textContent==='1');
@@ -355,7 +400,7 @@ async function run(page) {
   assert(!await page.locator('#workspace').isVisible());
   assert(!await page.inputValue('#token'));
   assert.deepEqual(errors,[]);
-  console.log('PASS /ui, fonts, sign-in, scope, analytics, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, session restore, logout, stale 401');
+  console.log('PASS /ui, fonts, sign-in, scope, logging, qualified models, analytics, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, session restore, logout, stale 401');
 }
 
 (async()=>{

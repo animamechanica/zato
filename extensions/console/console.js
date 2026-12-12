@@ -66,6 +66,12 @@ function placeTools() {
   else document.querySelector(compact.matches?'.sidebar-brand':'.app-sidebar').append(utilities);
 }
 compact.addEventListener('change',placeTools);
+function revealTab(tab){
+  if(!tab||!compact.matches)return;
+  const nav=tab.closest('nav'), rect=tab.getBoundingClientRect();
+  nav.scrollLeft+=rect.left-nav.getBoundingClientRect().left+(rect.width-nav.clientWidth)/2;
+}
+window.addEventListener('resize',()=>revealTab(document.querySelector('nav [aria-current]')));
 
 async function api(url, body, revision) {
   const sentToken=token;
@@ -232,12 +238,14 @@ function render() {
     keys:snapshot.more_keys?'Последние 100 активных ключей':'Активные ключи данных и их ограничения',
     nodes:'Состояние приложений и текущая нагрузка',
     analytics:'Запросы через ZATO за выбранный период',
-    requests:'Последние 50 завершённых вызовов. Содержимое запросов не хранится.'
+    requests:snapshot.stand?'Последние 50 завершённых вызовов.':
+      'До 50 запросов за сутки · '+(!snapshot.logging?.available?'хранилище недоступно':
+        (snapshot.logging.local?'память и диск':'в памяти')+(snapshot.logging.otel?' · отправка в OpenTelemetry':''))
   };
   document.querySelectorAll('nav a').forEach(el=>{
     el.classList.toggle('nav-active',el.hash==='#'+page);
     if(el.hash==='#'+page){
-      if(compact.matches&&!el.hasAttribute('aria-current'))el.scrollIntoView({block:'nearest',inline:'center'});
+      if(!el.hasAttribute('aria-current'))revealTab(el);
       el.setAttribute('aria-current','page');
     }
     else el.removeAttribute('aria-current');

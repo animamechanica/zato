@@ -229,7 +229,9 @@ select.ui-control {text-overflow:ellipsis}
 .pickList small {text-align:right;max-width:40%;overflow-wrap:anywhere}
 input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;accent-color:var(--foreground)}
 .switchRow {min-height:44px}
-.switchRow small {display:block;margin-top:2px}
+.switchRow small {display:block;margin-top:2px;overflow-wrap:anywhere}
+.switchRow:has(:disabled) {cursor:default}
+.switchRow input:disabled {opacity:.55;cursor:default}
 .switchRow input {appearance:none;width:54px;height:32px;padding:3px;border:2px solid var(--border-strong);
   border-radius:var(--radius-pill);background:var(--surface-3);transition:background-color var(--duration-fast)}
 .switchRow input:before {display:block;content:"";background:var(--foreground);width:22px;height:22px;

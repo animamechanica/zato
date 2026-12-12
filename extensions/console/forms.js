@@ -75,6 +75,8 @@ function toast(message) {
 }
 function configureActions() {
   const button=$('action');
+  $('logging').hidden=!!snapshot.stand||!['analytics','requests'].includes(page);
+  $('logging').onclick=loggingForm;
   button.hidden=!!snapshot.stand;
   if(snapshot.stand)return;
   if(page==='analytics'){
@@ -94,6 +96,31 @@ function configureActions() {
       :['chat',modes.length===1&&modes[0]==='llm.chat'?'Открыть чат':'Запрос к модели',()=>openChat('','',undefined,'',modes)];
   button.innerHTML=icon(action[0])+action[1];
   button.onclick=action[2];
+}
+function loggingForm() {
+  const cfg=snapshot.logging;
+  const title='Журнал запросов';
+  if(!cfg?.available){
+    show(title,'<p class="feedback" role="alert">Хранилище статистики недоступно. Проверьте права на файл истории и свободное место.</p>','settings');
+    return;
+  }
+  const toggle=(id,label,hint,checked,disabled=false)=>
+    '<label class="switchRow"><input type="checkbox" role="switch" id="'+id+'"'+
+    (checked?' checked':'')+(disabled?' disabled':'')+'><span>'+label+'<small>'+hint+'</small></span></label>';
+  const counters=cfg.destination?'<div class="inset"><span>Получатель</span>'+code(cfg.destination)+
+    '<small>С запуска шлюза · отправлено '+number(cfg.sent)+' · потеряно '+number(cfg.dropped)+
+    ' · ошибок отправки '+number(cfg.failed_batches)+'</small></div>':'';
+  form(title,'settings',
+    '<div class="inset"><strong>Последние 50 запросов</strong><small>В памяти до 24 часов. Статистика по клиентам, ключам, узлам и моделям хранится отдельно 2 года.</small></div>'+
+    toggle('logLocal','Сохранять на диске','До 50 записей за сутки. При отключении шлюз удалит их с диска.',cfg.local)+
+    toggle('logOtel','Отправлять в OpenTelemetry',cfg.destination?
+      'Только новые записи. Получатель увидит ID запроса, клиента и ключа, маршрут, статус и метрики.':
+      'Задайте адрес коллектора в ZATO_OTLP_LOGS_ENDPOINT при запуске шлюза.',cfg.otel,!cfg.destination)+
+    counters+(cfg.stderr?'<p class="warn">При запуске шлюза отдельно включён вывод событий в stderr.</p>':''),
+    'Сохранить',async()=>{
+      await api(admin+'logging',{local:$('logLocal').checked,otel:$('logOtel').checked},cfg.revision);
+      await complete('Настройки журнала сохранены');
+    },{note:'Без текстов, файлов, IP и секретов.'});
 }
 function detailActions(section,item) {
   if(section==='models'&&!item.offers.some(isText))return;

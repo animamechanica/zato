@@ -61,6 +61,7 @@ def handler(data, admin, op):
                     return self.send(b"", status=404)
                 state = call(admin, SNAPSHOT, op)
                 state["stand"] = True
+                state.pop("logging", None)
                 for item in state["requests"]:
                     item["key_id"] = names.get(item["key_id"])
                 for item in state["keys"]:
