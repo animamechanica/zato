@@ -170,6 +170,9 @@ def exercise(root, server):
                 conn.close()
         wait_until(lambda: upload(data, multi, small, None, hint="wrong") == 400)
         assert not server.calls
+        # A browser's small upload may arrive in one read, through EOF.
+        assert upload(data, key, small, 200, None) == {"text": "private-transcript-marker"}
+        assert server.calls[-1][1]["file"] == b"a" * 2048
         for payload, hint in ((body, "stt"), ((body[n:n+7919] for n in
                                range(0, len(body), 7919)), None)):
             assert upload(data, key, payload, 200, hint) == {"text": "private-transcript-marker"}
@@ -195,7 +198,7 @@ def exercise(root, server):
         finally:
             conn.close()
         wait_until(lambda: call(admin, CONSOLE, op)["requests"][0]["outcome"] == "incomplete")
-        assert len(server.calls) == 4
+        assert len(server.calls) == 5
         assert all(text not in log.read_text() for text in
                    (key, "sensitive.wav", "private-", "stt-internal"))
         print("ok  early binary chunk, permit held to EOF, truncation, no retry, private logs")
@@ -220,7 +223,7 @@ def main():
                          preexec_fn=disk_limit) as (data, admin, op, _):
                 token = grant(admin, op)["secret"]
                 upload(data, token, encode(INPUT[:1024*1024+64]), 507)
-                assert len(server.calls) == 4
+                assert len(server.calls) == 5
             assert not list(scratch.iterdir())
             print("ok  write failure via RLIMIT_FSIZE -> 507, cleanup after process exit")
 

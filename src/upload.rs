@@ -38,14 +38,20 @@ static SCRATCH: Semaphore = Semaphore::const_new(2 * 1024 * 1024 * 1024 / MAX_RE
 #[serde(deny_unknown_fields)]
 pub struct Speech {
     pub model: String,
-    input: String,
+    pub input: String,
     voice: String,
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    response_format: Option<String>,
+    pub response_format: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    language: Option<String>,
     #[serde(default, skip_serializing)]
     provider: Controls,
 }
@@ -70,6 +76,12 @@ pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, 
     q.controls = std::mem::take(&mut speech.provider);
     q.parameters.insert("input".into());
     q.values.insert("voice".into(), json!(speech.voice));
+    if let Some(language) = &speech.language {
+        if language.trim().is_empty() || language.len() > 64 {
+            return Err(INVALID);
+        }
+        q.values.insert("language".into(), json!(language));
+    }
     if let Some(fmt) = &speech.response_format {
         if !matches!(
             fmt.as_str(),
@@ -121,8 +133,16 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
         read.load(Relaxed) > MAX_REQUEST || read.load(Relaxed) - written.load(Relaxed) > 256 * 1024
     };
     let body = StreamReader::new(req.into_body().into_data_stream().map_err(io::Error::other));
-    let input = ReaderStream::with_capacity(body, 64 * 1024).then(|data| async {
+    // Limit read-ahead to one chunk per poll. Yield before reading, including
+    // EOF: multer may poll twice while looking for the opening boundary. If
+    // the second poll delivers both a small file and EOF, it rejects the body.
+    let chunks = ReaderStream::with_capacity(body, 64 * 1024);
+    let input = futures_util::stream::unfold(chunks, |mut chunks| async move {
         tokio::task::yield_now().await;
+        let chunk = chunks.next().await?;
+        Some((chunk, chunks))
+    })
+    .map(|data| {
         let bytes = data?;
         read.fetch_add(bytes.len(), Relaxed);
         if exceeded() {

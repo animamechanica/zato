@@ -206,7 +206,25 @@ def revisions(root, app):
     print("PASS immutable space across removal, restart, new version and rollback")
 
 
+def fixed_width(root, app):
+    def fixed(registry, routes, bindings):
+        text(registry, routes, bindings)
+        registry["deployments"][0]["offerings"][-1]["features"].append("fixed_dimensions")
+
+    with gateway(root, {"a": app}, extra=fixed) as (data, admin, op, _):
+        key = issue(admin, op, models=["demo/embed@r1"], operations=["text.embed"],
+                    providers=["a"])["secret"]
+        call(data, EMBED, key, dict(VECTOR, dimensions=3), 400)
+        assert not app.calls
+        call(data, EMBED, key, dict(VECTOR, dimensions=2))
+        assert app.calls[-1][2] == dict(model="embed-internal", input=MARKER)
+        call(data, EMBED, key, dict(VECTOR, input="width", dimensions=2), 502)
+    print("PASS fixed-width adapter checks both request and response")
+
+
 if __name__ == "__main__":
+    with backend(handler=Text) as server, tempfile.TemporaryDirectory() as temp:
+        fixed_width(Path(temp), server)
     with backend(handler=Text) as server, tempfile.TemporaryDirectory() as temp:
         exercise(Path(temp), server)
     with backend(handler=Text) as server, tempfile.TemporaryDirectory() as temp:

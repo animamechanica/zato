@@ -51,10 +51,14 @@ impl Summary {
         ] {
             observe(field, &usage[field]);
         }
-        if let Some(provider) = usage["gufo"].as_object() {
-            for (field, v) in provider {
-                if field.len() <= 48 && field.bytes().all(|c| c.is_ascii_lowercase() || c == b'_') {
-                    observe(&format!("gufo.{field}"), v);
+        for group in ["gufo", "service"] {
+            if let Some(metrics) = usage[group].as_object() {
+                for (field, v) in metrics {
+                    if field.len() <= 48
+                        && field.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
+                    {
+                        observe(&format!("{group}.{field}"), v);
+                    }
                 }
             }
         }

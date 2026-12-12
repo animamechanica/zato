@@ -73,7 +73,7 @@ pub async fn send(
                 request.json(d)
             }
             Payload::Embeddings(e) => {
-                e.model.clone_from(&o.upstream_model);
+                e.bind(o)?;
                 request.json(e)
             }
             Payload::Responses(r) => {
@@ -150,7 +150,7 @@ pub async fn send(
         if upstream.status() != 200 || upstream.headers().contains_key("content-encoding") {
             return Err(UPSTREAM);
         }
-        if let Payload::Speech(_) = payload {
+        if let Payload::Speech(speech) = payload {
             let mime = [
                 "audio/mpeg",
                 "audio/mp3",
@@ -166,6 +166,30 @@ pub async fn send(
             .into_iter()
             .find(|ty| content_type(upstream.headers(), ty))
             .ok_or(UPSTREAM)?;
+            if speech.response_format.as_deref() == Some("wav")
+                && !matches!(mime, "audio/wav" | "audio/x-wav")
+            {
+                return Err(UPSTREAM);
+            }
+            trace
+                .usage
+                .service
+                .insert("tts_characters", speech.input.chars().count().into());
+            if let Some(engine) = upstream.headers().get("x-tts-engine") {
+                match engine.as_bytes() {
+                    b"qwen" | b"espeech" => {
+                        trace
+                            .usage
+                            .service
+                            .insert("tts_qwen", (engine == "qwen").into());
+                        trace
+                            .usage
+                            .service
+                            .insert("tts_espeech", (engine == "espeech").into());
+                    }
+                    _ => {}
+                }
+            }
             return Ok(Reply::Stream(upstream, permit, Kind::Audio(mime)));
         }
         let stream = match payload {
@@ -235,7 +259,14 @@ pub async fn send(
                 Usage::response_body(&body)
             }
             Payload::Multipart(_) if crate::upload::transcription(&body, q.diarized()) => {
-                Usage::default()
+                let mut usage = Usage::default();
+                if let Some(seconds) = body["duration"]
+                    .as_f64()
+                    .filter(|s| (0.0..=86400.0).contains(s))
+                {
+                    usage.service.insert("audio_seconds", seconds.into());
+                }
+                usage
             }
             Payload::Chat(_)
                 if body["object"] == "chat.completion"

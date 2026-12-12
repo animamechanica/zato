@@ -147,6 +147,23 @@ pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, 
 }
 
 impl Embeddings {
+    pub fn bind(&mut self, offer: &zato::registry::Offer) -> Result<(), Fault> {
+        self.model.clone_from(&offer.upstream_model);
+        // Some fixed-width APIs reject even their own native width as an input.
+        // Selection checked the constraint. Independently enforce it here and
+        // still validate every returned vector against the exact width.
+        if offer.features.iter().any(|f| f == "fixed_dimensions") {
+            if self
+                .dimensions
+                .is_some_and(|n| Some(n as usize) != offer.dimensions())
+            {
+                return Err(INVALID);
+            }
+            self.dimensions = None;
+        }
+        Ok(())
+    }
+
     pub fn valid_output(&self, body: &Value, width: usize) -> bool {
         let count = match &self.input {
             Input::Text(_) => 1,

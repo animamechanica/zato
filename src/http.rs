@@ -77,6 +77,13 @@ pub fn supported(b: &Binding) -> bool {
             "binary"
         ) | (
             "POST",
+            "/v1/decisions",
+            DECISION,
+            "neuraldeep.decisions.v1",
+            "json",
+            "json"
+        ) | (
+            "POST",
             "/v1/systemone",
             DECISION,
             "typesafe.evaluate.v1",
@@ -126,6 +133,7 @@ pub fn router(s: crate::server::Runtime, origin: String) -> Router {
         .route("/v1/chat/completions", post(inference))
         .route("/v1/embeddings", post(inference))
         .route("/api/v1/decisions", post(inference))
+        .route("/v1/decisions", post(inference))
         .route("/v1/systemone", post(inference))
         .route("/v1/responses", post(inference))
         .route("/v1/audio/transcriptions", post(inference))

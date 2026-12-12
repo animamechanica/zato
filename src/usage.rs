@@ -44,6 +44,8 @@ pub struct Usage {
     pub complete: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub gufo: BTreeMap<&'static str, Value>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub service: BTreeMap<&'static str, Value>,
     #[serde(skip)]
     from_timings: bool,
 }
@@ -67,6 +69,20 @@ impl Usage {
             "input_tokens_details",
             "output_tokens_details",
         )
+    }
+
+    pub fn from_neuraldeep_decisions(raw: &Value) -> Self {
+        // State tokens omit the questions and are not the total input.
+        let mut usage = Self::from_responses(raw);
+        for key in ["questions", "options", "state_tokens", "units_charged"] {
+            if let Some(n) = raw[key].as_u64() {
+                usage.service.insert(key, n.into());
+            }
+        }
+        if let Some(truncated) = raw["state_truncated"].as_bool() {
+            usage.service.insert("state_truncated", truncated.into());
+        }
+        usage
     }
 
     pub fn from_embeddings(raw: &Value) -> Self {
@@ -511,7 +527,10 @@ impl Trace {
         v["usage_complete"] = json!(self.usage.complete);
         v["usage_source"] = json!(if self.usage.from_timings {
             "timings"
-        } else if self.usage.prompt_tokens.is_some() || self.usage.completion_tokens.is_some() {
+        } else if self.usage.prompt_tokens.is_some()
+            || self.usage.completion_tokens.is_some()
+            || !self.usage.service.is_empty()
+        {
             "provider"
         } else {
             "unknown"

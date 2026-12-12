@@ -18,6 +18,7 @@ use zato::{
 };
 
 const NATIVE: &str = "zato.decisions.v1";
+const NEURALDEEP: &str = "neuraldeep.decisions.v1";
 const TOLERANCE: f64 = 1e-6;
 
 // A sorted map would reorder choices before tokenization. A regular JSON
@@ -98,6 +99,14 @@ fn content(value: &Value) -> bool {
 }
 
 impl Question {
+    fn options(&self) -> usize {
+        match self {
+            Self::Choice { criteria, .. } => criteria.0.len(),
+            Self::Noul { .. } => 2,
+            Self::Score { criteria, .. } => criteria.len(),
+        }
+    }
+
     fn feature(&self) -> Result<&'static str, Fault> {
         match self {
             Self::Choice {
@@ -138,12 +147,25 @@ impl Question {
     }
 }
 
+impl Decision {
+    fn options(&self) -> usize {
+        self.questions.0.iter().map(|(_, q)| q.options()).sum()
+    }
+}
+
 pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
-    let (mut d, n) = read_json::<Decision>(req, 8 * 1024 * 1024).await?;
+    let neuraldeep = q.profile == NEURALDEEP;
+    let limit = if neuraldeep {
+        256 * 1024
+    } else {
+        8 * 1024 * 1024
+    };
+    let (mut d, n) = read_json::<Decision>(req, limit).await?;
     if d.model.trim().is_empty()
         || d.model.len() > 256
         || !content(&d.state)
         || !(1..=32).contains(&d.questions.0.len())
+        || neuraldeep && d.options() > 512
     {
         return Err(INVALID);
     }
@@ -172,7 +194,7 @@ enum AnswerField {
 struct Evaluation {
     model: String,
     answers: Ordered<Ordered<AnswerField>>,
-    usage: Ordered<u64>,
+    usage: Ordered<Value>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -193,16 +215,16 @@ fn probability(value: &Value) -> Result<f64, Fault> {
         .ok_or(UPSTREAM)
 }
 
-fn close(x: f64, expected: f64) -> bool {
-    (x - expected).abs() <= TOLERANCE
-}
-
 fn has_len(object: &Value, size: usize) -> bool {
     object.as_object().is_some_and(|o| o.len() == size)
 }
 
 impl Question {
-    fn check(&self, answer: &Value) -> Result<(), Fault> {
+    fn check(&self, answer: &Value, neuraldeep: bool) -> Result<(), Fault> {
+        // Some NeuralDeep models round each probability and the score to
+        // four decimal places. Bound the total error by the sum of the
+        // individual rounding errors, weighted by index for a mean score.
+        let rounding = if neuraldeep { 0.00005 } else { 0.0 };
         let mass = answer.get("x_label_mass").map(probability).transpose()?;
         let fields = match self {
             Self::Noul { .. } => 2,
@@ -232,7 +254,7 @@ impl Question {
                 if probability(&probs[chosen])? != top {
                     return Err(UPSTREAM);
                 }
-                (p, (n * top - 1.0) / (n - 1.0))
+                (p, (!neuraldeep).then(|| (n * top - 1.0) / (n - 1.0)))
             }
             Self::Score { criteria, .. } => {
                 let n = criteria.len() as f64;
@@ -254,27 +276,31 @@ impl Question {
                 let score = answer["score"].as_f64().ok_or(UPSTREAM)?;
                 if !has_len(&answer["legend"], p.len())
                     || !(0.0..=n - 1.0).contains(&score)
-                    || !close(score, mean)
+                    || (score - mean).abs() > TOLERANCE + rounding * (1.0 + n * (n - 1.0) / 2.0)
                 {
                     return Err(UPSTREAM);
                 }
                 // TypeSafe score confidence measures absolute spread around
                 // the mode, relative to a uniform scale about its midpoint.
-                let spread: f64 = p
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| i.abs_diff(mode) as f64 * v)
-                    .sum();
-                let uniform = (0..p.len())
-                    .map(|i| (i as f64 - (n - 1.0) / 2.0).abs())
-                    .sum::<f64>()
-                    / n;
-                (p, (1.0 - spread / uniform).max(0.0))
+                let expected = (!neuraldeep).then(|| {
+                    let spread: f64 = p
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| i.abs_diff(mode) as f64 * v)
+                        .sum();
+                    let uniform = (0..p.len())
+                        .map(|i| (i as f64 - (n - 1.0) / 2.0).abs())
+                        .sum::<f64>()
+                        / n;
+                    (1.0 - spread / uniform).max(0.0)
+                });
+                (p, expected)
             }
         };
+        let reported = probability(&answer["confidence"])?;
         if !has_len(probs, p.len())
-            || !close(p.iter().sum(), 1.0)
-            || !close(probability(&answer["confidence"])?, confidence)
+            || (p.iter().sum::<f64>() - 1.0).abs() > TOLERANCE + rounding * p.len() as f64
+            || confidence.is_some_and(|expected| (reported - expected).abs() > TOLERANCE)
         {
             return Err(UPSTREAM);
         }
@@ -293,7 +319,7 @@ impl Decision {
             return Err(UPSTREAM);
         }
         match (o.profile.as_str(), body.get("provenance")) {
-            ("typesafe.evaluate.v1", None) => {}
+            ("typesafe.evaluate.v1" | NEURALDEEP, None) => {}
             (NATIVE, Some(p))
                 if has_len(p, 3)
                     && p["model_revision"] == model.revision
@@ -301,10 +327,27 @@ impl Decision {
                     && p["scoring_mode"] == "label_probabilities" => {}
             _ => return Err(UPSTREAM),
         }
+        let neuraldeep = o.profile == NEURALDEEP;
         for (id, question) in &self.questions.0 {
-            question.check(&answers[id])?;
+            question.check(&answers[id], neuraldeep)?;
         }
         let raw = &body["usage"];
+        if neuraldeep {
+            let input = raw.get("input_tokens");
+            if !has_len(raw, 5 + usize::from(input.is_some()))
+                || raw["questions"].as_u64() != Some(self.questions.0.len() as u64)
+                || raw["options"].as_u64() != Some(self.options() as u64)
+                || !raw
+                    .get("state_tokens")
+                    .is_some_and(|v| v.is_u64() || v.is_null())
+                || !raw["state_truncated"].is_boolean()
+                || !raw["units_charged"].is_u64()
+                || input.is_some_and(|v| !v.is_u64())
+            {
+                return Err(UPSTREAM);
+            }
+            return Ok(Usage::from_neuraldeep_decisions(raw));
+        }
         let usage = Usage::from_responses(raw);
         if !usage.complete || !has_len(raw, 2 + usize::from(raw.get("total_tokens").is_some())) {
             return Err(UPSTREAM);
