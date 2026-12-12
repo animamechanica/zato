@@ -14,6 +14,10 @@ async function run(page){
     if(![admin,data].includes(url.origin)||[key,op].some(t=>url.href.includes(t)))errors.push('unexpected URL');
     const auth=req.headers().authorization;
     if(auth&&auth!=='Bearer '+(url.origin===admin?op:key))errors.push('wrong bearer');
+    if(['/v1/images/generations','/api/v1/music/generations'].includes(url.pathname)&&req.method()==='POST'){
+      const local=req.headers()['x-zato-deployment']==='a-01';
+      if(local!==(req.headers()['x-zato-policy']==='private-only'))errors.push('wrong media policy');
+    }
     if(url.pathname.includes('/v1/audio/')&&req.method()==='POST'){
       const speaker=url.pathname==='/api/v1/audio/embeddings';
       const local=speaker||req.headers()['x-zato-deployment']==='a-01';
@@ -63,10 +67,29 @@ async function run(page){
   await page.goto(admin);
   await page.fill('#token',op);
   await page.click('#login .primary');
+  await page.click('nav a[href="#keys"]');
+  await click('action');
+  await page.fill('#tenant','ui-media');
+  await page.uncheck('[name=models][value="demo/chat@r1"]');
+  await page.uncheck('[name=operations][value="llm.chat"]');
+  for(const name of ['image','music']){
+    await page.check('[name=models][value="demo/'+name+'@r1"]');
+    await page.check('[name=operations][value="'+name+'.generate"]');
+  }
+  await click('submit');
+  await shown('#secret');
+  await click('tryKey');
+  await shown('#duration');
+  assert.equal(await page.locator('#deployment option').count(),1);
+  assert.equal(await page.inputValue('#deployment'),'a-01');
+  assert(!await page.locator('#outsideRow').isVisible());
+  await close();
   await page.click('nav a[href="#models"]');
 
   const music=async(status)=>{
     await open('music');
+    assert.equal(await page.inputValue('#duration'),'30');
+    assert(!await page.locator('#outsideRow').isVisible());
     await page.fill('#prompt','browser-melody');
     await page.fill('#duration','30');
     await page.fill('#lyrics','browser-lyrics');
@@ -97,6 +120,26 @@ async function run(page){
   const [file]=await Promise.all([page.waitForEvent('download'),click('jobDownload')]);
   const wav=fs.readFileSync(await file.path());
   assert(wav.length===4140&&wav.toString('ascii',0,4)==='RIFF'&&wav.toString('ascii',8,12)==='WAVE');
+  await close();
+
+  await open('music');
+  await page.fill('#prompt','browser-short');
+  await page.fill('#lyrics','browser-hidden-lyrics');
+  await page.selectOption('#deployment','b-01');
+  assert(!await page.locator('#lyrics').isVisible()&&await page.isDisabled('#lyrics'));
+  assert(await page.locator('#duration').evaluate(el=>el.min==='1'&&el.max==='15'&&
+    el.valueAsNumber>=5&&el.valueAsNumber<=10));
+  assert.match(await page.innerText('#durationRange'),/от 1 до 15 с/);
+  await page.fill('#duration','16');
+  assert(await page.locator('#duration').evaluate(el=>el.validity.rangeOverflow));
+  await page.fill('#duration','15');
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/внешнюю обработку/);
+  await layout('music-limits');
+  await page.check('#sendOutside');
+  await click('submit');
+  await shown('#jobState[data-status=queued]');
   await close();
 
   await open('tts');
@@ -182,6 +225,8 @@ async function run(page){
   await close();
 
   await open('image');
+  assert.equal(await page.locator('#imageSize option').count(),5);
+  assert(!await page.locator('#outsideRow').isVisible());
   await page.fill('#prompt','browser-image');
   await page.selectOption('#imageSize','256x256');
   await click('submit');
@@ -191,6 +236,25 @@ async function run(page){
     return img?.complete&&img.naturalWidth===256&&img.naturalHeight===256;
   });
   await layout('image');
+  await close();
+
+  await open('image');
+  await page.fill('#prompt','browser-square');
+  await page.selectOption('#deployment','b-01');
+  assert.deepEqual(await page.locator('#imageSize').evaluate(el=>Array.from(el.options,x=>x.value)),
+    ['512x512','1024x1024']);
+  assert.match(await page.innerText('#destination'),/Провайдер b .*IP.*платной/);
+  await page.check('#sendOutside');
+  await page.selectOption('#imageSize','512x512');
+  assert(!await page.isChecked('#sendOutside'));
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/внешнюю обработку/);
+  await layout('image-limits');
+  await page.focus('#sendOutside');
+  await page.keyboard.press('Space');
+  await click('submit');
+  await page.waitForFunction(()=>document.querySelector('#appResult img')?.naturalWidth===512);
   await close();
 
   for(const mode of ['choice','noul','score','provider']){

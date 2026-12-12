@@ -11,16 +11,46 @@ const appTypes={
 const decisionPaths={'typesafe.evaluate.v1':'/v1/systemone','zato.decisions.v1':'/api/v1/decisions',
   'neuraldeep.decisions.v1':'/v1/decisions'};
 const decisionLabels=[['choice','Выбор'],['noul','Да или нет'],['score','Шкала']];
+const imageSizes=['256x256','512x512','1024x1024','1024x1536','1536x1024'];
+const sizesFor=o=>imageSizes.filter(size=>!o.domains.size||o.domains.size.includes?.(size));
+function durationRange(o){
+  const range=o.domains.duration;
+  return range?[Math.max(1,range.min),Math.min(3600,range.max)]:[1,3600];
+}
 const privateAudio=o=>!o.external&&o.processing_chain_private;
 const canDiarize=o=>privateAudio(o)&&o.features.includes('diarization')&&o.parameters.includes('response_format')&&
   (!o.domains.response_format||o.domains.response_format.includes('diarized_json'));
 function isApp(o){
   if(!Object.hasOwn(appTypes,o.operation))return false;
   if(o.operation==='audio.embed.speaker'&&!privateAudio(o))return false;
+  if(o.operation==='music.generate'){
+    const [min,max]=durationRange(o);
+    if(!o.parameters.includes('duration')||!(min<=max))return false;
+  }
+  if(o.operation==='image.generate'){
+    const {response_format:format,n}=o.domains;
+    if(!o.parameters.includes('response_format')||(format&&!format.includes?.('b64_json'))||
+      (n&&!(n.min<=1&&n.max>=1))||(o.parameters.includes('size')&&!sizesFor(o).length))return false;
+  }
   const {feature,profile}=appTypes[o.operation];
   if(profile||feature)return (!profile||profile===o.profile)&&(!feature||o.features.includes(feature));
   return Object.hasOwn(decisionPaths,o.profile)&&decisionLabels.some(([k])=>o.features.includes(k))&&
     (o.profile!=='zato.decisions.v1'||o.features.includes('native_scores'));
+}
+function musicSettings(o){
+  const [min,max]=durationRange(o),duration=$('duration');
+  const value=duration.valueAsNumber;
+  duration.min=min;
+  duration.max=max;
+  if(!(value>=min&&value<=max))duration.value=Math.max(min,Math.min(max,10));
+  $('durationRange').hidden=!o.domains.duration;
+  $('durationRange').textContent=min===max?'Длительность '+min+' с':'Длительность от '+min+' до '+max+' с';
+  $('lyricsRow').hidden=$('lyrics').disabled=!o.parameters.includes('lyrics');
+}
+function imageSettings(o){
+  const size=$('imageSize');
+  $('imageSizeRow').hidden=size.disabled=!o.parameters.includes('size');
+  size.innerHTML=options(sizesFor(o).map(s=>[s,s.replace('x',' × ')]),size.value||'1024x1024');
 }
 function decisionFields(offers){
   const profiles=[...new Set(offers.map(o=>o.profile))];
@@ -166,7 +196,7 @@ function saveAudio(blob,id){
 function openAppForm(model,operation,key=''){
   const offers=model.offers.filter(o=>o.operation===operation&&isApp(o));
   const {label,glyph}=appTypes[operation];
-  const music=operation==='music.generate', decision=operation==='decision.evaluate';
+  const music=operation==='music.generate',image=operation==='image.generate',decision=operation==='decision.evaluate';
   const transcribe=operation==='audio.transcribe', speak=operation==='audio.speak';
   const speaker=operation==='audio.embed.speaker', upload=transcribe||speaker, speech=upload||speak;
   const base='http://127.0.0.1:'+Number(snapshot.data_port);
@@ -183,15 +213,15 @@ function openAppForm(model,operation,key=''){
       speech?'<label id="languageRow">Язык<select id="audioLanguage"></select></label>':
       music?stepper('duration','Длительность, с',30,3600):
       decision?'<label>Тип ответа<select id="decisionType"></select></label>':
-      '<label>Размер, пикс.<select id="imageSize">'+options(['256x256','512x512','1024x1024','1024x1536','1536x1024']
-        .map(size=>[size,size.replace('x',' × ')]),'1024x1024')+'</select></label>')+'</div>'+
+      '<label id="imageSizeRow">Размер, пикс.<select id="imageSize"></select></label>')+'</div>'+
+    (music?'<small id="durationRange" class="help" hidden></small>':'')+
     (transcribe?'<label class="switchRow" id="diarizeRow" hidden><input type="checkbox" role="switch" id="diarize">'+
       '<span>Разделить по говорящим<small>Реплики с метками времени. Только частная обработка.</small></span></label>':'')+
     (speaker?'<small class="help">Только частная обработка. Выберите короткую запись одного говорящего, желательно WAV 16 кГц.</small>':'')+
     (speech?speechFields(upload):
       '<label>'+(decision?'Контекст':'Описание')+'<textarea id="prompt" required rows="3" placeholder="'+
       (music?'Жанр, настроение, инструменты':decision?'Текст, который нужно оценить':'Сюжет, композиция, стиль')+'"></textarea></label>')+
-    (music?'<label>Текст песни<textarea id="lyrics" rows="3" placeholder="Необязательно"></textarea></label>':'')+
+    (music?'<label id="lyricsRow">Текст песни<textarea id="lyrics" rows="3" placeholder="Необязательно"></textarea></label>':'')+
     (decision?'<label>Вопрос<input id="question" required placeholder="Какой отдел обработает обращение?"></label>'+
       '<label id="criteriaRow"><span id="criteriaTitle"></span><textarea rows="3" id="criteria"></textarea>'+
       '<small>Каждый вариант с новой строки.</small></label>':'')+'</fieldset>'+
@@ -211,11 +241,17 @@ function openAppForm(model,operation,key=''){
     $('criteria').placeholder=kind==='score'?'Может подождать\nСегодня\nСрочно':'Поддержка\nОплата\nБезопасность';
   }
   function destination(){
+    const o=offer();
     outside.checked=false;
-    $('outsideRow').hidden=lookup?!offers.some(o=>o.external):!offer().external;
+    $('outsideRow').hidden=lookup?!offers.some(o=>o.external):!o.external;
+    if(music)musicSettings(o);
+    if(image)imageSettings(o);
+    const sent=music?($('lyrics').disabled?'описание и длительность':'описание, длительность и указанный текст песни'):
+      image?'описание и параметры изображения':transcribe?'аудиозапись':speak?'текст':'содержимое запроса';
     $('destination').textContent=lookup?'Разрешить обращение к внешнему владельцу задания с передачей IP.':
-      'Узел '+nodeLabel(node.value)+' получит '+(transcribe?'аудиозапись':speak?'текст':'содержимое запроса')+' и ваш IP.';
-    if(speech)speechSettings(offer());
+      'Провайдер '+o.provider+' получит '+sent+' и IP клиента.'+
+      (music||image?' Генерация может быть платной.':'');
+    if(speech)speechSettings(o);
     if(decision){
       $('decisionType').innerHTML=options(decisionLabels.filter(([k])=>offer().features.includes(k)),$('decisionType').value);
       criteria();
@@ -259,7 +295,8 @@ function openAppForm(model,operation,key=''){
     result.replaceChildren();
   }
   if(speak)$('modal').addEventListener('close',releaseAudio,{once:true});
-  $('edit').addEventListener('input',()=>{
+  $('edit').addEventListener('input',e=>{
+    if((music||image)&&e.target!==outside)outside.checked=false;
     if(!current)result.hidden=true;
     if(speak)releaseAudio();
   });
@@ -308,14 +345,16 @@ function openAppForm(model,operation,key=''){
       }else if(music){
         path='/api/v1/music/generations';
         Object.assign(data,{prompt,duration:$('duration').valueAsNumber});
-        if($('lyrics').value.trim())data.lyrics=$('lyrics').value;
+        if(!$('lyrics').disabled&&$('lyrics').value.trim())data.lyrics=$('lyrics').value;
         const signature=JSON.stringify([data,node.value,outside.checked]);
         if(previous!==signature)nonce=crypto.randomUUID();
         previous=signature;
         headers['Idempotency-Key']=nonce;
       }else{
         path='/v1/images/generations';
-        Object.assign(data,{prompt,size:$('imageSize').value,response_format:'b64_json'});
+        Object.assign(data,{prompt,response_format:'b64_json'});
+        if(!$('imageSize').disabled)data.size=$('imageSize').value;
+        if(offer().domains.n)data.n=1;
       }
       body=JSON.stringify(data);
     }
@@ -340,6 +379,7 @@ function openAppForm(model,operation,key=''){
       if(music){
         if(!jobPattern.test(data.id))return feedback('Не удалось получить ID задания.');
         current=data;
+        $('destination').textContent='Разрешить обращение к внешнему владельцу задания с передачей IP.';
         if(data.model)$('edit').querySelector('.appModel code').textContent=data.model;
         $('modalTitle').textContent='Музыкальное задание';
         result.innerHTML=jobCard(data);

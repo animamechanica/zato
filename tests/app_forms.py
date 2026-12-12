@@ -1,11 +1,13 @@
 """Model forms against one temporary loopback gateway and adapter."""
 import argparse
+import base64
 from functools import partial
 import json
 import os
 from pathlib import Path
 import secrets
 import tempfile
+import threading
 from unittest.mock import patch
 
 import decisions
@@ -35,8 +37,14 @@ def operations(origin, registry, routes, bindings):
         tts["domains"] = {"language": ["Auto", "Russian", "English"],
                           "voice": ["vivian", "serena"]}
     registry["providers"][1].update(data_policy="external", processing_chain_private=False)
-    registry["deployments"][1].update(base_url=origin, offerings=[stt, tts, speaker],
-        auth={"mode": "file", "ref": "file:/run/secrets/synthetic"})
+    remote = registry["deployments"][1]
+    offers = {o["operation"]: o for o in remote["offerings"]}
+    track, picture = offers[music.OP], offers[images.OP]
+    track.update(parameters=["prompt", "duration"], domains={"duration": {"min": 1, "max": 15}})
+    picture["domains"] = {"size": ["512x512", "1024x1024"], "n": {"min": 1, "max": 1},
+                          "response_format": ["b64_json"]}
+    remote.update(base_url=origin, offerings=[stt, tts, speaker, track, picture],
+                  auth={"mode": "file", "ref": "file:/run/secrets/synthetic"})
 
 
 class Applications(music.Adapter):
@@ -61,7 +69,10 @@ class Applications(music.Adapter):
                 data=[item], usage=dict(audio_seconds=1.2), quality=dict(speech_ratio=0.9,
                 overlap_ratio=0.15, single_speaker=False, clean_duration_ms=900, snr_db=20)))
         if self.path == "/engine/image":
-            return images.Images.do_POST(self)
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.server.calls.append((self.path, body, self.headers))
+            png = base64.b64encode(images.png(body["size"])).decode()
+            return self.reply(200, dict(created=123456, data=[dict(b64_json=png)]))
         if self.path == decisions.NEURALDEEP:
             usage = dict(questions=1, options=3, state_tokens=5,
                          state_truncated=True, units_charged=1)
@@ -98,11 +109,19 @@ def check_calls(app, remote):
                              file=music.RESULT)),
         ("/v1/audio/embeddings", dict(model=b"wespeaker", dimensions=b"256", file=music.RESULT)),
     ]
-    assert remote.calls == [
+    assert [row for row in remote.calls if row[0] in ("/engine/tts", "/engine/stt")] == [
         ("/engine/tts", dict(model="tts-internal", input="browser-speech", voice="serena",
                              language="Russian", response_format="wav")),
         ("/engine/stt", dict(model=b"stt-internal", language=b"ru", file=music.RESULT)),
     ]
+    assert len(remote.calls) == 4 and len(remote.submits) == 1
+    _, sent, auth = remote.submits[0]
+    assert sent == dict(model="music-internal", prompt="browser-short", duration=15)
+    assert auth["Authorization"] == "Bearer " + remote.secret
+    picture, = (row for row in remote.calls if row[0] == "/engine/image")
+    assert picture[1] == dict(model="image-internal", prompt="browser-square", size="512x512",
+                              n=1, response_format="b64_json")
+    assert picture[2]["Authorization"] == "Bearer " + remote.secret
     assert len(app.jobs) == len(app.submits) == 2
     for _, sent, _ in app.submits:
         assert sent == dict(model="music-internal", prompt="browser-melody",
@@ -138,6 +157,9 @@ def main():
         root = Path(temp)
         origin = f"https://local-app.invalid:{remote.server_port}"
         remote.secret = secrets.token_hex(32)
+        remote.lock = threading.Lock()
+        remote.received = threading.Event()
+        remote.jobs, remote.submits, remote.mode = {}, [], ""
         secret = root / "synthetic"
         secret.write_text(remote.secret)
         pins = root / "pins.json"
@@ -153,7 +175,12 @@ def main():
             # The runner passes its fixture payload via stdin, outside the SSH command.
             run_browser(args, admin, data, op, {"key": key}, source=Path(__file__).with_suffix(".cjs"))
             check_calls(app, remote)
-            visible = json.dumps(call(admin, CONSOLE, op)) + log.read_text()
+            view = call(admin, CONSOLE, op)
+            grant, = (k for k in view["keys"] if k["tenant"] == "ui-media")
+            assert set(grant["policy"]["operations"]) == {images.OP, music.OP}
+            assert set(grant["policy"]["models"]) == {images.MODEL, music.MODEL}
+            assert grant["policy"]["private_only"]
+            visible = json.dumps(view) + log.read_text()
             assert all(value not in visible for value in (
                 op, key, remote.secret, "private-upload", "browser-", "iVBORw0KGgo", "[0.0625,", "<i>"))
 
