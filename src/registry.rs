@@ -1,0 +1,424 @@
+//! Offline compilation of a file-first v3 bundle. No secrets or network I/O.
+use hmac_sha256::Hash;
+use jsonschema::Validator;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    io::Read,
+    path::Path,
+    sync::LazyLock,
+};
+
+pub const CHAT: &str = "llm.chat";
+pub const CHAT_PROFILE: &str = "openai.chat.v1";
+
+pub fn schema(text: &str) -> Validator {
+    let source = serde_json::from_str(text).expect("embedded schema JSON");
+    jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .build(&source)
+        .expect("embedded schema")
+}
+
+macro_rules! contract {
+    ($name:ident, $file:literal) => {
+        static $name: LazyLock<Validator> = LazyLock::new(|| {
+            schema(include_str!(concat!(
+                "../docs/ZATO/schemas/",
+                $file,
+                ".schema.json"
+            )))
+        });
+    };
+}
+contract!(REGISTRY, "registry");
+contract!(ROUTES, "routes");
+contract!(APP, "app");
+contract!(REPORT, "certification");
+
+#[derive(Deserialize)]
+pub struct Registry {
+    pub fixture_only: bool,
+    pub providers: Vec<Provider>,
+    pub models: Vec<Model>,
+    pub aliases: BTreeMap<String, String>,
+    pub deployments: Vec<Deployment>,
+    pub capacity_groups: BTreeMap<String, usize>,
+}
+
+#[derive(Deserialize)]
+pub struct Provider {
+    pub id: String,
+    pub data_policy: String,
+    pub processing_chain_private: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub revision: String,
+    pub operations: Vec<String>,
+    pub output_fingerprint: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Deployment {
+    pub id: String,
+    pub provider: String,
+    pub app: String,
+    pub base_url: String,
+    pub auth: Credential,
+    pub enabled: bool,
+    pub observed_state: Option<String>,
+    pub capacity_group: String,
+    pub offerings: Vec<Offer>,
+}
+
+#[derive(Deserialize)]
+pub struct Credential {
+    pub mode: String,
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Offer {
+    pub id: String,
+    pub operation: String,
+    pub profile: String,
+    pub model: String,
+    pub upstream_model: String,
+    pub parameters: Vec<String>,
+    pub features: Vec<String>,
+    #[serde(default)]
+    pub domains: BTreeMap<String, Domain>,
+    pub output_fingerprint: Option<String>,
+    pub limits: Limits,
+    pub approved: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Domain {
+    Range { min: i64, max: i64 },
+    Enum(Vec<String>),
+}
+#[derive(Deserialize)]
+pub struct Limits {
+    pub max_input_bytes: u64,
+    pub max_inflight: usize,
+}
+
+#[derive(Deserialize)]
+pub struct App {
+    pub id: String,
+    pub management: Management,
+    pub operations: Vec<Binding>,
+}
+#[derive(Deserialize)]
+pub struct Management {
+    pub health_path: String,
+}
+#[derive(Deserialize)]
+pub struct Binding {
+    #[serde(alias = "id")]
+    pub operation: String,
+    pub profile: String,
+    pub method: String,
+    pub path: String,
+    pub request: String,
+    pub response: String,
+    model_selector: Option<String>,
+}
+
+impl Binding {
+    fn matches(&self, o: &Offer) -> bool {
+        self.operation == o.operation && self.profile == o.profile
+    }
+}
+pub struct Bundle {
+    pub registry: Registry,
+    pub apps: BTreeMap<String, App>,
+    pub routes: Vec<Binding>,
+    pub digest: String,
+    pub document: Value,
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    let err = || format!("cannot read regular file {}", path.display());
+    if !path.symlink_metadata().map_err(|_| err())?.is_file() {
+        return Err(err());
+    }
+    fs::File::open(path)
+        .map_err(|_| err())?
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| err())?;
+    if data.len() > 1024 * 1024 {
+        return Err(format!("{} exceeds 1 MiB", path.display()));
+    }
+    Ok(data)
+}
+
+fn parse_yaml(path: &Path, data: &[u8], schema: &Validator) -> Result<Value, String> {
+    let options = serde_saphyr::options! {
+        duplicate_keys: serde_saphyr::options::DuplicateKeyPolicy::Error,
+        strict_booleans: true,
+    };
+    let value: Value = serde_saphyr::from_slice_with_options(data, options)
+        .map_err(|_| format!("{}: invalid YAML or duplicate key", path.display()))?;
+    schema.validate(&value).map_err(|e| {
+        format!(
+            "{}: schema mismatch at {}",
+            path.display(),
+            e.instance_path()
+        )
+    })?;
+    Ok(value)
+}
+
+fn unique<'a>(ids: impl Iterator<Item = &'a str>, kind: &str) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for id in ids {
+        if !seen.insert(id) {
+            return Err(format!("duplicate {kind}: {id}"));
+        }
+    }
+    Ok(())
+}
+
+impl Bundle {
+    pub fn load(root: &Path, allow_fixtures: bool) -> Result<Self, String> {
+        let mut files = vec!["registry.yaml".to_owned(), "routes.yaml".to_owned()];
+        let entries = fs::read_dir(root.join("apps")).map_err(|_| "missing apps directory")?;
+        for entry in entries {
+            let name = entry
+                .map_err(|_| "cannot read apps")?
+                .file_name()
+                .into_string()
+                .map_err(|_| "invalid app filename")?;
+            if name.ends_with(".app.yaml") {
+                files.push(format!("apps/{name}"));
+            }
+        }
+        files[2..].sort();
+        let mut hash = Hash::new();
+        let mut document = Value::Object(Default::default());
+        let mut size = 0;
+        for name in files {
+            let path = root.join(&name);
+            let data = read(&path)?;
+            size += data.len();
+            if size > 8 * 1024 * 1024 {
+                return Err("bundle exceeds 8 MiB".into());
+            }
+            for part in [name.as_bytes(), &data] {
+                hash.update((part.len() as u64).to_be_bytes());
+                hash.update(part);
+            }
+            let contract = match name.as_str() {
+                "registry.yaml" => &REGISTRY,
+                "routes.yaml" => &ROUTES,
+                _ => &APP,
+            };
+            document[&name] = parse_yaml(&path, &data, contract)?;
+        }
+        let registry: Registry = serde_json::from_value(document["registry.yaml"].clone())
+            .map_err(|_| "invalid registry, check limits and capacity_groups")?;
+        if registry.fixture_only && !allow_fixtures {
+            return Err("fixture registry forbidden".into());
+        }
+        let routes = serde_json::from_value(document["routes.yaml"]["routes"].clone())
+            .map_err(|_| "invalid routes")?;
+        let mut apps = BTreeMap::new();
+        for (path, value) in document.as_object().unwrap() {
+            if path.starts_with("apps/") {
+                let app: App = serde_json::from_value(value.clone()).map_err(|_| "invalid app")?;
+                let mut keys = HashSet::new();
+                for op in &app.operations {
+                    if !keys.insert((&op.operation, &op.profile)) {
+                        return Err(format!("duplicate operation/profile in {}", app.id));
+                    }
+                }
+                if apps.insert(app.id.clone(), app).is_some() {
+                    return Err("duplicate app".into());
+                }
+            }
+        }
+        let bundle = Self {
+            registry,
+            routes,
+            apps,
+            document,
+            digest: crate::hex(&hash.finalize()),
+        };
+        bundle.check()?;
+        Ok(bundle)
+    }
+
+    pub fn binding(&self, d: &Deployment, o: &Offer) -> Option<&Binding> {
+        self.apps
+            .get(&d.app)?
+            .operations
+            .iter()
+            .find(|b| b.matches(o))
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let r = &self.registry;
+        unique(r.providers.iter().map(|p| p.id.as_str()), "provider")?;
+        unique(r.models.iter().map(|m| m.id.as_str()), "model")?;
+        unique(r.deployments.iter().map(|d| d.id.as_str()), "deployment")?;
+        unique(
+            r.deployments
+                .iter()
+                .flat_map(|d| d.offerings.iter().map(|o| o.id.as_str())),
+            "offering",
+        )?;
+        for (alias, target) in &r.aliases {
+            if alias.is_empty()
+                || alias.len() > 256
+                || !alias
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_./:@+-".contains(&b))
+                || r.model(alias).is_some()
+                || r.model(target).is_none()
+            {
+                return Err("invalid or indirect alias".into());
+            }
+        }
+        for p in &r.providers {
+            if p.data_policy == "external" && p.processing_chain_private {
+                return Err("external provider claims private chain".into());
+            }
+        }
+        let mut paths = HashSet::new();
+        for b in &self.routes {
+            if !paths.insert((&b.method, &b.path)) {
+                return Err("duplicate public route".into());
+            }
+            if !(b.path.starts_with("/v1/") || b.path.starts_with("/api/v1/"))
+                || b.path.contains("/admin")
+                || b.path.contains("/metrics")
+                || b.path.contains("//")
+                || b.path.contains("/./")
+                || matches!(b.path.as_str(), "/v1/models" | "/api/v1/catalog")
+            {
+                return Err("reserved or invalid route".into());
+            }
+            if b.model_selector.as_ref() != Some(&format!("{}.model", b.request)) {
+                return Err("request selector mismatch".into());
+            }
+        }
+        for d in &r.deployments {
+            if r.provider(&d.provider).is_none() || !self.apps.contains_key(&d.app) {
+                return Err(format!("{}: unknown provider/app", d.id));
+            }
+            if !r.capacity_groups.contains_key(&d.capacity_group) {
+                return Err("undefined capacity group".into());
+            }
+            if r.fixture_only != d.observed_state.is_some() {
+                return Err("observed_state is required only in fixtures".into());
+            }
+            check_origin(d)?;
+            for o in &d.offerings {
+                for (key, domain) in &o.domains {
+                    if !o.parameters.contains(key)
+                        || matches!(domain,Domain::Range{min,max} if min>max)
+                    {
+                        return Err("invalid parameter domain".into());
+                    }
+                }
+                let m = r.model(&o.model).ok_or("unknown offering model")?;
+                if !m.operations.contains(&o.operation)
+                    || m.output_fingerprint != o.output_fingerprint
+                {
+                    return Err(format!("{}: operation or fingerprint mismatch", o.id));
+                }
+                let op = self.binding(d, o).ok_or("unsupported app profile")?;
+                let mut matches = self.routes.iter().filter(|b| b.matches(o)).peekable();
+                if matches.peek().is_none() {
+                    return Err("no public route for offering".into());
+                }
+                if matches.any(|b| {
+                    b.method != op.method || b.request != op.request || b.response != op.response
+                }) {
+                    return Err("route/app transport mismatch".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check_reports(&self, root: &Path) -> Result<(), String> {
+        if self.registry.fixture_only {
+            return Err("fixtures cannot be certified".into());
+        }
+        for d in &self.registry.deployments {
+            for o in d.offerings.iter().filter(|o| o.approved) {
+                let path = root.join("certificates").join(format!("{}.json", o.id));
+                let report: Value = serde_json::from_slice(&read(&path)?)
+                    .map_err(|_| "invalid certificate JSON")?;
+                if !REPORT.is_valid(&report)
+                    || report["contract_sha256"] != self.digest
+                    || report["offering"] != o.id
+                    || report["profile"] != o.profile
+                    || report["model_revision"] != self.registry.model(&o.model).unwrap().revision
+                {
+                    return Err(format!("{}: certificate mismatch", o.id));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn summary(&self) -> Value {
+        let r = &self.registry;
+        json!({"digest":self.digest,"fixture_only":r.fixture_only,"apps":self.apps.len(),
+            "providers":r.providers.len(),"models":r.models.len(),"deployments":r.deployments.len(),
+            "offerings":r.deployments.iter().map(|d|d.offerings.len()).sum::<usize>(),
+            "routes":self.routes.len()})
+    }
+}
+
+fn check_origin(d: &Deployment) -> Result<(), String> {
+    let origin = reqwest::Url::parse(&d.base_url).map_err(|_| "invalid upstream origin")?;
+    let authority = d
+        .base_url
+        .split_once("://")
+        .ok_or("invalid upstream origin")?
+        .1;
+    if !matches!(origin.scheme(), "http" | "https")
+        || !origin.has_host()
+        || origin.port() == Some(0)
+        || authority
+            .trim_end_matches('/')
+            .contains(['@', '/', '?', '#', '\\'])
+        || authority
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        || authority.ends_with("//")
+    {
+        return Err(format!(
+            "{}: expected HTTP(S) origin without userinfo or path",
+            d.id
+        ));
+    }
+    match (d.auth.mode.as_str(), d.auth.reference.as_deref()) {
+        ("none", None) => Ok(()),
+        ("file", Some(s)) if s.starts_with("file:/") && !s.split('/').any(|p| p == "..") => Ok(()),
+        _ => Err("invalid credential reference".into()),
+    }
+}
+
+impl Registry {
+    pub fn provider(&self, id: &str) -> Option<&Provider> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+    pub fn model(&self, id: &str) -> Option<&Model> {
+        self.models.iter().find(|m| m.id == id)
+    }
+}

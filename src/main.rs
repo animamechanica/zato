@@ -19,6 +19,22 @@ struct Gateway {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [cmd, root, flags @ ..] = args.as_slice()
+        && cmd == "validate"
+    {
+        let mode = match flags {
+            [] => "",
+            [flag] if matches!(flag.as_str(), "--allow-fixtures" | "--certified") => flag,
+            _ => return Err("usage: zato validate DIR [--allow-fixtures|--certified]".into()),
+        };
+        let root = std::path::Path::new(root);
+        let bundle = zato::registry::Bundle::load(root, mode == "--allow-fixtures")?;
+        if mode == "--certified" {
+            bundle.check_reports(root)?;
+        }
+        println!("{}", bundle.summary());
+        return Ok(());
+    }
     let (path, probe) = match args.as_slice() {
         [cmd, path] if cmd == "pilot" => (path, None),
         [cmd, path, flag, addr] if cmd == "pilot" && flag == "--probe" => {
