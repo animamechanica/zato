@@ -51,6 +51,13 @@ pub fn supported(b: &Binding) -> bool {
             "openai.speech.v1",
             "json",
             "binary"
+        ) | (
+            "GET",
+            "/v1/realtime",
+            "audio.realtime",
+            "openai.realtime-transcription.v1",
+            "query",
+            "websocket"
         )
     )
 }
@@ -58,6 +65,7 @@ pub fn supported(b: &Binding) -> bool {
 pub fn router(s: crate::server::Runtime, origin: String) -> Router {
     Router::new()
         .route("/v1/models", get(models))
+        .route("/v1/realtime", get(inference))
         .route("/v1/chat/completions", post(inference))
         .route("/v1/audio/transcriptions", post(inference))
         .route("/v1/audio/speech", post(inference))
@@ -364,6 +372,10 @@ async fn inference(State(s): State<Shared>, req: Request) -> Response {
             return Err(policy_error("operation_forbidden"));
         }
         let mut q = requirements(req.headers(), route)?;
+        if route.response == "websocket" {
+            let switch = crate::websocket::open(&s, req, q, &identity, &token, &mut trace).await?;
+            return Ok((dispatch::Reply::Switch(Box::new(switch)), global, key));
+        }
         let mut payload = if route.operation == CHAT {
             let (mut chat, n) = read_json::<Chat>(req, 1024 * 1024).await?;
             q.input_bytes = n as i64;
@@ -377,6 +389,9 @@ async fn inference(State(s): State<Shared>, req: Request) -> Response {
     }
     .await;
     let response = match result {
+        Ok((dispatch::Reply::Switch(upgrade), global, key)) => {
+            Ok(upgrade.launch(trace, global, key))
+        }
         Ok((dispatch::Reply::Json(value), _global, _key)) => {
             trace.finish(200, "ok");
             Ok(Json(value).into_response())

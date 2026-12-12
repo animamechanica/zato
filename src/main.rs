@@ -9,6 +9,7 @@ mod server;
 mod stream;
 mod transport;
 mod upload;
+mod websocket;
 
 use axum::{
     Router,

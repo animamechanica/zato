@@ -164,6 +164,11 @@ impl Trace {
         }
         self.bytes += n;
     }
+    pub fn websocket_end(&mut self, input: usize, code: u16, outcome: &str) {
+        self.meta["input_bytes"] = json!(input);
+        self.meta["close_code"] = json!(code);
+        self.finish(101, outcome)
+    }
     pub fn retry(&mut self) {
         self.emit("attempt_finished", "connect_failed");
         self.attempt = None;

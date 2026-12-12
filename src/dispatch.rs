@@ -22,6 +22,7 @@ pub enum Payload {
 }
 
 pub enum Reply {
+    Switch(Box<crate::websocket::Upgrade>),
     Json(Value),
     Stream(reqwest::Response, Permit, &'static str),
 }

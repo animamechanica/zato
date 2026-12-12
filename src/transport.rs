@@ -142,7 +142,7 @@ impl Upstream {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(3))
-            .read_timeout(Duration::from_secs(30));
+            .read_timeout(Duration::from_secs(120));
         if literal.is_none() {
             client = client.resolve(host, SocketAddr::new(ip, port));
         }

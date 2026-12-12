@@ -36,7 +36,7 @@ impl Probe {
     }
 
     pub fn response(&mut self, status: u16) {
-        if status == 200 {
+        if matches!(status, 101 | 200) {
             self.failures = 0;
         }
         if status >= 500 {

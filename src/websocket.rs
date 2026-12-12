@@ -1,0 +1,311 @@
+//! One authenticated HTTP/1.1 upgrade, one pinned app, no replay.
+use crate::{
+    http::{Fault, INVALID, TIMEOUT, UNAVAILABLE, UPSTREAM, single},
+    server::{Permit, Shared},
+};
+use axum::{
+    body::Body,
+    extract::{Query, Request},
+    http::Version,
+    response::Response,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::{SinkExt, StreamExt};
+use hyper::upgrade::{OnUpgrade, Upgraded};
+use hyper_util::rt::TokioIo;
+use serde::Deserialize;
+use std::time::{Duration, Instant};
+use tokio::{
+    io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::OwnedSemaphorePermit,
+    time::timeout,
+};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{
+        Error, Message,
+        handshake::{client::generate_key, derive_accept_key, server::create_response_with_body},
+        protocol::{CloseFrame, Role, WebSocketConfig},
+    },
+};
+use zato::{auth::Identity, selection, usage::Trace};
+
+const MAX_MESSAGE: usize = 1024 * 1024;
+const IDLE: Duration = Duration::from_secs(120);
+const WRITE: Duration = Duration::from_secs(10);
+const TOTAL: Duration = Duration::from_secs(3600);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Model {
+    model: String,
+}
+
+pub struct Upgrade {
+    response: Response,
+    client: OnUpgrade,
+    upstream: reqwest::Upgraded,
+    offer: Permit,
+    limit: u64,
+}
+
+pub async fn open(
+    s: &Shared,
+    req: Request,
+    mut q: selection::Request,
+    identity: &Identity,
+    token: &str,
+    trace: &mut Trace,
+) -> Result<Upgrade, Fault> {
+    let h = req.headers();
+    if req.version() != Version::HTTP_11
+        || h.contains_key("transfer-encoding")
+        || single(h, "content-length")?.is_some_and(|v| v != "0")
+        || h.contains_key("sec-websocket-protocol")
+        || !STANDARD
+            .decode(single(h, "sec-websocket-key")?.ok_or(INVALID)?)
+            .is_ok_and(|v| v.len() == 16)
+    {
+        return Err(INVALID);
+    }
+    for name in ["upgrade", "connection", "sec-websocket-version"] {
+        single(h, name)?;
+    }
+    let response = create_response_with_body(&req, Body::empty).map_err(|_| INVALID)?;
+    q.model = Query::<Model>::try_from_uri(req.uri())
+        .map_err(|_| INVALID)?
+        .0
+        .model;
+    if q.model.is_empty() || q.model.len() > 256 {
+        return Err(INVALID);
+    }
+    let (target, offer) = s.reserve(&q, &identity.policy, None)?;
+    let (d, o) = (target.deployment, target.offer);
+    let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
+    let key = generate_key();
+    let request = s.upstreams[&d.id]
+        .request(reqwest::Method::GET, &binding.path)
+        .version(Version::HTTP_11)
+        .query(&[("model", &o.upstream_model)])
+        .header("x-request-id", trace.id.to_string())
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", &key);
+    if !s.ready(&d.id) {
+        return Err(UNAVAILABLE);
+    }
+    trace.attempt(&q.model, &o.model, &d.provider, &d.id, 0);
+    let mut health = 502;
+    let result = timeout(WRITE, connect(request, &key, trace, &mut health))
+        .await
+        .unwrap_or(Err(TIMEOUT));
+    s.response(&d.id, if result.is_ok() { 101 } else { health });
+    let upstream = result?;
+    // Revocation or replacement during a slow upstream handshake must win.
+    if s.store.authenticate(token.to_owned()).await? != *identity {
+        return Err(Fault(401, "invalid_key"));
+    }
+    if !s.ready(&d.id) {
+        return Err(UNAVAILABLE);
+    }
+    Ok(Upgrade {
+        response,
+        client: hyper::upgrade::on(req),
+        upstream,
+        offer,
+        limit: o.limits.max_input_bytes,
+    })
+}
+
+async fn connect(
+    request: reqwest::RequestBuilder,
+    key: &str,
+    trace: &mut Trace,
+    health: &mut u16,
+) -> Result<reqwest::Upgraded, Fault> {
+    let res = request
+        .send()
+        .await
+        .map_err(|e| if e.is_timeout() { TIMEOUT } else { UPSTREAM })?;
+    trace.headers(res.status().as_u16());
+    if res.status().is_client_error() {
+        *health = res.status().as_u16();
+    }
+    let h = res.headers();
+    let header = |name| single(h, name).ok().flatten().unwrap_or_default();
+    if res.status() != 101
+        || !header("upgrade").eq_ignore_ascii_case("websocket")
+        || !header("connection")
+            .split(',')
+            .any(|v| v.trim().eq_ignore_ascii_case("upgrade"))
+        || header("sec-websocket-accept") != derive_accept_key(key.as_bytes())
+        || h.contains_key("sec-websocket-extensions")
+        || h.contains_key("sec-websocket-protocol")
+    {
+        return Err(UPSTREAM);
+    }
+    res.upgrade().await.map_err(|_| UPSTREAM)
+}
+
+type Client = WebSocketStream<TokioIo<Upgraded>>;
+type App = WebSocketStream<reqwest::Upgraded>;
+
+impl Upgrade {
+    pub fn launch(self, mut trace: Trace, global: OwnedSemaphorePermit, key: Permit) -> Response {
+        trace.status = Some(101);
+        tokio::spawn(async move {
+            let _permits = (global, key, self.offer);
+            let Ok(Ok(socket)) = timeout(WRITE, self.client).await else {
+                return;
+            };
+            let config = WebSocketConfig::default()
+                .read_buffer_size(16 * 1024)
+                .write_buffer_size(0)
+                .max_write_buffer_size(MAX_MESSAGE * 2)
+                .max_message_size(Some(MAX_MESSAGE))
+                .max_frame_size(Some(MAX_MESSAGE));
+            let mut client =
+                Client::from_raw_socket(TokioIo::new(socket), Role::Server, Some(config)).await;
+            let mut app = App::from_raw_socket(self.upstream, Role::Client, Some(config)).await;
+            let mut input = 0;
+            let end = timeout(
+                TOTAL,
+                relay(&mut client, &mut app, &mut trace, &mut input, self.limit),
+            )
+            .await
+            .unwrap_or(End::Stop(1001, "deadline"));
+            let (code, outcome) = match end {
+                End::Closed(code) => (
+                    code,
+                    if matches!(code, 1000 | 1001 | 1005) {
+                        "ok"
+                    } else {
+                        "incomplete"
+                    },
+                ),
+                End::Stop(code, outcome) => {
+                    let close = Message::Close(Some(CloseFrame {
+                        code: code.into(),
+                        reason: outcome.into(),
+                    }));
+                    let _ = timeout(Duration::from_secs(2), async {
+                        tokio::join!(client.send(close.clone()), app.send(close))
+                    })
+                    .await;
+                    (code, outcome)
+                }
+            };
+            tokio::join!(shutdown(client.get_mut()), shutdown(app.get_mut()));
+            trace.websocket_end(input, code, outcome);
+        });
+        self.response
+    }
+}
+
+// On a size error, the peer may still be sending the rejected frame.
+// Avoid resetting TCP and losing the close code. Bound both wait and bytes.
+async fn shutdown(socket: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
+    let _ = timeout(Duration::from_secs(1), async {
+        socket.shutdown().await?;
+        io::copy(&mut socket.take((2 * MAX_MESSAGE) as u64), &mut io::sink()).await
+    })
+    .await;
+}
+
+enum End {
+    Closed(u16),
+    Stop(u16, &'static str),
+}
+
+#[derive(Default)]
+struct Rate {
+    window: Option<Instant>,
+    messages: usize,
+    bytes: usize,
+}
+impl Rate {
+    fn allow(&mut self, len: usize) -> bool {
+        if self
+            .window
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+        {
+            self.window = Some(Instant::now());
+            self.messages = 0;
+            self.bytes = 0;
+        }
+        self.messages += 1;
+        self.bytes += len;
+        self.messages <= 128 && self.bytes <= 4 * MAX_MESSAGE
+    }
+}
+
+// One message at a time. Awaiting a write propagates backpressure to both
+// peers. Each hop answers its own ping and acknowledges the peer's close.
+async fn relay(
+    client: &mut Client,
+    app: &mut App,
+    trace: &mut Trace,
+    input: &mut usize,
+    limit: u64,
+) -> End {
+    let (mut incoming, mut outgoing) = (Rate::default(), Rate::default());
+    loop {
+        let (from_client, event) = tokio::select! {
+            msg=client.next()=>(true,msg),
+            msg=app.next()=>(false,msg),
+            _=tokio::time::sleep(IDLE)=>return End::Stop(1001,"idle_timeout"),
+        };
+        let msg = match event {
+            Some(Ok(msg)) => msg,
+            Some(Err(Error::Capacity(_))) => return End::Stop(1009, "message_too_large"),
+            _ if from_client => return End::Stop(1001, "disconnected"),
+            _ => return End::Stop(1011, "incomplete"),
+        };
+        if let Message::Close(frame) = &msg {
+            let code = frame.as_ref().map_or(1005, |f| u16::from(f.code));
+            let closing = async {
+                if from_client {
+                    let _ = client.flush().await;
+                    app.send(msg).await
+                } else {
+                    let _ = app.flush().await;
+                    client.send(msg).await
+                }
+            };
+            return if matches!(timeout(WRITE, closing).await, Ok(Ok(()))) {
+                End::Closed(code)
+            } else {
+                End::Stop(1011, "incomplete")
+            };
+        }
+        let rate = if from_client {
+            &mut incoming
+        } else {
+            &mut outgoing
+        };
+        if !rate.allow(msg.len()) {
+            return End::Stop(1008, "rate_limit");
+        }
+        let control = msg.is_ping() || msg.is_pong();
+        if !control && from_client {
+            *input += msg.len();
+            if *input as u64 > limit {
+                return End::Stop(1009, "input_limit");
+            }
+        } else if !control {
+            trace.record(msg.len());
+        }
+        let write = async {
+            match (from_client, control) {
+                (true, true) => client.flush().await,
+                (false, true) => app.flush().await,
+                (true, false) => app.send(msg).await,
+                (false, false) => client.send(msg).await,
+            }
+        };
+        if !matches!(timeout(WRITE, write).await, Ok(Ok(()))) {
+            return End::Stop(1011, "write_failed");
+        }
+    }
+}
