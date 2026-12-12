@@ -76,7 +76,7 @@ def configure(registry):
 
 
 @contextmanager
-def router(root, stderr):
+def router(root, stderr, **policy):
     env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
     env.pop("ZATO_ORIGINS", None)
     db = root / "state.db"
@@ -87,7 +87,7 @@ def router(root, stderr):
         info = json.loads(proc.stdout.readline())
         admin = info["admin"]
         wait_until(lambda: call(admin, ADMIN + "/deployments", op)[0]["state"] == "ready")
-        key = issue(admin, op, providers=["a"], max_inflight=32)["secret"]
+        key = issue(admin, op, providers=["a"], max_inflight=32, **policy)["secret"]
         yield proc, info["data"], key
     finally:
         proc.terminate()
@@ -129,7 +129,7 @@ def client(url, key, stream, count, barrier):
     return results
 
 
-def measure(url, key, stream, process, count=SAMPLES):
+def measure(url, key, stream, process, count=SAMPLES, worker=client):
     def cpu():
         usage = process.cpu_times()
         return usage.user + usage.system
@@ -139,7 +139,8 @@ def measure(url, key, stream, process, count=SAMPLES):
     with ThreadPoolExecutor(CLIENTS) as pool:
         barrier = threading.Barrier(CLIENTS)
         start = cpu()
-        futures = [pool.submit(client, url, key, stream, len(range(i, count, CLIENTS)),
+        started = time.perf_counter()
+        futures = [pool.submit(worker, url, key, stream, len(range(i, count, CLIENTS)),
                                barrier) for i in range(CLIENTS)]
         while True:
             peak_rss = max(peak_rss, process.memory_info().rss)
@@ -147,6 +148,7 @@ def measure(url, key, stream, process, count=SAMPLES):
             if all(f.done() for f in futures):
                 break
             time.sleep(.01)
+        elapsed = time.perf_counter() - started
         used = cpu() - start
         for future in futures:
             data.extend(future.result())
@@ -154,7 +156,7 @@ def measure(url, key, stream, process, count=SAMPLES):
     data.sort()
     percentiles = [round(data[count * p // 100 - 1] / 1e6, 3) for p in (50, 95, 99)]
     return dict(ms=percentiles, cpu_s=round(used, 3), rss_MiB=round(peak_rss / 2**20, 1),
-                fds=peak_fd)
+                fds=peak_fd, wall_s=round(elapsed, 4))
 
 
 def compare(root, app):
