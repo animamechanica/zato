@@ -400,6 +400,8 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 /* Operator analytics */
 #report,#reportFilters,.plots {display:grid;min-width:0;gap:14px}
 #report {grid-template-columns:minmax(0,1fr)}
+@media(min-width:801px){#report>.stats {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1460px){#report>.stats {grid-template-columns:repeat(6,minmax(0,1fr))}}
 #reportFilters {grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:20px}
 #reportFilters label {font-size:14px}
 #reportFilters select,#chooseMetric {width:100%;text-overflow:ellipsis;font-size:14px;min-height:40px;padding-block:6px}
@@ -427,6 +429,8 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .tabs button {border-radius:var(--radius-xs);font-size:14px;min-height:34px;padding:4px 12px}
 .tabs button[aria-pressed=true] {background:var(--accent);color:var(--ink);box-shadow:0 2px var(--ink)}
 .split .detailAction {margin-bottom:14px}
+.compactTime {white-space:normal}
+@container(min-width:681px){.compactTime {display:none}}
 #report table {font-variant-numeric:tabular-nums}
 #report tbody tr {cursor:auto}
 #report :is(th,td):not(:first-child) {text-align:right;padding-left:4px}

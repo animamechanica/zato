@@ -85,6 +85,8 @@ async function run(page) {
   await shown('#requestCount');
   assert.equal(await page.innerText('#requestCount'),'0');
   assert.equal(await page.innerText('#hitRate'),'—');
+  assert.equal(await page.innerText('#gatewayTime'),'—');
+  assert.equal(await page.innerText('#upstreamTime'),'—');
   await click('logging');
   await shown('#logLocal');
   assert(!await page.isChecked('#logLocal'));
@@ -143,6 +145,12 @@ async function run(page) {
   assert.equal(await page.innerText('#answer'),'ok');
   await page.keyboard.press('Escape');
   await shown('tr[data-section=requests]');
+  await page.locator('tr[data-section=requests] .more').first().click();
+  for(const name of ['Обработка в ZATO','Ожидание узла с сетью']){
+    const row=page.locator('#detail dl>div').filter({hasText:name});
+    assert.match(await row.locator('dd').innerText(),/\d+ мс$/);
+  }
+  await page.keyboard.press('Escape');
   if(collector){
     await page.waitForFunction(async()=>{
       const session=sessionStorage.getItem('zato.operator');
@@ -341,6 +349,11 @@ async function run(page) {
   await nav('analytics');
   await shown('#requestCount');
   assert.equal(await page.innerText('#requestCount'),'5');
+  assert.equal(await page.inputValue('#chooseMetric'),'gateway_p95_ms');
+  assert.match(await page.innerText('#gatewayTime'),/\d+ мс$/);
+  assert.match(await page.innerText('#upstreamTime'),/\d+ мс$/);
+  assert.equal(await page.locator('#extra [title="gateway_ms"]').count(),1);
+  assert.equal(await page.locator('#extra [title="upstream_ms"]').count(),1);
   await page.selectOption('#period','17520');
   await shown('#report:not([aria-busy])');
   assert.equal(await page.innerText('#requestCount'),'5');
@@ -355,6 +368,10 @@ async function run(page) {
   await page.waitForFunction(()=>document.getElementById('by-key_id').value.startsWith('zk_'));
   await page.selectOption('#period','1');
   await shown('#report:not([aria-busy])');
+  for(const field of ['gateway_p50_ms','gateway_p95_ms','upstream_p50_ms','upstream_p95_ms']){
+    await page.selectOption('#chooseMetric',field);
+    assert.equal(await page.locator('#thirdPlot g[data-info$=" мс"]').count(),1);
+  }
   await page.selectOption('#chooseMetric','ttfb_ms');
   assert.equal(await page.locator('.plot svg').count(),3);
   assert(!await page.locator('#report').evaluate(el=>el.innerText.includes('browser-fixture')));

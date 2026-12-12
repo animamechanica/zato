@@ -2,12 +2,13 @@
 use crate::{dispatch, forwarded::TrustedProxies, server::Shared};
 use axum::{
     Extension, Json, Router,
-    body::to_bytes,
+    body::{Body, to_bytes},
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures_util::{StreamExt, stream::unfold};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
@@ -227,6 +228,14 @@ pub fn reply(id: Uuid, result: Result<Response, Fault>) -> Response {
     res
 }
 
+// Finish a buffered response only after serialization and header assembly.
+// Streaming responses keep the trace until EOF or disconnect.
+pub fn buffered(mut trace: Trace, value: impl IntoResponse, outcome: &str) -> Response {
+    let response = reply(trace.id, Ok(value.into_response()));
+    trace.finish(response.status().as_u16(), outcome);
+    response
+}
+
 pub fn single<'a>(h: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Fault> {
     let mut values = h.get_all(name).iter();
     let first = values.next();
@@ -247,6 +256,18 @@ pub fn bearer(h: &HeaderMap) -> Result<String, Fault> {
 pub fn content_type(h: &HeaderMap, kind: &str) -> bool {
     matches!(single(h,"content-type"),Ok(Some(v))
         if v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case(kind))
+}
+
+// Time only reading input from the client. JSON parsing, multipart validation,
+// scratch-file writes and authorization remain part of the gateway latency.
+fn track_upload(trace: &Trace, req: Request) -> Request {
+    req.map(|body| {
+        let state = (body.into_data_stream(), trace.client_wait());
+        Body::from_stream(unfold(state, |(mut input, wait)| async move {
+            let chunk = wait.measure(input.next()).await?;
+            Some((chunk, (input, wait)))
+        }))
+    })
 }
 
 pub async fn read_json<T: DeserializeOwned>(req: Request, max: usize) -> Result<(T, usize), Fault> {
@@ -486,15 +507,16 @@ async fn inference(
             .client(peer, req.headers())
             .ok_or(Fault(400, "invalid_forwarded_for"))?;
         let mut q = requirements(req.headers(), route)?;
-        if route.response == "native-job" {
-            let response =
-                crate::resources::submit(&s, req, q, &identity, &token, ip, &mut trace).await?;
-            return Ok((dispatch::Reply::Job(response), global, key));
-        }
         if route.response == "websocket" {
             let switch =
                 crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
             return Ok((dispatch::Reply::Switch(Box::new(switch)), global, key));
+        }
+        let req = track_upload(&trace, req);
+        if route.response == "native-job" {
+            let response =
+                crate::resources::submit(&s, req, q, &identity, &token, ip, &mut trace).await?;
+            return Ok((dispatch::Reply::Job(response), global, key));
         }
         let mut payload = if route.operation == CHAT {
             let (mut chat, n) = read_json::<Chat>(req, 1024 * 1024).await?;
@@ -515,21 +537,17 @@ async fn inference(
         Ok((response, global, key))
     }
     .await;
-    let response = match result {
+    match result {
         Ok((dispatch::Reply::Job(response), _, _)) => {
-            let code = response.status().as_u16();
-            trace.finish(
-                code,
-                if code == 202 {
-                    "ok"
-                } else {
-                    "submission_indeterminate"
-                },
-            );
-            Ok(response)
+            let outcome = if response.status() == 202 {
+                "ok"
+            } else {
+                "submission_indeterminate"
+            };
+            buffered(trace, response, outcome)
         }
         Ok((dispatch::Reply::Switch(upgrade), global, key)) => {
-            Ok(upgrade.launch(trace, global, key))
+            reply(id, Ok(upgrade.launch(trace, global, key)))
         }
         Ok((
             dispatch::Reply::Json {
@@ -540,23 +558,55 @@ async fn inference(
             _global,
             _key,
         )) => {
-            trace.finish(200, outcome);
             let mut response = Json(body).into_response();
             if let Some(fp) = fingerprint {
                 response
                     .headers_mut()
                     .insert("x-zato-output-fingerprint", fp);
             }
-            Ok(response)
+            buffered(trace, response, outcome)
         }
-        Ok((dispatch::Reply::Stream(upstream, offer, kind), global, key)) => Ok(
-            crate::stream::relay(upstream, trace, (global, key, offer), kind),
+        Ok((dispatch::Reply::Stream(upstream, offer, kind), global, key)) => reply(
+            id,
+            Ok(crate::stream::relay(
+                upstream,
+                trace,
+                (global, key, offer),
+                kind,
+            )),
         ),
         Err(e) => {
             let e: Fault = e;
-            trace.finish(e.0, e.1);
-            Err(e)
+            buffered(trace, e, e.1)
         }
-    };
-    reply(id, response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zato::usage::Recent;
+
+    #[tokio::test]
+    async fn waiting_for_input_is_not_gateway_work() {
+        let recent = Recent::default();
+        let mut trace = Trace::begin(Uuid::new_v4(), 1, recent.clone(), "chat", "test", "/test");
+        let stream = unfold(Some("{}"), |next| async move {
+            let chunk = next?;
+            tokio::time::sleep(Duration::from_millis(8)).await;
+            Some((Ok::<_, std::io::Error>(chunk), None))
+        });
+        let req = axum::http::Request::post("/test")
+            .header("content-type", "application/json")
+            .body(Body::from_stream(stream))
+            .unwrap();
+        let (_, n) = read_json::<serde_json::Value>(track_upload(&trace, req), 16)
+            .await
+            .unwrap();
+        assert_eq!(n, 2);
+        trace.finish(400, "invalid_request");
+        let row = &recent.snapshot()[0];
+        assert!(row["upstream_ms"].is_null());
+        assert!(row["ms"].as_f64().unwrap() - row["gateway_ms"].as_f64().unwrap() >= 6.0);
+    }
 }

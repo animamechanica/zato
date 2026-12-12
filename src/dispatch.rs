@@ -121,7 +121,9 @@ pub async fn send(
             &d.id,
             q.input_bytes as usize,
         );
-        let result = timeout(headers.min(budget), request.timeout(budget).send()).await;
+        let result = trace
+            .upstream(timeout(headers.min(budget), request.timeout(budget).send()))
+            .await;
         s.response(
             &d.id,
             match &result {
@@ -283,7 +285,7 @@ pub(crate) async fn read_response(
     limit: usize,
 ) -> Result<Vec<u8>, Fault> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = upstream.chunk().await.map_err(transport)? {
+    while let Some(chunk) = trace.upstream(upstream.chunk()).await.map_err(transport)? {
         trace.record(chunk.len());
         if trace.bytes > limit {
             return Err(UPSTREAM);

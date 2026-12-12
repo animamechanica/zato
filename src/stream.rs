@@ -166,10 +166,12 @@ pub fn relay(
             }),
         ),
     };
+    trace.hand_off();
     let initial = Some((upstream, trace, permits, observer));
     let stream = unfold(initial, move |state| async move {
         let (mut upstream, mut trace, permits, mut observer) = state?;
-        match tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk()).await {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk());
+        match trace.upstream(next).await {
             Ok(Ok(Some(chunk))) => {
                 if artifact && trace.bytes + chunk.len() > MAX_ARTIFACT {
                     trace.finish(200, "incomplete");
@@ -180,6 +182,7 @@ pub fn relay(
                     obs.observe(&chunk, &mut trace.usage);
                     trace.stream_progress(obs.token, obs.outcome());
                 }
+                trace.hand_off();
                 Some((Ok(chunk), Some((upstream, trace, permits, observer))))
             }
             Ok(Ok(None)) if observer.is_none() && trace.bytes > 0 => {

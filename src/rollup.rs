@@ -30,6 +30,8 @@ impl Summary {
         };
         for field in [
             "headers_ms",
+            "gateway_ms",
+            "upstream_ms",
             "input_bytes",
             "output_bytes",
             "ms",
@@ -81,9 +83,22 @@ struct Histogram(BTreeMap<u64, usize>);
 impl Histogram {
     fn observe(&mut self, sample: &Value) {
         if let Some(ms) = sample.as_u64() {
-            let shift = ms.checked_ilog2().unwrap_or(0).saturating_sub(9);
-            *self.0.entry(ms >> shift << shift).or_default() += 1;
+            self.insert(ms);
         }
+    }
+    // Store microseconds for fractional timings only. Older summaries keep
+    // their existing millisecond bins and do not contribute zero samples.
+    fn observe_fractional_ms(&mut self, sample: &Value) {
+        if let Some(ms) = sample.as_f64().filter(|v| *v >= 0.0) {
+            self.insert((ms * 1000.0).round() as u64);
+        }
+    }
+    fn insert(&mut self, value: u64) {
+        let shift = value.checked_ilog2().unwrap_or(0).saturating_sub(9);
+        *self.0.entry(value >> shift << shift).or_default() += 1;
+    }
+    fn fractional_ms(&self, pct: usize) -> Option<f64> {
+        self.percentile(pct).map(|us| us as f64 / 1000.0)
     }
     fn count(&self) -> usize {
         self.0.values().sum()
@@ -116,6 +131,10 @@ pub struct Totals {
     cache_input: u64,
     cached: u64,
     durations: Histogram,
+    #[serde(default)]
+    gateway_us: Histogram,
+    #[serde(default)]
+    upstream_us: Histogram,
     ttfb: Histogram,
     ttft: Histogram,
 }
@@ -140,6 +159,8 @@ impl Totals {
         self.cache_input += other.cache_input;
         self.cached += other.cached;
         self.durations.merge(&other.durations);
+        self.gateway_us.merge(&other.gateway_us);
+        self.upstream_us.merge(&other.upstream_us);
         self.ttfb.merge(&other.ttfb);
         self.ttft.merge(&other.ttft);
     }
@@ -147,6 +168,8 @@ impl Totals {
         self.requests += 1;
         self.errors += usize::from(r["outcome"] != "ok");
         self.durations.observe(&r["ms"]);
+        self.gateway_us.observe_fractional_ms(&r["gateway_ms"]);
+        self.upstream_us.observe_fractional_ms(&r["upstream_ms"]);
         self.ttfb.observe(&r["ttfb_ms"]);
         self.ttft.observe(&r["ttft_ms"]);
         let u = &r["usage"];
@@ -171,6 +194,12 @@ impl Totals {
             "cache_input":self.cache_input, "cached":self.cached,
             "hit_rate":(self.cache_input>0).then(||self.cached as f64/self.cache_input as f64),
             "p50_ms":self.durations.percentile(50), "p95_ms":self.durations.percentile(95),
+            "gateway_p50_ms":self.gateway_us.fractional_ms(50),
+            "gateway_p95_ms":self.gateway_us.fractional_ms(95),
+            "gateway_samples":self.gateway_us.count(),
+            "upstream_p50_ms":self.upstream_us.fractional_ms(50),
+            "upstream_p95_ms":self.upstream_us.fractional_ms(95),
+            "upstream_samples":self.upstream_us.count(),
             "ttfb_ms":self.ttfb.percentile(50), "ttft_ms":self.ttft.percentile(50),
             "ttft_samples":self.ttft.count()
         })
@@ -180,6 +209,29 @@ impl Totals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_buckets_merge_without_inventing_gateway_samples() {
+        let mut old = Summary::default();
+        old.record(&json!({"ms":17,"outcome":"ok"}));
+        let mut raw = serde_json::to_value(old).unwrap();
+        let fields = raw["totals"].as_object_mut().unwrap();
+        fields.remove("gateway_us");
+        fields.remove("upstream_us");
+        let mut merged: Summary = serde_json::from_value(raw).unwrap();
+        let mut new = Summary::default();
+        new.record(&json!({"ms":0,"gateway_ms":0.028,"upstream_ms":null}));
+        new.record(&json!({"ms":120,"gateway_ms":0.923,"upstream_ms":119.35}));
+        merged.merge(&new);
+        let t = merged.totals.result();
+        assert_eq!(t["requests"], 3);
+        assert_eq!(t["gateway_samples"], 2);
+        assert_eq!(t["upstream_samples"], 1);
+        assert_eq!(t["gateway_p50_ms"], 0.028);
+        assert_eq!(t["gateway_p95_ms"], 0.923);
+        assert!((119.1..=119.35).contains(&t["upstream_p95_ms"].as_f64().unwrap()));
+        assert_eq!(merged.metrics["upstream_ms"], (119.35, 1));
+    }
+
     #[test]
     fn weighted_hits_and_missing_timings() {
         let mut t = Totals::default();

@@ -4,8 +4,11 @@ const dimensions={tenant:'Клиент',key_id:'Ключ',node:'Узел',model:
 const periods=[['1','За час'],['6','За 6 часов'],['24','За сутки'],['168','За 7 дней'],['720','За 30 дней'],
   ['2160','За 90 дней'],['8760','За год'],['17520','За 2 года']];
 const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+const timeFmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3});
 const number=n=>Number.isFinite(n)?fmt.format(n):'—';
-const ms=n=>Number.isFinite(n)?number(n)+' мс':'—';
+const ms=n=>Number.isFinite(n)?timeFmt.format(n)+' мс':'—';
+// End-to-end timings are truncated to whole milliseconds by the gateway.
+const elapsed=n=>n===0?'<1 мс':ms(n);
 const pct=n=>Number.isFinite(n)?number(n*100)+'%':'—';
 const labelFor=(field,value)=>!value?'Без привязки':field==='key_id'?short(value):field==='node'?nodeLabel(value):value;
 const serviceMetrics={
@@ -16,7 +19,7 @@ const serviceMetrics={
   overlap_ratio:'Доля речи с наложением голосов',noise_ratio:'Доля шума',
   single_speaker:'Один говорящий (0 или 1)',diarized_segments:'Размеченные реплики',
   diarized_speakers:'Говорящих в записи',
-  api_queue_ms:'Ожидание в очереди API, мс',upstream_ms:'До ответа сервиса по HTTP, мс',
+  api_queue_ms:'Ожидание в очереди API, мс',upstream_ms:'Внутренний HTTP-запрос сервиса, мс',
   normalize_ms:'Подготовка аудио, мс',vad_ms:'Поиск участков речи, мс',
   decode_ms:'Распознавание, мс',diarization_ms:'Разделение по голосам, мс',
   embedding_ms:'Вычисление вектора голоса, мс',
@@ -24,7 +27,8 @@ const serviceMetrics={
 };
 const metricNames={
   ...Object.fromEntries(Object.entries(serviceMetrics).map(([k,v])=>['service.'+k,v])),
-  ms:'Общее время, мс',headers_ms:'До заголовков, мс',ttfb_ms:'До первого байта, мс',
+  ms:'Общее время, мс',gateway_ms:'Обработка в ZATO, мс',upstream_ms:'Ожидание узла с сетью, мс',
+  headers_ms:'До заголовков, мс',ttfb_ms:'До первого байта, мс',
   ttft_ms:'До первого токена SSE, мс',input_bytes:'Вход, байт',output_bytes:'Выход, байт',
   attempts:'Попытки',prompt_tokens:'Токены на входе',completion_tokens:'Токены на выходе',
   input_cache_read:'Токены из кеша',input_cache_write:'Записано в кеш',input_uncached:'Вне кеша',
@@ -80,8 +84,11 @@ function nodeSummary(node) {
 }
 const charts={
   requests:['Запросы',number],errors:['Ошибки и обрывы',number],
-  hit_rate:['Попадания в кеш',pct],p95_ms:['Время ответа · p95',ms],
-  p50_ms:['Время ответа · p50',ms],ttfb_ms:['Первый байт · p50',ms],
+  hit_rate:['Попадания в кеш',pct],p95_ms:['Время ответа · p95',elapsed],
+  p50_ms:['Время ответа · p50',elapsed],
+  gateway_p95_ms:['ZATO · p95',ms],gateway_p50_ms:['ZATO · p50',ms],
+  upstream_p95_ms:['Ожидание узла · p95',ms],upstream_p50_ms:['Ожидание узла · p50',ms],
+  ttfb_ms:['Первый байт · p50',ms],
   ttft_ms:['Первый токен SSE · p50',ms],input:['Входные токены',number],
   output:['Выходные токены',number],cached:['Токены из кеша',number]
 };
@@ -93,7 +100,7 @@ const interval=step=>step>=86400000?number(step/86400000)+' дн.':
 function chart(report,field) {
   const [title,format]=charts[field];
   const values=report.series.map(row=>field==='cached'&&!row.cache_samples?null:row[field]);
-  const max=field==='hit_rate'?1:Math.max(...values,1);
+  const max=field==='hit_rate'?1:Math.max(...values.filter(Number.isFinite),0)||1;
   const x=i=>stamp(report.start+i*report.step,report.step);
   const width=300/values.length;
   const bars=values.map((n,i)=>{
@@ -115,16 +122,18 @@ function breakdown(data) {
   const rows=data.groups.map(({label,stats:s})=>
     '<tr><td>'+(label?'<button class="drill" data-label="'+esc(label)+'" title="'+esc(label)+'">'+esc(labelFor(field,label))+icon('next')+'</button>':'Без привязки')+
     '</td><td>'+number(s.requests)+'</td><td class="wide">'+number(s.errors)+'</td><td class="wide">'+number(s.input)+'</td>'+
-    '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+ms(s.p95_ms)+'</td></tr>').join('');
+    '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+esc(elapsed(s.p95_ms))+
+    '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>').join('');
   return '<section class="sheet split"><div class="detailAction"><h2>Сравнение</h2><div class="tabs">'+tabs+'</div></div>'+
     (rows?'<table><thead><tr><th>'+dimensions[field]+'</th><th>Вызовы</th><th class="wide">Сбои</th>'+
-    '<th class="wide">Вход</th><th class="wide">Выход</th><th>Кеш</th><th>p95</th></tr></thead><tbody>'+rows+'</tbody></table>':
+    '<th class="wide">Вход</th><th class="wide">Выход</th><th>Кеш</th><th>Ответ p95</th><th class="wide">ZATO p95</th></tr></thead><tbody>'+rows+'</tbody></table>':
     '<p>По выбранным условиям запросов пока нет.</p>')+
     (data.group_count>data.groups.length?'<p>Первые 200 групп из '+number(data.group_count)+' по числу запросов.</p>':'')+'</section>';
 }
 function metricTable(metrics) {
   const rows=Object.entries(metrics).map(([k,[sum,count]])=>
-    '<tr><td title="'+esc(k)+'">'+esc(metricNames[k]||k)+'</td><td>'+number(sum/count)+'</td><td>'+number(count)+'</td></tr>').join('');
+    '<tr><td title="'+esc(k)+'">'+esc(metricNames[k]||k)+'</td><td>'+(k.endsWith('_ms')?timeFmt.format(sum/count):number(sum/count))+
+    '</td><td>'+number(count)+'</td></tr>').join('');
   return rows?'<details class="sheet metricDetails" id="extra"><summary>Подробные метрики · '+Object.keys(metrics).length+'</summary>'+
     '<table><thead><tr><th>Показатель</th><th>Среднее</th><th>Замеры</th></tr></thead><tbody>'+rows+'</tbody></table></details>':'';
 }
@@ -145,14 +154,21 @@ function drawReport(data) {
   const cached=t.cache_samples?number(t.cached)+' / '+number(t.cache_input)+' токенов':'Нет замеров';
   const warning=(data.dropped?'<p class="warn">За время работы потеряно записей · '+number(data.dropped)+'</p>':'')+
     (data.filters_truncated?'<p class="warn">В списках доступно до 1 000 последних значений.</p>':'');
+  const timing=(label,p95,p50,count,id)=>stat(label,ms(p95),count?
+    'Медиана · '+ms(p50)+' · замеров '+number(count):'Нет замеров',id);
   const summary='<section class="stats">'+stat('Запросы',number(t.requests),'Сбои и обрывы · '+number(t.errors),'requestCount')+
     stat('Cache hit rate',pct(t.hit_rate),cached,'hitRate')+
-    stat('Ответ · p95',ms(t.p95_ms),'Медиана · '+ms(t.p50_ms))+
-    stat('Первый байт',ms(t.ttfb_ms),'Токен SSE · p50 · '+ms(t.ttft_ms))+'</section>';
-  const notes='<p class="help">Кеш — доля входных токенов из кеша. Счётчик получен для '+t.cache_samples+
+    stat('Первый байт',ms(t.ttfb_ms),'Токен SSE · p50 · '+ms(t.ttft_ms))+
+    stat('Ответ · p95',elapsed(t.p95_ms),'Медиана · '+elapsed(t.p50_ms))+
+    timing('ZATO · p95',t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
+    timing('Узел · p95',t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+'</section>';
+  const notes='<p class="help">ZATO учитывает обработку и проксирование без ожидания клиента и узла. '+
+    'Ожидание узла включает сеть и все попытки. Для WebSocket измерено только подключение. '+
+    'Процентили рассчитаны отдельно, складывать их нельзя.</p>'+
+    '<p class="help">Кеш — доля входных токенов из кеша. Счётчик получен для '+t.cache_samples+
     ' из '+t.requests+' запросов. Полный учёт токенов · '+t.complete+' из '+t.requests+'.</p>';
   const select=Object.entries(charts).map(([field,[title]])=>[field,title]);
-  const picked=$('chooseMetric')?.value||'p95_ms';
+  const picked=$('chooseMetric')?.value||(t.gateway_samples?'gateway_p95_ms':'p95_ms');
   const plots='<section class="plots">'+chart(data,'requests')+chart(data,'hit_rate')+
     '<div class="selectPlot"><label><select class="ui-control" id="chooseMetric" aria-label="Метрика на графике">'+
     options(select,picked)+'</select></label><div id="thirdPlot">'+chart(data,picked)+'</div></div></section>';

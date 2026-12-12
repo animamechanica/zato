@@ -99,6 +99,18 @@ def reports(admin, op, ids, rows):
     assert total["cache_samples"] == 2 and total["cache_input"] == 100
     assert total["cached"] == 20 and total["hit_rate"] == 0.2
     metrics = full["metrics"]
+    for timer in ("gateway", "upstream"):
+        samples = sorted(r[f"{timer}_ms"] for r in rows)
+        assert len(samples) == total[f"{timer}_samples"] == 21
+        assert metrics[f"{timer}_ms"][1] == 21
+        assert abs(metrics[f"{timer}_ms"][0] - sum(samples)) < 0.001
+        for pct, rank in ((50, 10), (95, 19)):
+            measured = total[f"{timer}_p{pct}_ms"]
+            assert samples[rank] * 0.998 <= measured <= samples[rank] + 1e-6
+    assert all(r["gateway_ms"] + r["upstream_ms"] <= r["ms"] + 1 for r in rows)
+    slow = report(key_id=ids[0])["total"]
+    assert slow["upstream_p50_ms"] >= 99
+    assert slow["gateway_p50_ms"] < slow["upstream_p50_ms"]
     assert metrics["gufo.queue_ms"] == [6, 2] and metrics["gufo.cache_hit"] == [1, 2]
     assert metrics["input_cache_read"] == [20, 2] and metrics["prompt_tokens"] == [200, 3]
     assert "gufo.private_metric" not in metrics
@@ -136,7 +148,8 @@ def reports(admin, op, ids, rows):
         assert len(period["series"]) == columns
         unit = 60_000 if hours <= 24 else 3600_000 if hours <= 720 else 86_400_000
         assert period["start"] % unit == period["step"] % unit == 0
-        for field in ("requests", "errors", "cache_samples", "cache_input", "cached"):
+        for field in ("requests", "errors", "cache_samples", "cache_input", "cached",
+                      "gateway_samples", "upstream_samples"):
             assert sum(b[field] for b in period["series"]) == total[field]
     return full
 

@@ -292,6 +292,8 @@ fn log_record(row: &Value) -> Option<Value> {
             &[
                 "code",
                 "ms",
+                "gateway_ms",
+                "upstream_ms",
                 "headers_ms",
                 "ttfb_ms",
                 "ttft_ms",
@@ -445,6 +447,7 @@ mod tests {
             "at":1700000000123u64, "outcome":"ok", "tenant":"demo", "key_id":id,
             "node":"192.168.1.1", "model":"chat/default", "provider":"zk_secret.hidden",
             "code":200, "input_bytes":6, "ms":5, "ttft_ms":null,
+            "gateway_ms":0.157, "upstream_ms":4.968,
             "ip":"192.168.1.1", "authorization":"Bearer hidden", "body":"hidden",
             "usage":{"prompt_tokens":12,"complete":true,"output_text":"hidden",
                      "gufo":{"queue_ms":2.5,"cache_hit":false,"hidden":42}}
@@ -456,6 +459,8 @@ mod tests {
         let attrs = log["attributes"].as_array().unwrap();
         let attr = |name| &attrs.iter().find(|a| a["key"] == name).unwrap()["value"];
         assert_eq!(attr("key_id")["stringValue"], id);
+        assert_eq!(attr("gateway_ms")["doubleValue"], 0.157);
+        assert_eq!(attr("upstream_ms")["doubleValue"], 4.968);
         assert_eq!(attr("usage.prompt_tokens")["intValue"], "12");
         assert_eq!(attr("usage.gufo.queue_ms")["doubleValue"], 2.5);
         assert_eq!(attr("usage.gufo.cache_hit")["boolValue"], false);

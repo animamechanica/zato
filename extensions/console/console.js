@@ -196,7 +196,8 @@ function cells(section,item) {
       code(item.policy.providers.join(', ')),code(item.policy.models.join(', ')),
       item.policy.max_inflight,item.expires?esc(new Date(item.expires*1000).toLocaleString('ru-RU')):'Бессрочно'];
     case 'requests': return [code(time(item.at)),code(item.model),code(item.node),
-      code(item.ms+' мс'),code(total(item.usage)),outcome(item)];
+      code(elapsed(item.ms))+(Number.isFinite(item.gateway_ms)?'<small>ZATO · '+ms(item.gateway_ms)+'</small>':''),
+      code(total(item.usage)),outcome(item)];
   }
 }
 
@@ -312,9 +313,12 @@ function inspect(section,v) {
       ['Частная сеть',p.private_only?'Обязательна':'По выбору'],['Параллельных',p.max_inflight],
       ['Резервный узел',p.allow_fallbacks?'Разрешён':'Запрещён']]);
   }else{
+    const handshake=v.code===101?' · подключение':'';
     details('Запрос · '+time(v.at),[['ID',v.id],['Клиент',v.tenant],['ID ключа',v.key_id],['Операция',v.operation],['Модель',v.model],['Версия',v.resolved],
       ['Узел',v.node],['HTTP',v.code],['Результат',v.outcome],['Попыток',v.attempts],
-      ['Задержка',ms(v.ms)],['Заголовки',ms(v.headers_ms)],['Первый байт',ms(v.ttfb_ms)],
+      ['Общее время',elapsed(v.ms)],['Обработка в ZATO'+handshake,ms(v.gateway_ms)],
+      ['Ожидание узла с сетью'+handshake,ms(v.upstream_ms)],
+      ['Заголовки',ms(v.headers_ms)],['Первый байт',ms(v.ttfb_ms)],
       ['Первый токен SSE',ms(v.ttft_ms)],['Входные токены',v.usage.prompt_tokens],
       ['Из кеша',v.usage.input_cache_read],['Запись в кеш',v.usage.input_cache_write],
       ['Выходные токены',v.usage.completion_tokens],['Рассуждение',v.usage.output_reasoning],

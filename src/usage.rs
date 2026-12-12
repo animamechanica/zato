@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc::{SyncSender, sync_channel},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
@@ -469,6 +469,7 @@ impl Recent {
             "outcome":event["outcome"], "ms":event["duration_ms"],
             "tenant":event["tenant_id"], "key_id":event["key_id"],
             "headers_ms":event["headers_ms"], "ttfb_ms":event["ttfb_ms"], "ttft_ms":event["ttft_ms"],
+            "gateway_ms":event["gateway_ms"], "upstream_ms":event["upstream_ms"],
             "provider":event["provider"], "usage_source":event["usage_source"],
             "input_bytes":event["input_bytes"], "output_bytes":event["output_bytes"],
             "attempts":event["attempts"], "usage":event["usage"],
@@ -485,10 +486,40 @@ impl Recent {
     }
 }
 
+/// Time spent in transport calls. The upload stream shares its counter with
+/// the trace. Count partial waits even if a timeout or disconnect drops them.
+#[derive(Default)]
+pub struct WaitTime(AtomicU64);
+
+impl WaitTime {
+    fn add(&self, elapsed: Duration) {
+        self.0
+            .fetch_add(elapsed.as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    fn elapsed(&self) -> Duration {
+        Duration::from_nanos(self.0.load(Ordering::Relaxed))
+    }
+
+    pub async fn measure<F: Future>(&self, future: F) -> F::Output {
+        struct Guard<'a>(&'a WaitTime, Instant);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.add(self.1.elapsed());
+            }
+        }
+        let _guard = Guard(self, Instant::now());
+        future.await
+    }
+}
+
 pub struct Trace {
     recent: Recent,
     pub id: Uuid,
     started: Instant,
+    client_wait: Arc<WaitTime>,
+    upstream_wait: WaitTime,
+    handed_off: Option<Instant>,
     meta: Value,
     attempt: Option<Instant>,
     attempts: usize,
@@ -530,6 +561,9 @@ impl Trace {
             recent,
             id,
             started: Instant::now(),
+            client_wait: Arc::default(),
+            upstream_wait: WaitTime::default(),
+            handed_off: None,
             attempt: None,
             attempts: 0,
             finished: false,
@@ -552,6 +586,34 @@ impl Trace {
     pub fn elapsed(&self) -> std::time::Duration {
         self.started.elapsed()
     }
+
+    pub fn client_wait(&self) -> Arc<WaitTime> {
+        self.client_wait.clone()
+    }
+
+    // Exclude the gap until the next downstream poll, also on early drop.
+    // The full request duration remains unchanged.
+    pub fn hand_off(&mut self) {
+        self.handed_off = Some(Instant::now());
+    }
+
+    pub async fn upstream<F: Future>(&mut self, future: F) -> F::Output {
+        if let Some(at) = self.handed_off.take() {
+            self.client_wait.add(at.elapsed());
+        }
+        self.upstream_wait.measure(future).await
+    }
+
+    // Wall time inside this handler (including local storage and scheduling),
+    // not CPU time. Subtract waits once, before rounding to microseconds.
+    fn timings(&self, end: Instant) -> (f64, Option<f64>) {
+        let ms = |d: Duration| d.as_micros() as f64 / 1000.0;
+        let upstream = self.upstream_wait.elapsed();
+        let elapsed = self.handed_off.unwrap_or(end).duration_since(self.started);
+        let gateway = elapsed.saturating_sub(self.client_wait.elapsed() + upstream);
+        (ms(gateway), (self.attempts > 0).then(|| ms(upstream)))
+    }
+
     pub fn attempt(
         &mut self,
         requested: &str,
@@ -612,6 +674,7 @@ impl Trace {
         if event != "request_finished" && !stderr_enabled() {
             return;
         }
+        let end = Instant::now();
         let mut v = self.meta.clone();
         v["event"] = json!(event);
         v["timestamp_ms"] = json!(
@@ -621,7 +684,10 @@ impl Trace {
                 .as_millis()
         );
         v["outcome"] = json!(outcome);
-        v["duration_ms"] = json!(self.attempt.unwrap_or(self.started).elapsed().as_millis());
+        v["duration_ms"] = json!(
+            end.duration_since(self.attempt.unwrap_or(self.started))
+                .as_millis()
+        );
         v["attempts"] = json!(self.attempts);
         if self.attempt.is_some() {
             v["attempt_id"] = json!(self.attempts);
@@ -655,6 +721,9 @@ impl Trace {
         });
         v["dropped_events"] = json!(DROPPED.load(Ordering::Relaxed));
         if event == "request_finished" {
+            let (gateway, upstream) = self.timings(end);
+            v["gateway_ms"] = json!(gateway);
+            v["upstream_ms"] = json!(upstream);
             self.recent.record(&v);
         }
         if stderr_enabled() && LOG.try_send(v).is_err() {
@@ -686,6 +755,53 @@ impl Drop for Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_time_excludes_upload_retries_and_downstream_idle() {
+        let recent = Recent::default();
+        let mut trace = Trace::begin(Uuid::new_v4(), 1, recent.clone(), "chat", "test", "/test");
+        let us = Duration::from_micros;
+        trace.started -= us(40_000);
+        let start = trace.started;
+        trace.client_wait.add(us(8_000));
+        assert_eq!(trace.timings(start + us(8_123)), (0.123, None));
+        trace.attempt("m", "m", "a", "a", 0);
+        trace.upstream_wait.add(us(2_000));
+        trace.retry();
+        trace.attempt("m", "m", "b", "b", 0);
+        trace.upstream_wait.add(us(10_432));
+        // The SDK stopped polling after a terminal event. Time until the
+        // response is dropped belongs to neither the gateway nor upstream.
+        trace.handed_off = Some(start + us(21_000));
+        trace.status = Some(200);
+        trace.stream_progress(true, Some("ok"));
+        drop(trace);
+        let row = &recent.snapshot()[0];
+        assert_eq!(row["attempts"], 2);
+        assert_eq!(row["gateway_ms"], 0.568);
+        assert_eq!(row["upstream_ms"], 12.432);
+        assert_eq!(row["outcome"], "ok");
+    }
+
+    #[tokio::test]
+    async fn cancellation_keeps_partial_waits_separate_from_gateway_time() {
+        let recent = Recent::default();
+        let mut trace = Trace::begin(Uuid::new_v4(), 1, recent.clone(), "chat", "test", "/test");
+        trace.attempt("m", "m", "a", "a", 0);
+        trace.hand_off();
+        let delay = Duration::from_millis(8);
+        tokio::time::sleep(delay).await;
+        let pending = trace.upstream(std::future::pending::<()>());
+        assert!(tokio::time::timeout(delay, pending).await.is_err());
+        drop(trace);
+        let row = &recent.snapshot()[0];
+        let upstream = row["upstream_ms"].as_f64().unwrap();
+        let gateway = row["gateway_ms"].as_f64().unwrap();
+        assert!(upstream >= 7.0);
+        assert!(row["ms"].as_f64().unwrap() - gateway - upstream >= 6.0);
+        assert_eq!(row["outcome"], "disconnected");
+    }
+
     #[test]
     fn operator_history_is_bounded_and_only_includes_public_identifiers() {
         let recent = Recent::default();

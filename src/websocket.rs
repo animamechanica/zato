@@ -124,8 +124,8 @@ async fn connect(
     trace: &mut Trace,
     health: &mut u16,
 ) -> Result<reqwest::Upgraded, Fault> {
-    let res = request
-        .send()
+    let res = trace
+        .upstream(request.send())
         .await
         .map_err(|e| if e.is_timeout() { TIMEOUT } else { UPSTREAM })?;
     trace.headers(res.status().as_u16());
@@ -145,7 +145,7 @@ async fn connect(
     {
         return Err(UPSTREAM);
     }
-    res.upgrade().await.map_err(|_| UPSTREAM)
+    trace.upstream(res.upgrade()).await.map_err(|_| UPSTREAM)
 }
 
 type Client = WebSocketStream<TokioIo<Upgraded>>;
@@ -154,6 +154,9 @@ type App = WebSocketStream<reqwest::Upgraded>;
 impl Upgrade {
     pub fn launch(self, mut trace: Trace, global: OwnedSemaphorePermit, key: Permit) -> Response {
         trace.status = Some(101);
+        // A duplex session has no unique request/response boundary. Measure
+        // gateway and upstream latency only for the HTTP upgrade handshake.
+        trace.hand_off();
         tokio::spawn(async move {
             let _permits = (global, key, self.offer);
             let Ok(Ok(socket)) = timeout(WRITE, self.client).await else {

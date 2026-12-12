@@ -228,7 +228,9 @@ pub async fn submit(
         &d.id,
         q.input_bytes as usize,
     );
-    let result = call.header("idempotency-key", &job.id).send().await;
+    let result = trace
+        .upstream(call.header("idempotency-key", &job.id).send())
+        .await;
     s.response(&d.id, result.as_ref().map_or(502, |r| r.status().as_u16()));
     if let Ok(response) = result {
         trace.headers(response.status().as_u16());
@@ -298,7 +300,9 @@ async fn follow(
         } else {
             30
         }));
-    let result = timeout(Duration::from_secs(30), request.send()).await;
+    let result = trace
+        .upstream(timeout(Duration::from_secs(30), request.send()))
+        .await;
     let response = result.ok().and_then(Result::ok);
     s.response(
         &d.id,
@@ -391,7 +395,12 @@ pub async fn resource(
             return Err(INVALID);
         }
         let json = content_type(req.headers(), "application/json");
-        let body = timeout(Duration::from_secs(5), to_bytes(req.into_body(), 128))
+        let body = trace
+            .client_wait()
+            .measure(timeout(
+                Duration::from_secs(5),
+                to_bytes(req.into_body(), 128),
+            ))
             .await
             .map_err(|_| INVALID)?
             .map_err(|_| INVALID)?;
@@ -409,21 +418,17 @@ pub async fn resource(
         Ok((reply, global, key))
     }
     .await;
-    let output = match result {
-        Ok((Follow::Result(response, offer, mime), global, key)) => Ok(stream::relay(
-            response,
-            trace,
-            (global, key, offer),
-            Kind::Artifact(mime),
-        )),
-        Ok((Follow::Status(job), _, _)) => {
-            trace.finish(200, "ok");
-            Ok(Json(view(&job)).into_response())
-        }
-        Err(e) => {
-            trace.finish(e.0, e.1);
-            Err(e)
-        }
-    };
-    http::reply(request_id, output)
+    match result {
+        Ok((Follow::Result(response, offer, mime), global, key)) => http::reply(
+            request_id,
+            Ok(stream::relay(
+                response,
+                trace,
+                (global, key, offer),
+                Kind::Artifact(mime),
+            )),
+        ),
+        Ok((Follow::Status(job), _, _)) => http::buffered(trace, Json(view(&job)), "ok"),
+        Err(e) => http::buffered(trace, e, e.1),
+    }
 }
