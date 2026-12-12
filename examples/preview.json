@@ -1,0 +1,9 @@
+{
+  "key_id": "preview",
+  "operation": "llm.chat",
+  "model": "chat/default",
+  "profile": "openai.chat.v1",
+  "parameters": {"max_tokens": 64},
+  "features": ["json_schema"],
+  "input_bytes": 100
+}

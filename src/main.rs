@@ -35,6 +35,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", bundle.summary());
         return Ok(());
     }
+    if let [cmd, root, policy, input, flag] = args.as_slice()
+        && cmd == "route-preview"
+        && flag == "--allow-fixtures"
+    {
+        use zato::selection::{Policy, Preview, select};
+        let bundle = zato::registry::Bundle::load(std::path::Path::new(root), true)?;
+        if !bundle.registry.fixture_only {
+            return Err("use admin preview for live observations".into());
+        }
+        let policy: Policy = serde_json::from_slice(&fs::read(policy)?)?;
+        if !policy.valid() {
+            return Err("invalid policy".into());
+        }
+        let input: Preview = serde_json::from_slice(&fs::read(input)?)?;
+        let plan = select(
+            &bundle.registry,
+            &input.requirements(),
+            &policy,
+            &Default::default(),
+            true,
+        )?;
+        println!("{}", plan.preview());
+        return Ok(());
+    }
     let (path, probe) = match args.as_slice() {
         [cmd, path] if cmd == "pilot" => (path, None),
         [cmd, path, flag, addr] if cmd == "pilot" && flag == "--probe" => {

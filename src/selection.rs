@@ -1,0 +1,292 @@
+//! Pure routing decisions for both operator previews and the data listener.
+//! The ordered candidate list alone never authorizes a retry.
+use crate::registry::{Deployment, Domain, Offer, Registry};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub operations: Vec<String>,
+    pub models: Vec<String>,
+    pub providers: Vec<String>,
+    pub private_only: bool,
+    pub allow_fallbacks: bool,
+    pub max_inflight: usize,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Controls {
+    pub only: Vec<String>,
+    pub ignore: Vec<String>,
+    pub order: Vec<String>,
+    pub allow_fallbacks: bool,
+    pub require_parameters: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Request {
+    pub model: String,
+    pub operation: String,
+    pub profile: String,
+    pub parameters: BTreeSet<String>,
+    pub values: BTreeMap<String, Value>,
+    pub features: BTreeSet<String>,
+    pub input_bytes: i64,
+    pub fingerprint: Option<String>,
+    pub provider_pin: Option<String>,
+    pub deployment_pin: Option<String>,
+    pub private_only: bool,
+    #[serde(flatten)]
+    pub controls: Controls,
+}
+
+#[derive(Default)]
+pub struct Observations {
+    pub states: HashMap<String, String>,
+    pub inflight: HashMap<String, usize>,
+}
+
+pub struct Candidate<'a> {
+    pub deployment: &'a Deployment,
+    pub offer: &'a Offer,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Rejection {
+    pub offering: String,
+    pub reason: &'static str,
+}
+
+pub struct Selection<'a> {
+    pub candidates: Vec<Candidate<'a>>,
+    pub rejected: Vec<Rejection>,
+}
+
+impl Selection<'_> {
+    pub fn preview(&self) -> Value {
+        json!({"selected":self.candidates.first().map(|c|&c.offer.id),"rejected":self.rejected})
+    }
+}
+
+fn check_controls(r: &Registry, q: &Request, p: &Policy) -> Result<(), &'static str> {
+    let c = &q.controls;
+    if c.require_parameters == Some(false) {
+        return Err("parameter_dropping_forbidden");
+    }
+    if q.values.keys().any(|k| !q.parameters.contains(k)) {
+        return Err("undeclared_parameter_value");
+    }
+    if q.input_bytes < 0 {
+        return Err("invalid_input_size");
+    }
+    for list in [&c.only, &c.ignore, &c.order] {
+        if list.iter().collect::<HashSet<_>>().len() != list.len() {
+            return Err("duplicate_provider_control");
+        }
+    }
+    if c.only.iter().any(|id| c.ignore.contains(id))
+        || q.provider_pin
+            .as_ref()
+            .is_some_and(|id| (!c.only.is_empty() && !c.only.contains(id)) || c.ignore.contains(id))
+    {
+        return Err("conflicting_provider_controls");
+    }
+    if c.allow_fallbacks && !p.allow_fallbacks {
+        return Err("fallback_policy_forbidden");
+    }
+    let id = r.aliases.get(&q.model).unwrap_or(&q.model);
+    let model = r
+        .model(id)
+        .filter(|_| p.models.contains(id))
+        .ok_or("model_not_found")?;
+    if !p.operations.contains(&q.operation) {
+        return Err("operation_forbidden");
+    }
+    if !model.operations.contains(&q.operation) {
+        return Err("operation_unsupported");
+    }
+    if q.fingerprint.is_some() && q.fingerprint != model.output_fingerprint {
+        return Err("fingerprint_mismatch");
+    }
+    if let (Some(provider), Some(deployment)) = (&q.provider_pin, &q.deployment_pin)
+        && r.deployments
+            .iter()
+            .any(|d| d.id == *deployment && d.provider != *provider)
+    {
+        return Err("conflicting_provider_controls");
+    }
+    if c.only
+        .iter()
+        .chain(&c.ignore)
+        .chain(&c.order)
+        .chain(&q.provider_pin)
+        .any(|id| r.provider(id).is_none())
+    {
+        return Err("invalid_provider_selection");
+    }
+    Ok(())
+}
+
+fn domain_support(o: &Offer, q: &Request) -> bool {
+    o.domains.iter().all(|(name, domain)| {
+        if !q.parameters.contains(name) {
+            return true;
+        }
+        let Some(value) = q.values.get(name) else {
+            return false;
+        };
+        match domain {
+            Domain::Range { min, max } => {
+                value.as_i64().is_some_and(|v| (*min..=*max).contains(&v))
+            }
+            Domain::Enum(options) => options.iter().any(|v| value == v),
+        }
+    })
+}
+
+pub fn select<'a>(
+    r: &'a Registry,
+    q: &Request,
+    p: &Policy,
+    obs: &Observations,
+    allow_fixture: bool,
+) -> Result<Selection<'a>, &'static str> {
+    if r.fixture_only && !allow_fixture {
+        return Err("fixture_registry_forbidden");
+    }
+    check_controls(r, q, p)?;
+    let id = r.aliases.get(&q.model).unwrap_or(&q.model);
+    let fingerprint = &r.model(id).ok_or("model_not_found")?.output_fingerprint;
+    let c = &q.controls;
+    let count = |o: &Offer| obs.inflight.get(&o.id).copied().unwrap_or_default();
+    let mut groups = HashMap::new();
+    for d in &r.deployments {
+        *groups.entry(&d.capacity_group).or_insert(0usize) +=
+            d.offerings.iter().map(count).sum::<usize>();
+    }
+    let mut candidates = Vec::new();
+    let mut rejected = Vec::new();
+    for d in &r.deployments {
+        let pid = &d.provider;
+        let provider = r.provider(pid).ok_or("invalid_provider_selection")?;
+        let state = if r.fixture_only {
+            d.observed_state.as_deref()
+        } else {
+            obs.states.get(&d.id).map(String::as_str)
+        };
+        for o in &d.offerings {
+            if o.model != *id || o.operation != q.operation {
+                continue;
+            }
+            let reason = if !p.providers.contains(pid) {
+                "provider_policy"
+            } else if !c.only.is_empty() && !c.only.contains(pid) {
+                "provider_only"
+            } else if c.ignore.contains(pid) {
+                "provider_ignore"
+            } else if q.provider_pin.as_ref().is_some_and(|v| v != pid) {
+                "provider_pin"
+            } else if q.deployment_pin.as_ref().is_some_and(|v| *v != d.id) {
+                "deployment_pin"
+            } else if (p.private_only || q.private_only)
+                && (provider.data_policy != "private" || !provider.processing_chain_private)
+            {
+                "privacy_chain"
+            } else if !d.enabled || !o.approved {
+                "not_approved_or_enabled"
+            } else if state != Some("ready") {
+                "not_ready"
+            } else if o.profile != q.profile {
+                "profile"
+            } else if q.parameters.iter().any(|k| !o.parameters.contains(k)) {
+                "parameters"
+            } else if !domain_support(o, q) {
+                "parameter_value"
+            } else if q.features.iter().any(|k| !o.features.contains(k)) {
+                "features"
+            } else if o.output_fingerprint != *fingerprint {
+                "fingerprint"
+            } else if q.input_bytes as u64 > o.limits.max_input_bytes {
+                "input_size"
+            } else if groups[&d.capacity_group]
+                >= r.capacity_groups
+                    .get(&d.capacity_group)
+                    .copied()
+                    .unwrap_or(0)
+            {
+                "group_capacity"
+            } else if count(o) >= o.limits.max_inflight {
+                "capacity"
+            } else {
+                candidates.push(Candidate {
+                    deployment: d,
+                    offer: o,
+                });
+                continue;
+            };
+            rejected.push(Rejection {
+                offering: o.id.clone(),
+                reason,
+            });
+        }
+    }
+    candidates.sort_by_key(|item| {
+        let d = item.deployment;
+        (
+            c.order
+                .iter()
+                .position(|v| *v == d.provider)
+                .unwrap_or(c.order.len()),
+            &d.provider,
+            &d.id,
+            &item.offer.id,
+        )
+    });
+    if !c.allow_fallbacks || q.deployment_pin.is_some() {
+        candidates.truncate(1);
+    }
+    Ok(Selection {
+        candidates,
+        rejected,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preview {
+    pub key_id: String,
+    pub model: String,
+    pub operation: String,
+    pub profile: String,
+    pub parameters: BTreeMap<String, Value>,
+    pub features: BTreeSet<String>,
+    pub input_bytes: i64,
+}
+
+impl Preview {
+    pub fn requirements(self) -> Request {
+        Request {
+            model: self.model,
+            operation: self.operation,
+            profile: self.profile,
+            parameters: self.parameters.keys().cloned().collect(),
+            values: self.parameters,
+            features: self.features,
+            input_bytes: self.input_bytes,
+            ..Default::default()
+        }
+    }
+}
+
+impl Policy {
+    pub fn valid(&self) -> bool {
+        static CONTRACT: std::sync::LazyLock<jsonschema::Validator> =
+            std::sync::LazyLock::new(|| {
+                crate::registry::schema(include_str!("../docs/ZATO/schemas/key-policy.schema.json"))
+            });
+        CONTRACT.is_valid(&json!(self))
+    }
+}
