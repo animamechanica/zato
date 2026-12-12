@@ -257,15 +257,7 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
                 let names: Vec<_> = visible[canonical]
                     .iter()
                     .filter_map(|provider| {
-                        if visible[canonical].len() == 1
-                            && id
-                                .split_once('/')
-                                .is_some_and(|(prefix, _)| prefix == *provider)
-                        {
-                            Some(id.clone())
-                        } else {
-                            r.qualified_name(provider, id)
-                        }
+                        r.qualified_name(provider, id, visible[canonical].len() == 1)
                     })
                     .collect();
                 row["provider_models"] = json!(names);

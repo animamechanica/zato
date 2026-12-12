@@ -13,6 +13,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 use zato::{
     auth::{Grant, NodeSettings},
@@ -55,6 +56,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         .iter()
         .filter_map(|m| {
             let mut offers = Vec::new();
+            let mut providers = BTreeSet::new();
             for d in r.deployments.iter().filter(|d| d.enabled) {
                 for o in d.offerings.iter().filter(|o| o.approved && o.model == m.id) {
                     let limit = if o.operation == zato::registry::RESPONSES {
@@ -69,6 +71,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                     let external = r
                         .provider(&d.provider)
                         .is_some_and(|p| p.data_policy == "external");
+                    providers.insert(&d.provider);
                     offers.push(json!({
                         "id":o.id, "node":d.id, "provider":d.provider, "tokens":tokens,
                         "external":external, "operation":o.operation, "dimensions":o.dimensions(),
@@ -83,7 +86,18 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                 .map(|(alias, _)| alias)
                 .collect();
             (!offers.is_empty()).then(|| {
+                let mut pinned = BTreeMap::new();
+                for provider in &providers {
+                    for &name in aliases.iter().chain([&m.id].iter()) {
+                        if let Some(id) = r.qualified_name(provider, name, providers.len() == 1)
+                            && id != *name
+                        {
+                            pinned.insert(id, provider);
+                        }
+                    }
+                }
                 json!({
+                    "pinned":pinned,
                     "id":m.id, "revision":m.revision, "aliases":aliases,
                     "output_fingerprint":m.output_fingerprint, "offers":offers
                 })

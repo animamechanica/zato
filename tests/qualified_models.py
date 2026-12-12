@@ -54,6 +54,10 @@ def scenario(data, admin, op, a, b):
     catalog(data, private, external=False)
     catalog(data, restricted, external=False)
     catalog(data, hidden, external=True, exact=False)
+    models = {m["id"]: m["pinned"] for m in call(admin, CONSOLE, op)["models"]}
+    assert models[MODEL]["neuraldeep/" + ALIAS] == "neuraldeep"
+    assert EXACT not in models[MODEL] and EXACT_ALIAS not in models[MODEL]
+    assert models[EXACT]["home/" + EXACT] == "home"
 
     def latest():
         return call(admin, CONSOLE, op)["requests"][0]

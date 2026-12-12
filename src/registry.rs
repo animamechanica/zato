@@ -469,7 +469,15 @@ impl Registry {
         let provider = self.provider(prefix)?;
         Some((self.named_model(rest)?, Some(&provider.id)))
     }
-    pub fn qualified_name(&self, provider: &str, name: &str) -> Option<String> {
+    pub fn qualified_name(&self, provider: &str, name: &str, sole: bool) -> Option<String> {
+        // Already qualified literal IDs are common in external bundles.
+        if sole
+            && name
+                .split_once('/')
+                .is_some_and(|(prefix, _)| prefix == provider)
+        {
+            return Some(name.to_string());
+        }
         let qualified = format!("{provider}/{name}");
         (qualified.len() <= 256 && self.named_model(&qualified).is_none()).then_some(qualified)
     }

@@ -32,21 +32,14 @@ const chatModels = () => snapshot.models.filter(m=>m.offers.some(isChat));
 // Literal names, including aliases with slashes, take precedence on the gateway.
 function routesFor(op) {
   const routes=new Map();
-  const names=m=>[...m.aliases,m.id];
-  const reserved=new Set(snapshot.models.flatMap(names));
   for(const model of snapshot.models){
     const offers=model.offers.filter(o=>!op||op===o.operation);
     if(!offers.length)continue;
-    for(const id of names(model))routes.set(id,{model,offers});
+    for(const id of [...model.aliases,model.id])routes.set(id,{model,offers});
     if(snapshot.stand)continue;
-    for(const provider of new Set(offers.map(o=>o.provider))){
+    for(const [id,provider] of Object.entries(model.pinned||{})){
       const pinned=offers.filter(o=>o.provider===provider);
-      for(const name of names(model)){
-        const id=provider+'/'+name;
-        if(!provider||id.length>256||reserved.has(id))continue;
-        if(name.startsWith(provider+'/')&&pinned.length===offers.length)continue;
-        routes.set(id,{model,offers:pinned,provider});
-      }
+      if(pinned.length)routes.set(id,{model,offers:pinned,provider});
     }
   }
   return routes;
@@ -297,7 +290,7 @@ function inspect(section,v) {
       ...(v.last_error?[['Последний сбой проверки',probe(v.last_error)]]:[]),
       ['В работе',v.inflight],...(v.max_inflight?[['Лимит узла',v.max_inflight]]:[]),['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
-    const pinned=[...routesFor()].filter(([,r])=>r.provider&&r.model===v).map(([id])=>id);
+    const pinned=Object.keys(v.pinned||{});
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
       ...(pinned.length?[['С провайдером',pinned.join(', ')]]:[]),
       ...(v.output_fingerprint?[['Отпечаток',v.output_fingerprint]]:[]),
