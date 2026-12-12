@@ -1,7 +1,7 @@
 //! Private router. No route in this module is mounted on the data listener.
 use crate::{
     http::{Fault, INVALID, bearer, policy_error, read_json, reply},
-    server::Shared,
+    server::{Change, Runtime, Shared, digest_id},
 };
 use axum::{
     Json, Router,
@@ -20,10 +20,14 @@ use zato::{
     selection::{self, Preview},
 };
 
-pub fn router(s: Shared) -> Router {
+pub fn router(s: Runtime) -> Router {
     Router::new()
         .route("/admin/v1/status", get(status))
         .route("/admin/v1/config", get(config))
+        .route("/admin/v1/config/validate", post(validate))
+        .route("/admin/v1/config/activate", post(activate))
+        .route("/admin/v1/deployments/{id}/drain", post(drain))
+        .route("/admin/v1/console/inspect", post(inspect))
         .route("/admin/v1/console", get(console))
         .route("/admin/v1/deployments", get(deployments))
         .route("/admin/v1/keys", post(issue))
@@ -71,7 +75,7 @@ fn asset(mime: &'static str, text: &'static str) -> impl IntoResponse {
             ("x-content-type-options", "nosniff"),
             (
                 "content-security-policy",
-                "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+                "default-src 'self'; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
             ),
         ],
         text,
@@ -104,11 +108,91 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                 .then(|| json!({"id":m.id,"revision":m.revision,"aliases":aliases,"offers":offers}))
         })
         .collect();
-    let Json(nodes) = deployments(State(s.clone())).await;
+    let Json(mut nodes) = deployments(State(s.clone())).await;
+    for node in &mut nodes {
+        let id = node["id"].as_str().unwrap();
+        let age = s.probe_age(id);
+        node["probe_age"] = json!(age);
+    }
     Ok(Json(
-        json!({"config":revision(&s),"nodes":nodes,"models":models,
+        json!({"config":revision(&s),"nodes":nodes,"models":models,"data_port":s.data_port,
          "keys":keys,"more_keys":more,"requests":s.recent.snapshot()}),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Digest {
+    digest: String,
+}
+
+fn expected(h: &HeaderMap) -> Result<i64, Fault> {
+    let raw = crate::http::single(h, "if-match")?.ok_or(Fault(428, "revision_required"))?;
+    let id = raw
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .ok_or(INVALID)?;
+    if id.starts_with('0') || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(INVALID);
+    }
+    id.parse().map_err(|_| INVALID)
+}
+
+async fn validate(State(app): State<Runtime>, req: Request) -> Result<Json<Value>, Fault> {
+    let (Digest { digest }, _) = read_json(req, 512).await?;
+    if !digest_id(&digest) {
+        return Err(INVALID);
+    }
+    let valid = app.stage(digest.clone()).await.is_ok();
+    let errors = if valid {
+        vec![]
+    } else {
+        vec!["package_missing_or_invalid"]
+    };
+    Ok(Json(json!({"digest":digest,"valid":valid,"errors":errors})))
+}
+
+async fn inspect(State(app): State<Runtime>, req: Request) -> Result<Json<Value>, Fault> {
+    let (Digest { digest }, _) = read_json(req, 512).await?;
+    let candidate = app.stage(digest).await?;
+    let nodes: Vec<_> = candidate
+        .bundle
+        .registry
+        .deployments
+        .iter()
+        .filter(|d| d.enabled && d.offerings.iter().any(|o| o.approved))
+        .map(|d| json!({"id":d.id,"provider":d.provider}))
+        .collect();
+    Ok(Json(
+        json!({"nodes":nodes,"aliases":candidate.bundle.registry.aliases}),
+    ))
+}
+
+async fn activate(
+    State(app): State<Runtime>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    let rev = expected(&h)?;
+    let (Digest { digest }, _) = read_json(req, 512).await?;
+    let s = app
+        .publish(bearer(&h)?, rev, Change::Activate(digest))
+        .await?;
+    Ok(Json(revision(&s)))
+}
+
+async fn drain(
+    State(app): State<Runtime>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    let rev = expected(&h)?;
+    let (Revoke { reason }, _) = read_json(req, 4096).await?;
+    let s = app
+        .publish(bearer(&h)?, rev, Change::Drain(id, reason))
+        .await?;
+    Ok(Json(revision(&s)))
 }
 
 async fn operator(State(s): State<Shared>, req: Request, next: Next) -> Response {

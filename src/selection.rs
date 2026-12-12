@@ -45,6 +45,7 @@ pub struct Request {
 
 #[derive(Default)]
 pub struct Observations {
+    pub groups: HashMap<String, usize>,
     pub states: HashMap<String, String>,
     pub inflight: HashMap<String, usize>,
 }
@@ -211,7 +212,11 @@ pub fn select<'a>(
                 "fingerprint"
             } else if q.input_bytes as u64 > o.limits.max_input_bytes {
                 "input_size"
-            } else if groups[&d.capacity_group]
+            } else if obs
+                .groups
+                .get(&d.capacity_group)
+                .copied()
+                .unwrap_or(groups[&d.capacity_group])
                 >= r.capacity_groups
                     .get(&d.capacity_group)
                     .copied()

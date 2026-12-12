@@ -1,5 +1,6 @@
 mod admin;
 mod dispatch;
+mod health;
 mod http;
 mod pilot;
 mod proxy;

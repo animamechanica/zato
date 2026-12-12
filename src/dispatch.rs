@@ -62,9 +62,15 @@ pub async fn send(
             &d.id,
             q.input_bytes as usize,
         );
-        let result = timeout(HEADERS.min(budget), request.timeout(budget).send())
-            .await
-            .map_err(|_| TIMEOUT)?;
+        let result = timeout(HEADERS.min(budget), request.timeout(budget).send()).await;
+        s.response(
+            &d.id,
+            match &result {
+                Ok(Ok(response)) => response.status().as_u16(),
+                _ => 502,
+            },
+        );
+        let result = result.map_err(|_| TIMEOUT)?;
         let upstream = match result {
             Ok(res) => res,
             Err(e)

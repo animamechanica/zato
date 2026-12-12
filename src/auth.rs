@@ -16,6 +16,7 @@ use tokio::sync::Semaphore;
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
+    Conflict,
     Invalid,
     UnknownKey,
     Denied,
@@ -31,6 +32,7 @@ impl From<rusqlite::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Conflict => "configuration changed",
             Self::Invalid => "invalid input",
             Self::UnknownKey => "unknown or inactive key",
             Self::Denied => "invalid credential",
@@ -162,7 +164,28 @@ impl Store {
         Ok(json!({"key_id":id,"secret":secret}))
     }
 
-    /// The file bundle is the startup authority. Reuse an unchanged revision.
+    pub fn committed(&self) -> Result<Option<(String, Vec<String>)>> {
+        let db = self.open(false)?;
+        let row: Option<(String, String)> = db
+            .query_row(
+                "SELECT digest, details_json FROM active_config
+             JOIN config_revisions USING(revision_id)
+             JOIN audit_events ON event_id=activation WHERE singleton=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(digest, details)| {
+            let fields: Value = serde_json::from_str(&details).map_err(|_| Error::Unavailable)?;
+            let drained =
+                serde_json::from_value(fields.get("drained").cloned().unwrap_or(json!([])))
+                    .map_err(|_| Error::Unavailable)?;
+            Ok((digest, drained))
+        })
+        .transpose()
+    }
+
+    /// Only bootstrap can choose a bundle without a compare-and-swap.
     pub fn startup(&self, bundle: &Bundle) -> Result<i64> {
         let mut db = self.open(false)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -176,6 +199,12 @@ impl Store {
             .optional()?;
         if let Some(revision) = previous {
             return Ok(revision);
+        }
+        if tx.query_row("SELECT count(*) FROM active_config", [], |row| {
+            row.get::<_, i64>(0)
+        })? != 0
+        {
+            return Err(Error::Conflict);
         }
         let stamp = now()?;
         tx.execute(
@@ -191,6 +220,44 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(revision)
+    }
+
+    pub async fn activate(
+        &self,
+        operator: String,
+        expected: i64,
+        bundle: Arc<Bundle>,
+        drained: Vec<String>,
+        drain: Option<(String, String)>,
+    ) -> Result<i64> {
+        self.run(true, move |db, s| {
+            let actor = s.operator(db, &operator)?;
+            let stamp = now()?;
+            let (action, details) = match drain {
+                Some((id, reason)) => (
+                    "deployment.drain",
+                    json!({"drained":drained,"id":id,"reason":reason}),
+                ),
+                None => ("config.activate", json!({"drained":drained})),
+            };
+            db.execute(
+                "INSERT INTO config_revisions(digest,document_json,created_at,created_by)
+                VALUES(?1,?2,?3,?4) ON CONFLICT(digest) DO NOTHING",
+                params![bundle.digest, bundle.document.to_string(), stamp, actor],
+            )?;
+            let revision = audit(db, &actor, action, &bundle.digest, details)?;
+            let changed = db.execute(
+                "UPDATE active_config SET
+                revision_id=(SELECT revision_id FROM config_revisions WHERE digest=?1),
+                activated_at=?2, activation=?3 WHERE singleton=1 AND activation=?4",
+                params![bundle.digest, stamp, revision, expected],
+            )?;
+            if changed != 1 {
+                return Err(Error::Conflict);
+            }
+            Ok(revision)
+        })
+        .await
     }
 
     async fn run<T: Send + 'static>(

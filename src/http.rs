@@ -20,13 +20,45 @@ use zato::{
     usage::Trace,
 };
 
-pub fn router(s: Shared) -> Router {
+pub fn router(s: crate::server::Runtime, origin: String) -> Router {
     Router::new()
         .route("/v1/models", get(models))
         .route("/v1/chat/completions", post(chat))
+        .layer(axum::middleware::from_fn_with_state(origin, console_origin))
         .with_state(s)
 }
 
+// Only the sibling loopback console may read data responses in a browser.
+// Inference still requires a separate data bearer. Cookies are never used.
+async fn console_origin(
+    State(origin): State<String>,
+    req: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !matches!(single(req.headers(),"origin"),Ok(Some(value)) if value==origin) {
+        return next.run(req).await;
+    }
+    let mut res = if req.method() == axum::http::Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+    let h = res.headers_mut();
+    h.insert("access-control-allow-origin", origin.parse().unwrap());
+    h.append("vary", "Origin".parse().unwrap());
+    h.insert("access-control-allow-methods", "GET, POST".parse().unwrap());
+    h.insert(
+        "access-control-allow-headers",
+        "Authorization, Content-Type, X-Zato-Deployment"
+            .parse()
+            .unwrap(),
+    );
+    h.insert(
+        "access-control-expose-headers",
+        "X-Request-ID".parse().unwrap(),
+    );
+    res
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Fault(pub u16, pub &'static str);
 pub const INVALID: Fault = Fault(400, "invalid_request");
@@ -50,6 +82,7 @@ impl From<auth::Error> for Fault {
             auth::Error::Denied => Fault(401, "invalid_key"),
             auth::Error::UnknownKey => Fault(404, "key_not_found"),
             auth::Error::Unavailable => Fault(503, "control_unavailable"),
+            auth::Error::Conflict => Fault(412, "revision_conflict"),
             _ => INVALID,
         }
     }
@@ -72,7 +105,7 @@ pub fn reply(id: Uuid, result: Result<Response, Fault>) -> Response {
     res
 }
 
-fn single<'a>(h: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Fault> {
+pub fn single<'a>(h: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Fault> {
     let mut values = h.get_all(name).iter();
     let first = values.next();
     if values.next().is_some() {

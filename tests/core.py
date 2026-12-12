@@ -154,6 +154,7 @@ def access(data, admin, op, a, b):
     view = call(admin, CONSOLE, op)
     assert [k["id"] for k in view["keys"]] == [key["key_id"]]
     assert view["models"][0]["aliases"] == [ALIAS] and view["requests"] == []
+    assert all(n.pop("probe_age") is not None for n in view["nodes"])
     assert view["nodes"] == call(admin, ADMIN + "/deployments", op)
     assert all(x not in json.dumps(view) for x in (op, token, "verifier", "secret", "base_url"))
     call(data, ADMIN + "/status", op, status=404)
@@ -221,7 +222,7 @@ def streaming(data, admin, op, key, restricted, a, b):
 def failure_paths(data, token, a, b):
     controls = {"allow_fallbacks": True}
     before = len(b.calls)
-    for prompt in ("drop", "redirect", "failed", "overload", "invalid"):
+    for prompt in ("drop", "redirect", "failed", "invalid"):
         n = len(a.calls)
         call(data, ROUTE, token, chat(prompt, provider=controls), 502)
         assert len(a.calls) == n + 1 and len(b.calls) == before
@@ -242,7 +243,7 @@ def failure_paths(data, token, a, b):
         conn.close()
         assert len(b.calls) == before
     assert a.cancelled.wait(timeout=3)
-    print("ok  no replay on POST drop, redirect, 429/503, bad JSON, SSE loss, cancel")
+    print("ok  no replay on POST drop, redirect, 503, bad JSON, SSE loss, cancel")
 
 
 def deadline(data, token, a, b):
@@ -358,14 +359,19 @@ def main():
         with gateway(Path(temp), {"a": a, "b": b}) as (data, admin, op, path):
             key, restricted = access(data, admin, op, a, b)
             token = key["secret"]
-            streaming(data, admin, op, key, restricted, a, b)
-            failure_paths(data, token, a, b)
             if args.slow:
                 deadline(data, token, a, b)
+            streaming(data, admin, op, key, restricted, a, b)
+            failure_paths(data, token, a, b)
             fallback(data, token, a, b)
             if args.sdk:
                 sdk(data, restricted, b)
             revoke(data, admin, op, key)
+            before = len(b.calls)
+            call(data, ROUTE, restricted, chat("overload"), 502)
+            call(data, ROUTE, restricted, chat(), 503)
+            assert len(b.calls) == before + 1
+            print("ok  429 opens the circuit without replay")
             logs(path, [op, token, restricted])
 
 
