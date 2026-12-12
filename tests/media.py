@@ -54,6 +54,17 @@ def audio(registry, routes, bindings):
         TTS, "json", "binary", ["input", "voice", "response_format"], ["wav"])
 
 
+def unpack(content_type, raw):
+    msg = email.message_from_bytes(
+        b"Content-Type: " + content_type.encode() + b"\r\n\r\n" + raw,
+        policy=email.policy.default)
+    parts = {p.get_param("name", header="content-disposition"): p
+             for p in msg.iter_parts()}
+    assert parts["file"].get_filename() == "audio.wav"
+    assert parts["file"].get_content_type() == "audio/wav"
+    return {name: p.get_payload(decode=True) for name, p in parts.items()}
+
+
 class Audio(App):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
@@ -62,14 +73,7 @@ class Audio(App):
         self.send_response(200)
         self.send_header("Set-Cookie", "blocked")
         if self.path == "/engine/stt":
-            msg = email.message_from_bytes(
-                b"Content-Type: " + self.headers["content-type"].encode() +
-                b"\r\n\r\n" + raw, policy=email.policy.default)
-            parts = {p.get_param("name", header="content-disposition"): p
-                     for p in msg.iter_parts()}
-            assert parts["file"].get_filename() == "audio.wav"
-            assert parts["file"].get_content_type() == "audio/wav"
-            body = {name: p.get_payload(decode=True) for name, p in parts.items()}
+            body = unpack(self.headers["content-type"], raw)
             self.server.calls.append((self.path, body))
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -88,13 +92,16 @@ class Audio(App):
             self.wfile.write(OUTPUT[4:])
 
 
-def encode(file=INPUT, extra=()):
+def encode(file=INPUT, extra=(), *, model="stt", language="ru"):
     def part(name, data, attrs=""):
         return (f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="{name}"'
                 f'{attrs}\r\n\r\n').encode() + data + b"\r\n"
     start = part("file", file,
                  '; filename="../../sensitive.wav"\r\nContent-Type: audio/wav')
-    fields = [("model", "stt"), ("language", "ru"), *extra]
+    fields = [("model", model)]
+    if language:
+        fields.append(("language", language))
+    fields.extend(extra)
     return start + b"".join(part(k, v.encode()) for k, v in fields) + (
         f"--{BOUNDARY}--\r\n").encode()
 

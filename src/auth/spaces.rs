@@ -1,7 +1,7 @@
 //! Pin vector spaces to the committed configuration history. An intermediate
 //! revision without an alias cannot release that name for a different index.
 use super::{Error, Result, Store};
-use crate::registry::{Bundle, EMBED, Registry};
+use crate::registry::{Bundle, Registry, embedding};
 use rusqlite::Connection;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -15,7 +15,7 @@ struct Space<'a> {
 #[derive(Default)]
 struct Index<'a> {
     names: BTreeMap<&'a str, Space<'a>>,
-    widths: BTreeMap<&'a str, usize>,
+    widths: BTreeMap<&'a str, (&'a str, usize)>,
 }
 
 impl<'a> Index<'a> {
@@ -24,7 +24,7 @@ impl<'a> Index<'a> {
         for m in r
             .models
             .iter()
-            .filter(|m| m.operations.iter().any(|op| op == EMBED))
+            .filter(|m| m.operations.iter().any(|op| embedding(op)))
         {
             let Some(fingerprint) = m.output_fingerprint.as_deref() else {
                 continue;
@@ -50,10 +50,10 @@ impl<'a> Index<'a> {
             .deployments
             .iter()
             .flat_map(|d| &d.offerings)
-            .filter(|o| o.operation == EMBED)
+            .filter(|o| embedding(&o.operation))
         {
             if let (Some(fp), Some(n)) = (&o.output_fingerprint, o.dimensions()) {
-                index.widths.insert(fp, n);
+                index.widths.insert(fp, (&o.operation, n));
             }
         }
         index
@@ -68,7 +68,8 @@ pub(super) fn check(db: &Connection, bundle: &Bundle) -> Result<()> {
     // Only on publication / preview. Stream one previous registry at a time.
     let mut statement = db.prepare(
         r#"SELECT json_extract(document_json, '$."registry.yaml"')
-           FROM config_revisions WHERE digest != ?1 AND instr(document_json,'"text.embed"')"#,
+           FROM config_revisions WHERE digest != ?1 AND (
+           instr(document_json,'"text.embed"') OR instr(document_json,'"audio.embed.speaker"'))"#,
     )?;
     let mut rows = statement.query([&bundle.digest])?;
     while let Some(row) = rows.next()? {

@@ -7,7 +7,7 @@ use axum::extract::Request;
 use futures_util::{StreamExt, TryStreamExt};
 use reqwest::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     env, io,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
@@ -20,7 +20,10 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::io::{ReaderStream, StreamReader};
-use zato::selection::{self, Controls};
+use zato::{
+    registry::SPEAKER,
+    selection::{self, Controls},
+};
 
 const MAX_REQUEST: usize = 256 * 1024 * 1024;
 const MAX_FIELD: usize = 16 * 1024;
@@ -48,7 +51,7 @@ pub struct Speech {
 }
 
 pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
-    if q.operation == "audio.transcribe" {
+    if matches!(q.operation.as_str(), "audio.transcribe" | SPEAKER) {
         return timeout(Duration::from_secs(300), spool(req, q))
             .await
             .map_err(|_| SLOW)?;
@@ -172,12 +175,15 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
             q.parameters.insert(key);
             continue;
         }
-        if field.file_name().is_some()
-            || !matches!(
+        let allowed = if q.operation == SPEAKER {
+            matches!(key.as_str(), "model" | "dimensions")
+        } else {
+            matches!(
                 key.as_str(),
                 "model" | "language" | "prompt" | "response_format" | "temperature"
             )
-        {
+        };
+        if field.file_name().is_some() || !allowed {
             return Err(INVALID);
         }
         let mut bytes = Vec::new();
@@ -209,7 +215,16 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
             return Err(INVALID);
         }
         let parsed = match key.as_str() {
-            "response_format" if !matches!(value.as_str(), "json" | "verbose_json") => {
+            "dimensions" => json!(
+                value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (1..=16_384).contains(n))
+                    .ok_or(INVALID)?
+            ),
+            "response_format"
+                if !matches!(value.as_str(), "json" | "verbose_json" | "diarized_json") =>
+            {
                 return Err(INVALID);
             }
             "temperature" => json!(
@@ -238,5 +253,27 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
         .file_name(name.ok_or(INVALID)?)
         .mime_str(&mime)
         .map_err(|_| INVALID)?;
-    Ok(Payload::Transcribe(Some(form.part("file", part))))
+    Ok(Payload::Multipart(Some(form.part("file", part))))
+}
+
+pub fn transcription(body: &Value, diarized: bool) -> bool {
+    let Some(text) = body["text"].as_str() else {
+        return false;
+    };
+    if body.get("error").is_some() {
+        return false;
+    }
+    if !diarized {
+        return true;
+    }
+    // A plain transcript or unlabeled ASR segments cannot satisfy diarization.
+    body["segments"].as_array().is_some_and(|segments| {
+        (text.trim().is_empty() || !segments.is_empty())
+            && segments.iter().all(|s| {
+                s["speaker"].as_str().is_some_and(|v| !v.trim().is_empty())
+                    && s["text"].is_string()
+                    && matches!((s["start"].as_f64(), s["end"].as_f64()),
+                    (Some(start), Some(end)) if start >= 0.0 && end >= start)
+            })
+    })
 }

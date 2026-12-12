@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zato::{
-    registry::EMBED,
+    registry::{EMBED, Model, Offer},
     selection::{self, Controls},
 };
 
@@ -174,15 +174,73 @@ impl Embeddings {
                                 })
                         })
                     } else {
-                        v.as_array().is_some_and(|values| {
-                            values.len() == width
-                                && values
-                                    .iter()
-                                    .all(|n| n.as_f64().is_some_and(|x| (x as f32).is_finite()))
-                        })
+                        float_vector(v, width)
                     }
             })
     }
+}
+
+fn float_vector(v: &Value, width: usize) -> bool {
+    v.as_array().is_some_and(|values| {
+        values.len() == width
+            && values
+                .iter()
+                .all(|n| n.as_f64().is_some_and(|x| (x as f32).is_finite()))
+    })
+}
+
+/// A speaker selector may resolve to the canonical registry model name.
+/// The returned revision must still match exactly. Keep quality evidence,
+/// without copying the worker's request ID or its duplicate private vector.
+pub fn speaker(body: &mut Value, model: &Model, offer: &Offer, fp: &str) -> Result<Value, Fault> {
+    use crate::http::UPSTREAM;
+    let width = offer.dimensions().ok_or(UPSTREAM)?;
+    let item = &body["data"][0];
+    if body["object"] != "list"
+        || !body["error"].is_null()
+        || (body["model"] != offer.upstream_model && body["model"] != model.id)
+        || body["model_revision"] != model.revision
+        || body["data"].as_array().is_none_or(|rows| rows.len() != 1)
+        || item["object"] != "embedding"
+        || item["index"].as_u64() != Some(0)
+        || !float_vector(&item["embedding"], width)
+        || !item["embedding"].as_array().is_some_and(|v| {
+            v.iter()
+                .any(|n| n.as_f64().is_some_and(|x| x as f32 != 0.0))
+        })
+    {
+        return Err(UPSTREAM);
+    }
+    let mut result = json!({
+        "object":"list", "model":body["model"], "model_revision":model.revision,
+        "output_fingerprint":fp, "data":[{"object":"embedding", "index":0,
+            "embedding":body["data"][0]["embedding"].take()}]
+    });
+    if let Some(duration) = body["usage"]["audio_seconds"]
+        .as_f64()
+        .filter(|n| *n >= 0.0)
+    {
+        result["usage"] = json!({"audio_seconds":duration});
+    }
+    let quality = body.get("quality").unwrap_or(&body["analysis"]["quality"]);
+    for name in [
+        "frame_step_ms",
+        "frame_count",
+        "speech_frame_count",
+        "single_frame_count",
+        "overlap_frame_count",
+        "speech_ratio",
+        "overlap_ratio",
+        "clean_duration_ms",
+        "single_speaker",
+        "snr_db",
+        "noise_ratio",
+    ] {
+        if quality[name].is_number() || quality[name].is_boolean() {
+            result["quality"][name] = quality[name].clone();
+        }
+    }
+    Ok(result)
 }
 
 /// A limit is a legitimate terminal response, even without any text yet.

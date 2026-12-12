@@ -1,6 +1,6 @@
 //! Pure routing decisions for both operator previews and the data listener.
 //! The ordered candidate list alone never authorizes a retry.
-use crate::registry::{Deployment, Domain, Offer, Registry};
+use crate::registry::{Deployment, Domain, Offer, Registry, SPEAKER};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -41,6 +41,17 @@ pub struct Request {
     pub private_only: bool,
     #[serde(flatten)]
     pub controls: Controls,
+}
+
+impl Request {
+    pub fn diarized(&self) -> bool {
+        self.operation == "audio.transcribe"
+            && (self.features.contains("diarization")
+                || self
+                    .values
+                    .get("response_format")
+                    .is_some_and(|v| v == "diarized_json"))
+    }
 }
 
 #[derive(Default)]
@@ -165,6 +176,14 @@ pub fn select<'a>(
     let fingerprint = &r.model(id).ok_or("model_not_found")?.output_fingerprint;
     let c = &q.controls;
     let count = |o: &Offer| obs.inflight.get(&o.id).copied().unwrap_or_default();
+    // Both preview and dispatch must enforce these even for an unrestricted key.
+    let required = if q.operation == SPEAKER {
+        Some("float")
+    } else if q.diarized() {
+        Some("diarization")
+    } else {
+        None
+    };
     let mut groups = HashMap::new();
     for d in &r.deployments {
         *groups.entry(&d.capacity_group).or_insert(0usize) +=
@@ -198,7 +217,7 @@ pub fn select<'a>(
                 "provider_pin"
             } else if q.deployment_pin.as_ref().is_some_and(|v| *v != d.id) {
                 "deployment_pin"
-            } else if (p.private_only || q.private_only)
+            } else if (p.private_only || q.private_only || required.is_some())
                 && (provider.data_policy != "private" || !provider.processing_chain_private)
             {
                 "privacy_chain"
@@ -212,7 +231,9 @@ pub fn select<'a>(
                 "parameters"
             } else if !domain_support(o, q) {
                 "parameter_value"
-            } else if q.features.iter().any(|k| !o.features.contains(k)) {
+            } else if q.features.iter().any(|k| !o.features.contains(k))
+                || required.is_some_and(|feature| !o.features.iter().any(|s| s == feature))
+            {
                 "features"
             } else if o.output_fingerprint != *fingerprint {
                 "fingerprint"

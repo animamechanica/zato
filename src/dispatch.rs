@@ -1,6 +1,6 @@
 //! Only a failed connection before transmission can advance to another app.
 use crate::{
-    http::{Chat, Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type},
+    http::{Chat, Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type, single},
     server::{Permit, Shared},
     stream::Kind,
     text::{self, Embeddings, Responses},
@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 use zato::{
     auth::{Identity, NodeSettings},
+    registry::{SPEAKER, embedding},
     selection::Request,
     usage::{Trace, Usage},
 };
@@ -20,7 +21,7 @@ pub enum Payload {
     Chat(Chat),
     Embeddings(Embeddings),
     Responses(Responses),
-    Transcribe(Option<reqwest::multipart::Form>),
+    Multipart(Option<reqwest::multipart::Form>),
     Speech(crate::upload::Speech),
 }
 
@@ -72,7 +73,7 @@ pub async fn send(
                 speech.model.clone_from(&o.upstream_model);
                 request.json(speech)
             }
-            Payload::Transcribe(form) => request.multipart(
+            Payload::Multipart(form) => request.multipart(
                 form.take()
                     .ok_or(UPSTREAM)?
                     .text("model", o.upstream_model.clone()),
@@ -173,26 +174,41 @@ pub async fn send(
             return Err(UPSTREAM);
         }
         let timing = upstream.headers().get("server-timing").cloned();
-        let body = read_response(upstream, trace).await?;
-        let mut fingerprint = None;
+        let fingerprint = if embedding(&o.operation) {
+            let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
+            if single(upstream.headers(), "x-zato-output-fingerprint")
+                .map_err(|_| UPSTREAM)?
+                .is_some_and(|actual| actual != fp)
+            {
+                return Err(UPSTREAM);
+            }
+            Some(fp)
+        } else {
+            None
+        };
+        let mut body = read_response(upstream, trace).await?;
+        if let Some(fp) = fingerprint
+            && body
+                .get("output_fingerprint")
+                .is_some_and(|actual| actual != fp)
+        {
+            return Err(UPSTREAM);
+        }
         let mut outcome = "ok";
         trace.usage = match payload {
             Payload::Embeddings(e) if e.valid_output(&body, o.dimensions().ok_or(UPSTREAM)?) => {
-                let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
-                if body
-                    .get("output_fingerprint")
-                    .is_some_and(|actual| actual != fp)
-                {
-                    return Err(UPSTREAM);
-                }
-                fingerprint = Some(fp.parse().map_err(|_| UPSTREAM)?);
                 Usage::from_embeddings(&body["usage"])
+            }
+            Payload::Multipart(_) if o.operation == SPEAKER => {
+                let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
+                body = text::speaker(&mut body, model, o, fingerprint.ok_or(UPSTREAM)?)?;
+                Usage::default()
             }
             Payload::Responses(r) => {
                 outcome = text::terminal(&body, &r.model).ok_or(UPSTREAM)?.outcome();
                 Usage::response_body(&body)
             }
-            Payload::Transcribe(_) if body["text"].is_string() && body.get("error").is_none() => {
+            Payload::Multipart(_) if crate::upload::transcription(&body, q.diarized()) => {
                 Usage::default()
             }
             Payload::Chat(_)
@@ -211,7 +227,10 @@ pub async fn send(
         }
         return Ok(Reply::Json {
             body,
-            fingerprint,
+            fingerprint: fingerprint
+                .map(|fp| fp.parse())
+                .transpose()
+                .map_err(|_| UPSTREAM)?,
             outcome,
         });
     }

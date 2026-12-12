@@ -12,9 +12,14 @@ use std::{
 };
 
 pub const EMBED: &str = "text.embed";
+pub const SPEAKER: &str = "audio.embed.speaker";
 pub const RESPONSES: &str = "llm.responses";
 pub const CHAT: &str = "llm.chat";
 pub const CHAT_PROFILE: &str = "openai.chat.v1";
+
+pub fn embedding(operation: &str) -> bool {
+    matches!(operation, EMBED | SPEAKER)
+}
 
 pub fn schema(text: &str) -> Validator {
     let source = serde_json::from_str(text).expect("embedded schema JSON");
@@ -306,7 +311,7 @@ impl Bundle {
         }
         let mut widths = BTreeMap::new();
         for m in &r.models {
-            if m.operations.iter().any(|op| op == EMBED)
+            if m.operations.iter().any(|op| embedding(op))
                 && m.output_fingerprint.as_deref().is_none_or(|f| {
                     f.is_empty() || f.len() > 256 || !f.bytes().all(|b| b.is_ascii_graphic())
                 })
@@ -362,15 +367,16 @@ impl Bundle {
                 {
                     return Err(format!("{}: operation or fingerprint mismatch", o.id));
                 }
-                if o.operation == EMBED && !r.fixture_only {
+                if embedding(&o.operation) && !r.fixture_only {
                     let width = o
                         .dimensions()
                         .ok_or("expected fixed embedding dimensions")?;
+                    let space = (&o.operation, width);
                     if widths
-                        .insert(&m.output_fingerprint, width)
-                        .is_some_and(|prev| prev != width)
+                        .insert(&m.output_fingerprint, space)
+                        .is_some_and(|prev| prev != space)
                     {
-                        return Err("inconsistent embedding dimensions".into());
+                        return Err("inconsistent embedding operation or dimensions".into());
                     }
                 }
                 let op = self.binding(d, o).ok_or("unsupported app profile")?;

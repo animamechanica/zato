@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use zato::{
     auth,
-    registry::{Binding, CHAT, CHAT_PROFILE, EMBED, RESPONSES},
+    registry::{Binding, CHAT, CHAT_PROFILE, EMBED, RESPONSES, SPEAKER, embedding},
     selection::{self, Controls},
     usage::Trace,
 };
@@ -60,6 +60,13 @@ pub fn supported(b: &Binding) -> bool {
             "json"
         ) | (
             "POST",
+            "/api/v1/audio/embeddings",
+            SPEAKER,
+            "zato.speaker-embeddings.v1",
+            "multipart",
+            "json"
+        ) | (
+            "POST",
             "/v1/audio/speech",
             "audio.speak",
             "openai.speech.v1",
@@ -84,6 +91,7 @@ pub fn router(s: crate::server::Runtime, origin: String) -> Router {
         .route("/v1/embeddings", post(inference))
         .route("/v1/responses", post(inference))
         .route("/v1/audio/transcriptions", post(inference))
+        .route("/api/v1/audio/embeddings", post(inference))
         .route("/v1/audio/speech", post(inference))
         .layer(axum::middleware::from_fn_with_state(origin, console_origin))
         .with_state(s)
@@ -215,14 +223,13 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
         // Catalog membership is independent of transient load and health.
 
         for d in &r.deployments {
-            if d.enabled
-                && p.providers.contains(&d.provider)
-                && (!p.private_only
-                    || r.provider(&d.provider)
-                        .is_some_and(|provider| provider.processing_chain_private))
-            {
+            if d.enabled && p.providers.contains(&d.provider) {
+                let private = r.provider(&d.provider).is_some_and(|provider| {
+                    provider.data_policy == "private" && provider.processing_chain_private
+                });
                 for o in &d.offerings {
                     if o.approved
+                        && (private || !(p.private_only || o.operation == SPEAKER))
                         && p.models.contains(&o.model)
                         && p.operations.contains(&o.operation)
                     {
@@ -241,9 +248,11 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
             .map(|id| {
                 let mut row = json!({"id":id,"object":"model","created":0,"owned_by":"zato"});
                 let model = r.model(r.aliases.get(id).unwrap_or(id));
-                if p.operations.iter().any(|op| op == EMBED)
-                    && let Some(m) = model.filter(|m| m.operations.iter().any(|op| op == EMBED))
-                {
+                if let Some(m) = model.filter(|m| {
+                    m.operations
+                        .iter()
+                        .any(|op| embedding(op) && p.operations.contains(op))
+                }) {
                     row["output_fingerprint"] = json!(m.output_fingerprint);
                 }
                 row
@@ -317,7 +326,7 @@ impl Message {
 pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request, Fault> {
     if h.keys().any(|k| match k.as_str() {
         "x-zato-provider" | "x-zato-deployment" | "x-zato-policy" => false,
-        "x-zato-output-fingerprint" => route.operation != EMBED,
+        "x-zato-output-fingerprint" => !embedding(&route.operation),
         "x-zato-model" => route.request != "multipart",
         name => name.starts_with("x-zato-"),
     }) {
