@@ -7,9 +7,10 @@ mod spaces;
 use crate::{hex, registry::Bundle, selection::Policy};
 use hmac_sha256::HMAC;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -67,6 +68,40 @@ pub struct Identity {
     pub tenant_id: String,
     pub key_id: String,
     pub policy: Policy,
+}
+
+/// Runtime overrides travel with each audit revision, never in the certified bundle.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Activation {
+    pub drained: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, NodeSettings>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeSettings {
+    pub name: String,
+    pub max_inflight: usize,
+    pub timeout_secs: u64,
+}
+
+impl NodeSettings {
+    pub const MAX_TIMEOUT: u64 = 30;
+
+    pub fn valid(&self, max_allowed: usize) -> bool {
+        self.name.chars().count() <= 80
+            && !self.name.chars().any(char::is_control)
+            && (1..=max_allowed).contains(&self.max_inflight)
+            && (1..=Self::MAX_TIMEOUT).contains(&self.timeout_secs)
+    }
+}
+
+pub enum Mutation {
+    Activate,
+    Drain(String, String),
+    Settings(String, String),
 }
 
 #[derive(Deserialize)]
@@ -200,22 +235,25 @@ impl Store {
     }
 
     pub fn committed(&self) -> Result<Option<(String, Vec<String>)>> {
+        Ok(self
+            .committed_state()?
+            .map(|(digest, _, state)| (digest, state.drained)))
+    }
+
+    pub fn committed_state(&self) -> Result<Option<(String, i64, Activation)>> {
         let db = self.open(false)?;
-        let row: Option<(String, String)> = db
+        let row: Option<(String, i64, String)> = db
             .query_row(
-                "SELECT digest, details_json FROM active_config
+                "SELECT digest, activation, details_json FROM active_config
              JOIN config_revisions USING(revision_id)
              JOIN audit_events ON event_id=activation WHERE singleton=1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        row.map(|(digest, details)| {
-            let fields: Value = serde_json::from_str(&details).map_err(|_| Error::Unavailable)?;
-            let drained =
-                serde_json::from_value(fields.get("drained").cloned().unwrap_or(json!([])))
-                    .map_err(|_| Error::Unavailable)?;
-            Ok((digest, drained))
+        row.map(|(digest, revision, details)| {
+            let state = serde_json::from_str(&details).map_err(|_| Error::Unavailable)?;
+            Ok((digest, revision, state))
         })
         .transpose()
     }
@@ -266,16 +304,43 @@ impl Store {
         drained: Vec<String>,
         drain: Option<(String, String)>,
     ) -> Result<i64> {
+        let state = Activation {
+            drained,
+            ..Default::default()
+        };
+        let change = match drain {
+            Some((id, reason)) => Mutation::Drain(id, reason),
+            None => Mutation::Activate,
+        };
+        self.activate_state(operator, expected, bundle, state, change)
+            .await
+    }
+
+    pub async fn activate_state(
+        &self,
+        operator: String,
+        expected: i64,
+        bundle: Arc<Bundle>,
+        state: Activation,
+        change: Mutation,
+    ) -> Result<i64> {
         self.run(true, move |db, s| {
             let actor = s.operator(db, &operator)?;
             let stamp = now()?;
             spaces::check(db, &bundle)?;
-            let (action, details) = match drain {
-                Some((id, reason)) => (
-                    "deployment.drain",
-                    json!({"drained":drained,"id":id,"reason":reason}),
-                ),
-                None => ("config.activate", json!({"drained":drained})),
+            let mut details = json!(state);
+            let action = match change {
+                Mutation::Activate => "config.activate",
+                Mutation::Drain(id, reason) => {
+                    details["id"] = id.into();
+                    details["reason"] = reason.into();
+                    "deployment.drain"
+                }
+                Mutation::Settings(id, reason) => {
+                    details["id"] = id.into();
+                    details["reason"] = reason.into();
+                    "deployment.settings"
+                }
             };
             db.execute(
                 "INSERT INTO config_revisions(digest,document_json,created_at,created_by)

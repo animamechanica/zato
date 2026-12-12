@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use zato::{
-    auth::Grant,
+    auth::{Grant, NodeSettings},
     selection::{self, Preview},
 };
 
@@ -26,6 +26,10 @@ pub fn router(s: Runtime) -> Router {
         .route("/admin/v1/config/validate", post(validate))
         .route("/admin/v1/config/activate", post(activate))
         .route("/admin/v1/deployments/{id}/drain", post(drain))
+        .route(
+            "/admin/v1/deployments/{id}/settings",
+            get(node_details).post(edit_node),
+        )
         .route("/admin/v1/console/inspect", post(inspect))
         .route("/admin/v1/console/packages", get(packages))
         .route("/admin/v1/console", get(console))
@@ -195,9 +199,82 @@ async fn drain(
 ) -> Result<Json<Value>, Fault> {
     let rev = expected(&h)?;
     let (Revoke { reason }, _) = read_json(req, 4096).await?;
-    let s = app
-        .publish(bearer(&h)?, rev, Change::Drain(id, reason))
-        .await?;
+    let change = Change::Node {
+        id,
+        reason,
+        draining: true,
+        settings: None,
+    };
+    let s = app.publish(bearer(&h)?, rev, change).await?;
+    Ok(Json(revision(&s)))
+}
+
+async fn node_details(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, Fault> {
+    let d = s
+        .bundle
+        .registry
+        .deployments
+        .iter()
+        .find(|d| d.id == id)
+        .ok_or(Fault(404, "deployment_not_found"))?;
+    let offerings: Vec<_> = d
+        .offerings
+        .iter()
+        .map(|o| {
+            json!({
+                "model":o.model, "upstream_model":o.upstream_model,
+                "operation":o.operation, "profile":o.profile
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "id":d.id, "base_url":d.base_url, "auth_mode":d.auth.mode, "app":d.app,
+        "revision":s.revision, "offerings":offerings
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditNode {
+    #[serde(default)]
+    name: String,
+    draining: bool,
+    max_inflight: usize,
+    timeout_secs: u64,
+    reason: String,
+}
+
+async fn edit_node(
+    State(app): State<Runtime>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    let rev = expected(&h)?;
+    let (
+        EditNode {
+            name,
+            draining,
+            max_inflight,
+            timeout_secs,
+            reason,
+        },
+        _,
+    ) = read_json(req, 4096).await?;
+    let change = Change::Node {
+        id,
+        reason,
+        draining,
+        settings: Some(NodeSettings {
+            name,
+            max_inflight,
+            timeout_secs,
+        }),
+    };
+    let s = app.publish(bearer(&h)?, rev, change).await?;
     Ok(Json(revision(&s)))
 }
 
@@ -243,12 +320,13 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
                     .get(&d.id)
                     .map(String::as_str)
                     .unwrap_or("unknown");
-                let inflight: usize = d
-                    .offerings
-                    .iter()
-                    .filter_map(|o| obs.inflight.get(&o.id))
-                    .sum();
+                let inflight = obs.nodes.get(&d.id).copied().unwrap_or_default();
+                let max_allowed = s.bundle.registry.capacity_groups[&d.capacity_group];
+                let settings = s.activation.settings.get(&d.id);
                 json!({"id":d.id,"provider":d.provider,"capacity_group":d.capacity_group,
+              "app":d.app, "name":settings.map_or("", |n| n.name.as_str()),
+              "max_allowed":max_allowed, "max_inflight":settings.map_or(max_allowed, |n| n.max_inflight),
+              "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs),
               "external":s.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
               "state":state,"inflight":inflight})
             })

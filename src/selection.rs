@@ -46,6 +46,8 @@ pub struct Request {
 #[derive(Default)]
 pub struct Observations {
     pub groups: HashMap<String, usize>,
+    pub nodes: HashMap<String, usize>,
+    pub node_limits: HashMap<String, usize>,
     pub states: HashMap<String, String>,
     pub inflight: HashMap<String, usize>,
 }
@@ -173,6 +175,10 @@ pub fn select<'a>(
     for d in &r.deployments {
         let pid = &d.provider;
         let provider = r.provider(pid).ok_or("invalid_provider_selection")?;
+        let node_full = obs
+            .node_limits
+            .get(&d.id)
+            .is_some_and(|limit| obs.nodes.get(&d.id).copied().unwrap_or_default() >= *limit);
         let state = if r.fixture_only {
             d.observed_state.as_deref()
         } else {
@@ -223,6 +229,8 @@ pub fn select<'a>(
                     .unwrap_or(0)
             {
                 "group_capacity"
+            } else if node_full {
+                "node_capacity"
             } else if count(o) >= o.limits.max_inflight {
                 "capacity"
             } else {

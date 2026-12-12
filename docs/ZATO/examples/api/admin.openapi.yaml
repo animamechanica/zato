@@ -222,6 +222,103 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /admin/v1/deployments/{id}/settings:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-z][a-z0-9._-]{0,79}$
+    get:
+      operationId: deploymentSettings
+      description: |
+        Read the certified origin, authentication mode and model bindings.
+        For current limits, name and drain state see GET /admin/v1/deployments.
+        No credential or credential path is returned. Queries are rejected.
+      responses:
+        '200':
+          description: Deployment details and current configuration revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentDetails'
+        '404':
+          description: Deployment not found in the active package
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: updateDeploymentSettings
+      description: |
+        Replace the runtime settings and drain state in one audited revision.
+        Use the quoted configuration revision from the same snapshot. Changes
+        survive restart and reset on package activation. The certified origin,
+        credentials, model bindings and package digest stay unchanged.
+      parameters:
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^"[1-9][0-9]*"$
+      requestBody:
+        required: true
+        description: At most 4096 bytes of JSON. No query or Content-Encoding.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentUpdate'
+            example:
+              name: NeuralDeep
+              draining: false
+              max_inflight: 1
+              timeout_secs: 30
+              reason: Resume after maintenance
+      responses:
+        '200':
+          description: New revision with the same package digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revision'
+        '400':
+          description: Invalid input, malformed If-Match or inactive deployment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '412':
+          description: Stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Request exceeds 4096 bytes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: If-Match required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /admin/v1/deployments/{id}/drain:
     post:
       operationId: drain
@@ -443,6 +540,81 @@ components:
       required:
       - revision
       - digest
+    DeploymentName:
+      type: string
+      maxLength: 80
+      not:
+        pattern: '[\x00-\x1f\x7f-\x9f]'
+      default: ''
+      description: Trimmed display name. Omit or clear to use the deployment ID.
+    DeploymentLimit:
+      type: integer
+      minimum: 1
+      maximum: 65535
+      description: Concurrent requests across offerings. Cannot exceed max_allowed.
+    DeploymentTimeout:
+      type: integer
+      minimum: 1
+      maximum: 30
+      description: Seconds to wait for upstream Chat and Responses headers.
+    DeploymentDetails:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        app:
+          type: string
+          minLength: 1
+        base_url:
+          type: string
+          format: uri
+          pattern: ^https?://
+        auth_mode:
+          enum: [none, file]
+        revision:
+          type: integer
+          minimum: 1
+        offerings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              model:
+                type: string
+                minLength: 1
+              upstream_model:
+                type: string
+                minLength: 1
+              operation:
+                type: string
+                minLength: 1
+              profile:
+                type: string
+                minLength: 1
+            required: [model, upstream_model, operation, profile]
+      required: [id, app, base_url, auth_mode, revision, offerings]
+    DeploymentUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/DeploymentName'
+        draining:
+          type: boolean
+          description: Stop new requests while allowing active requests to finish.
+        max_inflight:
+          $ref: '#/components/schemas/DeploymentLimit'
+        timeout_secs:
+          $ref: '#/components/schemas/DeploymentTimeout'
+        reason:
+          type: string
+          pattern: '\S'
+          maxLength: 512
+          description: Nonblank audit reason. Server enforces 512 UTF-8 bytes.
+      required: [draining, max_inflight, timeout_secs, reason]
     Deployment:
       type: object
       additionalProperties: false
@@ -467,12 +639,34 @@ components:
         capacity_group:
           type: string
           minLength: 1
+        app:
+          type: string
+          minLength: 1
+        external:
+          type: boolean
+        name:
+          $ref: '#/components/schemas/DeploymentName'
+        max_allowed:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: Configured capacity of the shared group.
+        max_inflight:
+          $ref: '#/components/schemas/DeploymentLimit'
+        timeout_secs:
+          $ref: '#/components/schemas/DeploymentTimeout'
       required:
       - id
       - provider
       - state
       - inflight
       - capacity_group
+      - app
+      - external
+      - name
+      - max_allowed
+      - max_inflight
+      - timeout_secs
     Key:
       type: object
       additionalProperties: false

@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::{net::TcpListener, sync::Semaphore};
 use zato::{
-    auth::{Identity, Store},
+    auth::{Activation, Identity, Mutation, NodeSettings, Store},
     registry::Bundle,
     selection::{self, Candidate, Observations, Policy, Request},
     usage::Recent,
@@ -49,7 +49,7 @@ pub struct Server {
     pub recent: Recent,
     pub upstreams: Arc<HashMap<String, Upstream>>,
     pub global: Arc<Semaphore>,
-    pub drained: Vec<String>,
+    pub activation: Activation,
     pub data_port: u16,
     live: Arc<Mutex<Live>>,
 }
@@ -59,13 +59,14 @@ struct Live {
     revision: i64,
     keys: HashMap<String, usize>,
     offers: HashMap<String, usize>,
+    nodes: HashMap<String, usize>,
     groups: HashMap<String, usize>,
     probes: HashMap<String, Probe>,
 }
 
 enum Scope {
     Key(String),
-    Offer(String, String),
+    Offer(String, String, String),
 }
 pub struct Permit(Shared, Scope);
 
@@ -81,8 +82,9 @@ impl Drop for Permit {
         let mut live = self.0.live.lock().unwrap();
         match &self.1 {
             Scope::Key(id) => release(&mut live.keys, id),
-            Scope::Offer(id, group) => {
+            Scope::Offer(id, node, group) => {
                 release(&mut live.offers, id);
+                release(&mut live.nodes, node);
                 release(&mut live.groups, group);
             }
         }
@@ -96,12 +98,19 @@ impl Server {
             .iter()
             .map(|(id, p)| (id.clone(), p.state().to_owned()))
             .collect();
-        for id in &self.drained {
+        for id in &self.activation.drained {
             states.insert(id.clone(), "draining".into());
         }
         Observations {
             states,
             inflight: live.offers.clone(),
+            nodes: live.nodes.clone(),
+            node_limits: self
+                .activation
+                .settings
+                .iter()
+                .map(|(id, settings)| (id.clone(), settings.max_inflight))
+                .collect(),
             groups: live.groups.clone(),
         }
     }
@@ -117,7 +126,7 @@ impl Server {
     pub fn ready(&self, id: &str) -> bool {
         let live = self.live.lock().unwrap();
         self.revision == live.revision
-            && !self.drained.iter().any(|d| d == id)
+            && !self.activation.drained.iter().any(|d| d == id)
             && live.probes.get(id).is_some_and(|p| p.state() == "ready")
     }
 
@@ -179,10 +188,12 @@ impl Server {
             return Err(UNAVAILABLE);
         };
         let id = target.offer.id.clone();
+        let node = target.deployment.id.clone();
         let group = target.deployment.capacity_group.clone();
         *live.offers.entry(id.clone()).or_default() += 1;
+        *live.nodes.entry(node.clone()).or_default() += 1;
         *live.groups.entry(group.clone()).or_default() += 1;
-        Ok((target, Permit(self.clone(), Scope::Offer(id, group))))
+        Ok((target, Permit(self.clone(), Scope::Offer(id, node, group))))
     }
 
     fn monitor(self: &Shared) {
@@ -278,39 +289,63 @@ impl Runtime {
             if old.revision != expected {
                 return Err(Fault(412, "revision_conflict"));
             }
-            let (next, drained, reason) = match change {
-                Change::Activate(id) => (self.stage(id).await?, Vec::new(), None),
-                Change::Drain(id, why) => {
-                    if !old.upstreams.contains_key(&id) || why.trim().is_empty() || why.len() > 512
+            let (next, activation, mutation) = match change {
+                Change::Activate(id) => (
+                    self.stage(id).await?,
+                    Activation::default(),
+                    Mutation::Activate,
+                ),
+                Change::Node {
+                    id,
+                    reason,
+                    draining,
+                    settings,
+                } => {
+                    if !old.upstreams.contains_key(&id)
+                        || reason.trim().is_empty()
+                        || reason.len() > 512
                     {
                         return Err(INVALID);
                     }
-                    let mut drained = old.drained.clone();
-                    if !drained.contains(&id) {
-                        drained.push(id.clone());
+                    let mut activation = old.activation.clone();
+                    if !draining {
+                        activation.drained.retain(|d| d != &id);
+                    } else if !activation.drained.contains(&id) {
+                        activation.drained.push(id.clone());
                     }
+                    let mutation = match settings {
+                        Some(mut settings) => {
+                            if !valid_settings(&old.bundle, &id, &settings) {
+                                return Err(INVALID);
+                            }
+                            settings.name = settings.name.trim().to_owned();
+                            activation.settings.insert(id.clone(), settings);
+                            Mutation::Settings(id, reason)
+                        }
+                        None => Mutation::Drain(id, reason),
+                    };
                     let prepared = Prepared {
                         bundle: old.bundle.clone(),
                         upstreams: old.upstreams.clone(),
                     };
-                    (prepared, drained, Some((id, why)))
+                    (prepared, activation, mutation)
                 }
             };
             let revision = old
                 .store
-                .activate(
+                .activate_state(
                     operator,
                     expected,
                     next.bundle.clone(),
-                    drained.clone(),
-                    reason,
+                    activation.clone(),
+                    mutation,
                 )
                 .await?;
             let s = Arc::new(Server {
                 bundle: next.bundle,
                 upstreams: next.upstreams,
                 revision,
-                drained,
+                activation,
                 store: old.store.clone(),
                 live: old.live.clone(),
                 recent: old.recent.clone(),
@@ -336,7 +371,20 @@ impl Runtime {
 
 pub enum Change {
     Activate(String),
-    Drain(String, String),
+    Node {
+        id: String,
+        reason: String,
+        draining: bool,
+        settings: Option<NodeSettings>,
+    },
+}
+
+fn valid_settings(bundle: &Bundle, id: &str, settings: &NodeSettings) -> bool {
+    let r = &bundle.registry;
+    r.deployments
+        .iter()
+        .find(|d| d.id == id)
+        .is_some_and(|d| settings.valid(r.capacity_groups[&d.capacity_group]))
 }
 
 pub async fn serve(
@@ -346,17 +394,31 @@ pub async fn serve(
     admin_port: u16,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let proxies = crate::forwarded::TrustedProxies::load()?;
-    let committed = store.committed()?;
+    let committed = store.committed_state()?;
     if committed
         .as_ref()
-        .is_some_and(|(digest, _)| !digest_id(digest))
+        .is_some_and(|(digest, ..)| !digest_id(digest))
     {
         return Err("invalid active digest".into());
     }
-    let prepared = prepare(root, committed.as_ref().map(|(digest, _)| digest.as_str()))?;
+    let prepared = prepare(root, committed.as_ref().map(|(digest, ..)| digest.as_str()))?;
     let data = TcpListener::bind((Ipv4Addr::LOCALHOST, data_port)).await?;
     let admin = TcpListener::bind((Ipv4Addr::LOCALHOST, admin_port)).await?;
     let revision = store.startup(&prepared.bundle)?;
+    let activation = match committed {
+        Some((_, rev, state)) => {
+            if rev != revision
+                || state.settings.iter().any(|(id, settings)| {
+                    !prepared.upstreams.contains_key(id)
+                        || !valid_settings(&prepared.bundle, id, settings)
+                })
+            {
+                return Err("invalid or stale activation".into());
+            }
+            state
+        }
+        None => Activation::default(),
+    };
     let server = Arc::new(Server {
         revision,
         store,
@@ -364,7 +426,7 @@ pub async fn serve(
         upstreams: prepared.upstreams,
         recent: Default::default(),
         global: Arc::new(Semaphore::new(64)),
-        drained: committed.map(|(_, ids)| ids).unwrap_or_default(),
+        activation,
         data_port: data.local_addr()?.port(),
         live: Arc::new(Mutex::new(Live {
             revision,

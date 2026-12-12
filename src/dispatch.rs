@@ -9,13 +9,12 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::time::timeout;
 use zato::{
-    auth::Identity,
+    auth::{Identity, NodeSettings},
     selection::Request,
     usage::{Trace, Usage},
 };
 
 const TOTAL: Duration = Duration::from_secs(120);
-const HEADERS: Duration = Duration::from_secs(30);
 
 pub enum Payload {
     Chat(Chat),
@@ -87,13 +86,17 @@ pub async fn send(
         if !s.ready(&d.id) {
             return Err(UNAVAILABLE);
         }
-        let (total, headers) = if matches!(
-            payload,
-            Payload::Chat(_) | Payload::Responses(_) | Payload::Embeddings(_)
-        ) {
-            (TOTAL, HEADERS)
-        } else {
-            (Duration::from_secs(600), Duration::from_secs(120))
+        let (total, headers) = match payload {
+            Payload::Chat(_) | Payload::Responses(_) => {
+                let secs = s
+                    .activation
+                    .settings
+                    .get(&d.id)
+                    .map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs);
+                (TOTAL, Duration::from_secs(secs))
+            }
+            Payload::Embeddings(_) => (TOTAL, Duration::from_secs(30)),
+            _ => (Duration::from_secs(600), Duration::from_secs(120)),
         };
         let budget = total
             .checked_sub(trace.elapsed())
