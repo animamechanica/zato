@@ -125,6 +125,7 @@ def exercise(root, app):
         c.close()
         _, h, args = app.calls[-1]
         assert args == dict(model="embed-internal", input=["a", "b"], dimensions=2)
+        assert h.get_all("X-Forwarded-For") == ["127.0.0.1"]
         assert not h.get("Authorization") and not h.get(HEADER)
         last = lambda: call(admin, CONSOLE, op)["requests"][0]
         u = last()["usage"]
@@ -134,6 +135,7 @@ def exercise(root, app):
             call(data, EMBED, token, dict(VECTOR, input=bad), 502)
         call(data, EMBED, token, dict(VECTOR, input="nan", encoding_format="base64"), 502)
         call(data, RESPONSES, token, REPLY)
+        assert app.calls[-1][1].get_all("X-Forwarded-For") == ["127.0.0.1"]
         assert app.calls[-1][2] == dict(model="respond-internal", input=MARKER, store=False)
         call(data, RESPONSES, token, dict(REPLY, input=[dict(role="user", content=MARKER)],
              instructions="ok", store=False, max_output_tokens=32))

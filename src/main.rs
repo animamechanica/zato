@@ -1,6 +1,7 @@
 mod admin;
 mod console;
 mod dispatch;
+mod forwarded;
 mod health;
 mod http;
 mod pilot;
@@ -124,9 +125,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/v1/models", get(proxy::models))
         .route("/v1/chat/completions", post(proxy::chat))
+        .layer(axum::Extension(forwarded::TrustedProxies::load()?))
         .with_state(gateway);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     println!("http://{}", listener.local_addr()?);
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

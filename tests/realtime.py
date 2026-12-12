@@ -40,10 +40,12 @@ def upstream():
 
     def process(ws, req):
         if req.path == "/health":
+            assert "X-Forwarded-For" not in req.headers
             return ws.respond(200, "ok")
         assert req.path == "/engine/live?model=live-internal"
         assert not any(h in req.headers for h in
-                       ("Authorization", "Cookie", "X-Zato-Deployment", "X-Forwarded-For"))
+                       ("Authorization", "Cookie", "X-Zato-Deployment"))
+        assert req.headers.get_all("X-Forwarded-For") == [server.expected_ip]
         assert req.headers["x-request-id"]
         sessions.append(req.path)
         if failure.is_set():
@@ -73,6 +75,7 @@ def upstream():
     with serve(respond, "127.0.0.1", 0, process_request=process,
                compression=None, ping_interval=None, close_timeout=2) as server:
         server.server_port = server.socket.getsockname()[1]
+        server.expected_ip = "127.0.0.1"
         server.sessions, server.closed, server.failure = sessions, closed, failure
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
@@ -85,8 +88,9 @@ def upstream():
 
 @contextmanager
 def ingress(root, target):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+    # Different client and proxy IPs prove that the real ingress passes XFF.
+    with socket.socket(socket.AF_INET6) as sock:
+        sock.bind(("::1", 0))
         port = sock.getsockname()[1]
     config = root / "dynamic.yml"
     config.write_text(json.dumps({"http": {
@@ -97,7 +101,7 @@ def ingress(root, target):
     proc = subprocess.Popen([os.environ.get("ZATO_TRAEFIK", "traefik"),
                              "--global.checknewversion=false",
                              "--global.sendanonymoususage=false",
-                             f"--entrypoints.test.address=127.0.0.1:{port}",
+                             f"--entrypoints.test.address=[::1]:{port}",
                              "--entrypoints.test.transport.lifecycle.gracetimeout=1s",
                              "--providers.file.watch=false",
                              "--providers.file.filename=" + str(config)],
@@ -105,7 +109,7 @@ def ingress(root, target):
     try:
         for _ in range(100):
             assert proc.poll() is None
-            probe = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+            probe = http.client.HTTPConnection("::1", port, timeout=1)
             try:
                 probe.request("GET", "/v1/models")
                 if probe.getresponse().status == 401:
@@ -117,7 +121,7 @@ def ingress(root, target):
             time.sleep(.05)
         else:
             raise TimeoutError("ingress startup")
-        yield f"http://127.0.0.1:{port}"
+        yield f"http://[::1]:{port}"
     finally:
         proc.terminate()
         proc.wait(timeout=15)
@@ -214,6 +218,7 @@ def exercise(url, key, server, admin, op):
 
 class Combined(media.Audio):
     def do_POST(self):
+        assert self.headers.get_all("X-Forwarded-For") == ["::1"]
         if self.path == "/engine/chat":
             return App.do_POST(self)
         return super().do_POST()
@@ -226,7 +231,7 @@ def http_ingress(root):
             root, data) as url:
         key = issue(admin, op, providers=["a"])["secret"]
         audio_key = media.grant(admin, op)["secret"]
-        answer = call(url, CHAT, key, chat())
+        answer = call(url, CHAT, key, chat(), headers={"X-Forwarded-For": "203.0.113.1"})
         assert answer["choices"][0]["message"]["content"] == "ok"
         conn, response = request(url, CHAT, key, chat("pause", stream=True))
         assert "ёж" in response.readline().decode()
@@ -249,6 +254,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ingress", action="store_true")
     args = parser.parse_args()
+    os.environ["ZATO_TRUSTED_PROXIES"] = "127.0.0.1/32" if args.ingress else ""
     with tempfile.TemporaryDirectory() as temp, upstream() as server, upstream() as spare:
         root = Path(temp)
         with gateway(root, {"a": server, "b": spare}, extra=realtime) as (data, admin, op, log):
@@ -256,9 +262,10 @@ def main():
             exercise(data, key, server, admin, op)
             if args.ingress:
                 http_ingress(root / "http")
+                server.expected_ip = "::1"
                 with ingress(root, data) as address:
                     exercise(address, key, server, admin, op)
-                print("ok  isolated Traefik ingress")
+                print("ok  isolated Traefik ingress, original IPv6 client over IPv4")
             assert not spare.sessions
             wait_until(lambda: '"outcome":"disconnected"' in log.read_text())
             raw = log.read_text()

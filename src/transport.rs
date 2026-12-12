@@ -237,6 +237,18 @@ impl Upstream {
         })
     }
 
+    pub fn inference(
+        &self,
+        method: Method,
+        path: &str,
+        request_id: uuid::Uuid,
+        client_ip: IpAddr,
+    ) -> RequestBuilder {
+        self.request(method, path)
+            .header("x-request-id", request_id.to_string())
+            .header(crate::forwarded::XFF, client_ip.to_string())
+    }
+
     pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
         // Paths come solely from validated app bindings, never the incoming URI.
         let request = self

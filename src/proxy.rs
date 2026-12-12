@@ -1,16 +1,20 @@
 use crate::{
     Gateway,
+    forwarded::{TrustedProxies, XFF},
     pilot::{Chat, Reject, Target},
 };
 use axum::{
-    Json,
+    Extension, Json,
     body::to_bytes,
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -63,15 +67,22 @@ pub async fn models(State(g): State<Arc<Gateway>>, headers: HeaderMap) -> Respon
     )
 }
 
-pub async fn chat(State(g): State<Arc<Gateway>>, req: Request) -> Response {
+pub async fn chat(
+    State(g): State<Arc<Gateway>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Extension(proxies): Extension<TrustedProxies>,
+    req: Request,
+) -> Response {
     let id = Uuid::new_v4();
-    finish(id, dispatch(&g, req, id).await)
+    let ip = proxies.client(peer, req.headers());
+    finish(id, dispatch(&g, req, id, ip).await)
 }
 
-async fn dispatch(g: &Gateway, req: Request, id: Uuid) -> Result<Value, Error> {
+async fn dispatch(g: &Gateway, req: Request, id: Uuid, ip: Option<IpAddr>) -> Result<Value, Error> {
     let (parts, body) = req.into_parts();
     let h = &parts.headers;
     auth(g, h)?;
+    let ip = ip.ok_or(INVALID)?;
     if parts.uri.query().is_some()
         || single(h, "content-type")?.is_none_or(|s| {
             !s.split(';')
@@ -110,7 +121,7 @@ async fn dispatch(g: &Gateway, req: Request, id: Uuid) -> Result<Value, Error> {
             Reject::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "no_eligible_offering"),
         })?;
     chat.model.clone_from(&target.upstream_model);
-    let result = forward(&g.client, target, &chat).await;
+    let result = forward(&g.client, target, &chat, ip).await;
     let count = |key: &str| result.as_ref().ok()?.get("usage")?.get(key)?.as_u64();
     let input = count("prompt_tokens");
     let output = count("completion_tokens");
@@ -135,11 +146,17 @@ fn transport(e: reqwest::Error) -> Error {
     }
 }
 
-async fn forward(client: &reqwest::Client, target: &Target, chat: &Chat) -> Result<Value, Error> {
+async fn forward(
+    client: &reqwest::Client,
+    target: &Target,
+    chat: &Chat,
+    ip: IpAddr,
+) -> Result<Value, Error> {
     // The pilot pins a literal socket. Never forward the original headers or URI.
     let url = format!("http://{}/v1/chat/completions", target.address);
     let mut res = client
         .post(url)
+        .header(XFF, ip.to_string())
         .json(chat)
         .send()
         .await

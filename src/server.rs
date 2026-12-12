@@ -345,6 +345,7 @@ pub async fn serve(
     data_port: u16,
     admin_port: u16,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let proxies = crate::forwarded::TrustedProxies::load()?;
     let committed = store.committed()?;
     if committed
         .as_ref()
@@ -383,7 +384,12 @@ pub async fn serve(
     );
     let origin = format!("http://{}", admin.local_addr()?);
     tokio::try_join!(
-        axum::serve(data, http::router(runtime.clone(), origin)),
+        axum::serve(
+            data,
+            http::router(runtime.clone(), origin)
+                .layer(axum::Extension(proxies))
+                .into_make_service_with_connect_info::<std::net::SocketAddr>()
+        ),
         axum::serve(admin, admin::router(runtime))
     )?;
     Ok(())

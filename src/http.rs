@@ -1,9 +1,9 @@
 //! Public wire contracts and key-scoped model discovery.
-use crate::{dispatch, server::Shared};
+use crate::{dispatch, forwarded::TrustedProxies, server::Shared};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::to_bytes,
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -387,7 +387,12 @@ impl Chat {
     }
 }
 
-async fn inference(State(s): State<Shared>, req: Request) -> Response {
+async fn inference(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    Extension(proxies): Extension<TrustedProxies>,
+    req: Request,
+) -> Response {
     let Some(route) = s.bundle.routes.iter().find(|r| r.path == req.uri().path()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -406,9 +411,13 @@ async fn inference(State(s): State<Shared>, req: Request) -> Response {
         if !identity.policy.operations.contains(&route.operation) {
             return Err(policy_error("operation_forbidden"));
         }
+        let ip = proxies
+            .client(peer, req.headers())
+            .ok_or(Fault(400, "invalid_forwarded_for"))?;
         let mut q = requirements(req.headers(), route)?;
         if route.response == "websocket" {
-            let switch = crate::websocket::open(&s, req, q, &identity, &token, &mut trace).await?;
+            let switch =
+                crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
             return Ok((dispatch::Reply::Switch(Box::new(switch)), global, key));
         }
         let mut payload = if route.operation == CHAT {
@@ -421,7 +430,8 @@ async fn inference(State(s): State<Shared>, req: Request) -> Response {
         } else {
             crate::upload::parse(req, &mut q).await?
         };
-        let response = dispatch::send(&s, &q, &mut payload, &identity, &token, &mut trace).await?;
+        let response =
+            dispatch::send(&s, &q, &mut payload, &identity, &token, ip, &mut trace).await?;
         Ok((response, global, key))
     }
     .await;

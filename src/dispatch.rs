@@ -41,6 +41,7 @@ pub async fn send(
     payload: &mut Payload,
     identity: &Identity,
     token: &str,
+    client_ip: std::net::IpAddr,
     trace: &mut Trace,
 ) -> Result<Reply, Fault> {
     let mut previous = None;
@@ -49,9 +50,8 @@ pub async fn send(
         let d = target.deployment;
         let o = target.offer;
         let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
-        let request = s.upstreams[&d.id]
-            .request(reqwest::Method::POST, &binding.path)
-            .header("x-request-id", trace.id.to_string());
+        let request =
+            s.upstreams[&d.id].inference(reqwest::Method::POST, &binding.path, trace.id, client_ip);
         let request = match payload {
             Payload::Chat(chat) => {
                 chat.model.clone_from(&o.upstream_model);

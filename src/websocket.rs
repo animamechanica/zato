@@ -55,6 +55,7 @@ pub async fn open(
     mut q: selection::Request,
     identity: &Identity,
     token: &str,
+    client_ip: std::net::IpAddr,
     trace: &mut Trace,
 ) -> Result<Upgrade, Fault> {
     let h = req.headers();
@@ -84,10 +85,9 @@ pub async fn open(
     let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
     let key = generate_key();
     let request = s.upstreams[&d.id]
-        .request(reqwest::Method::GET, &binding.path)
+        .inference(reqwest::Method::GET, &binding.path, trace.id, client_ip)
         .version(Version::HTTP_11)
         .query(&[("model", &o.upstream_model)])
-        .header("x-request-id", trace.id.to_string())
         .header("connection", "Upgrade")
         .header("upgrade", "websocket")
         .header("sec-websocket-version", "13")

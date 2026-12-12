@@ -7,8 +7,9 @@ import secrets
 import ssl
 import subprocess
 import tempfile
+from unittest.mock import patch
 
-from core import ADMIN, MODELS, call, chat, issue, wait_until
+from core import ADMIN, MODELS, call, chat, gateway, issue, wait_until
 from mock_chat import BIN, ROUTE, backend, bundle
 
 
@@ -52,7 +53,8 @@ def scenario(root, app, name, trust, mismatch=False, external=False):
 
     bundle(root, {"a": app}, configure)
     db = root / "db"
-    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32), ZATO_ORIGINS=str(pins))
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32), ZATO_ORIGINS=str(pins),
+               ZATO_TRUSTED_PROXIES="")
     operator = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
     args = [BIN, "serve", root, db, "0", "0"]
     before = len(app.probes), len(app.calls)
@@ -81,6 +83,7 @@ def scenario(root, app, name, trust, mismatch=False, external=False):
         path, headers, body = app.calls[-1]
         assert path == "/engine/chat" and body["model"] == "a-internal"
         assert headers["Authorization"] == "Bearer " + token
+        assert headers.get_all("X-Forwarded-For") == ["127.0.0.1"]
         assert headers["Host"] == origin.split("//")[1]
         assert all(v not in str(headers) for v in ("spoofed", client, "client-cookie"))
         call(info["data"], ROUTE, client, chat("redirect"), 502)
@@ -96,12 +99,31 @@ def scenario(root, app, name, trust, mismatch=False, external=False):
         assert check.returncode and not check.stdout and token.encode() not in check.stderr
 
 
+def forwarded(root, trusted):
+    root.mkdir()
+    with patch.dict(os.environ, ZATO_TRUSTED_PROXIES=trusted), backend() as app, gateway(
+            root, {"a": app}) as (data, admin, op, log):
+        key = issue(admin, op, providers=["a"])["secret"]
+        h = {"X-Forwarded-For": "192.0.2.1, 2001:db8::7, 10.1.1.3",
+             "X-Real-IP": "192.0.2.2", "Forwarded": "for=192.0.2.3"}
+        call(data, ROUTE, key, chat(), headers=h)
+        headers = app.calls[-1][1]
+        assert headers.get_all("X-Forwarded-For") == ["2001:db8::7" if trusted else "127.0.0.1"]
+        assert not headers.get("Forwarded") and not headers.get("X-Real-IP")
+        if trusted:
+            call(data, ROUTE, key, chat(), 400, {"X-Forwarded-For": "10.0.0.1, unknown"})
+            assert len(app.calls) == 1
+        assert "2001:db8::7" not in log.read_text()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        forwarded(root / "direct", "")
+        forwarded(root / "proxy", "127.0.0.1/32,10.1.1.0/24")
         with backend(tls(root)) as server:
             scenario(root / "trusted", server, "local-app", True)
             scenario(root / "wrong-name", server, "wrong", True, True)
             scenario(root / "untrusted", server, "local-app", False)
             scenario(root / "external", server, "local-app", True, external=True)
-    print("PASS TLS CA and hostname, pinned IP, private-only, external bearer, redirect and header isolation")
+    print("PASS TLS CA and hostname, pinned IP, private-only, external bearer, redirect, client IP and header isolation")
