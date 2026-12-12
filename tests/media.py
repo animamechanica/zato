@@ -92,7 +92,7 @@ class Audio(App):
             self.wfile.write(OUTPUT[4:])
 
 
-def encode(file=INPUT, extra=(), *, model="stt", language="ru"):
+def encode(file=INPUT, extra=(), *, model="stt", language="ru", file_last=False):
     def part(name, data, attrs=""):
         return (f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="{name}"'
                 f'{attrs}\r\n\r\n').encode() + data + b"\r\n"
@@ -102,8 +102,8 @@ def encode(file=INPUT, extra=(), *, model="stt", language="ru"):
     if language:
         fields.append(("language", language))
     fields.extend(extra)
-    return start + b"".join(part(k, v.encode()) for k, v in fields) + (
-        f"--{BOUNDARY}--\r\n").encode()
+    params = b"".join(part(k, v.encode()) for k, v in fields)
+    return (params + start if file_last else start + params) + f"--{BOUNDARY}--\r\n".encode()
 
 
 def upload(url, token, body, status, hint="stt", split=False):
@@ -178,7 +178,12 @@ def exercise(root, server):
             assert upload(data, key, payload, 200, hint) == {"text": "private-transcript-marker"}
             assert server.calls[-1] == ("/engine/stt", {
                 "file": INPUT, "language": b"ru", "model": b"stt-internal"})
-        print("ok  late model, scoped keys, revoked upload, malformed form, scratch quota, exact bytes")
+        # OpenAI SDK sends text fields before the file. Read-ahead of the file
+        # must not count as an oversized part header.
+        upload(data, key, encode(INPUT, [("response_format", "json")], file_last=True), 200, None)
+        assert server.calls[-1][1] == dict(model=b"stt-internal", language=b"ru",
+                                           response_format=b"json", file=INPUT)
+        print("ok  both file orders, scoped keys, revoked upload, malformed form, quota, exact bytes")
 
         conn, res = request(data, TTS, key, SPEECH)
         assert res.status == 200 and res.getheader("Content-Type") == "audio/wav"
@@ -198,7 +203,7 @@ def exercise(root, server):
         finally:
             conn.close()
         wait_until(lambda: call(admin, CONSOLE, op)["requests"][0]["outcome"] == "incomplete")
-        assert len(server.calls) == 5
+        assert len(server.calls) == 6
         row = call(admin, CONSOLE, op)["requests"][0]
         assert row["usage"]["service"] == {"tts_characters": len(SPEECH["input"])}
         assert row["usage_source"] == "gateway"
@@ -226,7 +231,7 @@ def main():
                          preexec_fn=disk_limit) as (data, admin, op, _):
                 token = grant(admin, op)["secret"]
                 upload(data, token, encode(INPUT[:1024*1024+64]), 507)
-                assert len(server.calls) == 5
+                assert len(server.calls) == 6
             assert not list(scratch.iterdir())
             print("ok  write failure via RLIMIT_FSIZE -> 507, cleanup after process exit")
 

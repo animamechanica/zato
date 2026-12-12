@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::{
     fs::File,
-    io::{AsyncSeekExt, AsyncWriteExt},
+    io::{AsyncSeekExt, AsyncWriteExt, BufWriter},
     sync::Semaphore,
     time::timeout,
 };
@@ -160,7 +160,7 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
         return Err(INVALID);
     }
     let slot = SCRATCH.try_acquire().map_err(|_| FULL)?;
-    let mut file = scratch().await?;
+    let mut file = BufWriter::with_capacity(64 * 1024, scratch().await?);
     let read = AtomicUsize::new(0);
     let written = AtomicUsize::new(0);
     // Limit framing bytes too, so a missing boundary or unterminated part
@@ -172,7 +172,10 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
     // Limit read-ahead to one chunk per poll. Yield before reading, including
     // EOF: multer may poll twice while looking for the opening boundary. If
     // the second poll delivers both a small file and EOF, it rejects the body.
-    let chunks = ReaderStream::with_capacity(body, 64 * 1024);
+    // Both next_field and field.chunk can prefetch file bytes while parsing
+    // earlier text fields. Keep these reads within the 256 KiB framing budget
+    // even with all eight parts, and batch writes to scratch independently.
+    let chunks = ReaderStream::with_capacity(body, 8 * 1024);
     let input = futures_util::stream::unfold(chunks, |mut chunks| async move {
         tokio::task::yield_now().await;
         let chunk = chunks.next().await?;
@@ -301,6 +304,7 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
     }
     q.input_bytes = read.load(Relaxed) as i64;
     file.flush().await.map_err(|_| FULL)?;
+    let mut file = file.into_inner();
     file.rewind().await.map_err(|_| FULL)?;
     let contents = ReaderStream::with_capacity(file, 64 * 1024).inspect(move |_| {
         let _ = &slot;
@@ -337,6 +341,30 @@ pub fn transcription(body: &Value, diarized: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn multipart_file_after_sdk_parameters() {
+        let body = format!(
+            "--sdk\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nasr\r\n\
+             --sdk\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ndiarized_json\r\n\
+             --sdk\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n\r\n{}\r\n\
+             --sdk--\r\n",
+            "a".repeat(512 * 1024)
+        );
+        let size = body.len();
+        let req = axum::http::Request::post("/v1/audio/transcriptions")
+            .header("content-type", "multipart/form-data; boundary=sdk")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let mut q = selection::Request {
+            operation: "audio.transcribe".into(),
+            ..Default::default()
+        };
+        assert!(spool(req, &mut q).await.is_ok());
+        assert!(q.diarized() && q.model == "asr");
+        assert_eq!(q.input_bytes, size as i64);
+    }
+
     #[test]
     fn hosted_tts_bounds_characters_before_dispatch() {
         let mut speech: Speech = serde_json::from_value(json!({
