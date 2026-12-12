@@ -4,6 +4,9 @@ import base64
 import json
 import os
 import shlex
+import secrets
+from unittest.mock import patch
+from transport import tls
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -53,13 +56,26 @@ def main():
     parser.add_argument("--remote", metavar="SSH_HOST")
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as temp, backend() as a, backend() as b:
+    with tempfile.TemporaryDirectory() as temp, backend() as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
-        with gateway(root, {"a": a}) as (data, admin, op, path):
+        origin = f"https://local-app.invalid:{b.server_port}"
+        secret = root / "synthetic"
+        secret.write_text(secrets.token_hex(32))
+        pins = root / "pins.json"
+        pins.write_text(json.dumps([dict(deployment="b-01", origin=origin, ip="127.0.0.1",
+            ca_file=str(root / "ca.pem"), external_provider="b", bearer_file=str(secret))]))
+
+        def configure(registry):
+            registry["providers"][1].update(data_policy="external", processing_chain_private=False)
+            registry["deployments"][1].update(base_url=origin,
+                auth={"mode": "file", "ref": "file:/run/secrets/synthetic"})
+
+        with patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
+                root, {"a": a}) as (data, admin, op, path):
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"
             stage.mkdir(parents=True)
-            digest = bundle(stage, {"a": a, "b": b}, extra=audio)
+            digest = bundle(stage, {"a": a, "b": b}, configure, extra=audio)
             stage.rename(stage.with_name(digest))
             run_browser(args, admin, data, op, digest)
             state = call(admin, CONSOLE, op)
@@ -71,8 +87,10 @@ def main():
                                      "ORDER BY event_id", (initial["revision"],))
                 assert [row[0] for row in actions] == [
                     "key.issue", "key.revoke", "deployment.drain",
-                    "config.activate", "config.activate", "key.issue", "key.revoke"]
-            assert len(a.calls) == 1 and not b.calls
+                    "config.activate", "config.activate", "key.issue", "key.revoke",
+                    "key.issue", "key.revoke"]
+            assert len(a.calls) == len(b.calls) == 1
+            assert b.calls[0][1]["Authorization"] == "Bearer " + secret.read_text()
             assert op not in path.read_text() and "browser-fixture" not in path.read_text()
 
 

@@ -228,12 +228,12 @@ function details(label,fields) {
 function inspect(section,v) {
   if(section==='nodes'){
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
-    details(v.id,[['Провайдер',v.provider],['Статус',states[v.state]],['Группа',v.capacity_group],
+    details(v.id,[['Провайдер',v.provider],['Обработка',v.external?'Внешняя':'Частная'],['Статус',states[v.state]],['Группа',v.capacity_group],
       ['Проверка',v.probe_age==null?'Нет данных':v.probe_age+' с назад'],
       ['В работе',v.inflight],['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
-      ...v.offers.map(o=>[o.node,isChat(o)?(o.features.includes('sse')?'JSON и SSE':'JSON'):o.operation])]);
+      ...v.offers.map(o=>[o.node+(o.external?' · внешний':''),isChat(o)?(o.features.includes('sse')?'JSON и SSE':'JSON'):o.operation])]);
   }else if(section==='keys'){
     const p=v.policy;
     details(keyName(v),[['ID',v.id],['Клиент',v.tenant],['Модели',p.models.join(', ')],
@@ -333,7 +333,7 @@ function testRoute() {
         const reject=data.rejected.find(item=>item.offering===o.id);
         const description=reject?state(reasons[reject.reason]||reject.reason,'warn'):
           data.selected===o.id?state('Выбран','ok'):state('Доступен');
-        return '<div class="row">'+code(o.node)+description+'</div>';
+        return '<div class="row">'+code(o.node+(o.external?' · внешний':''))+description+'</div>';
       });
       plan.innerHTML='<h3>Решение шлюза</h3>'+rows.join('');
       if(!data.selected)result.textContent='Нет подходящих узлов.';

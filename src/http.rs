@@ -94,7 +94,7 @@ async fn console_origin(
     h.insert("access-control-allow-methods", "GET, POST".parse().unwrap());
     h.insert(
         "access-control-allow-headers",
-        "Authorization, Content-Type, X-Zato-Deployment"
+        "Authorization, Content-Type, X-Zato-Deployment, X-Zato-Policy"
             .parse()
             .unwrap(),
     );
@@ -197,7 +197,12 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
         // Catalog membership is independent of transient load and health.
 
         for d in &r.deployments {
-            if d.enabled && p.providers.contains(&d.provider) {
+            if d.enabled
+                && p.providers.contains(&d.provider)
+                && (!p.private_only
+                    || r.provider(&d.provider)
+                        .is_some_and(|provider| provider.processing_chain_private))
+            {
                 for o in &d.offerings {
                     if o.approved
                         && p.models.contains(&o.model)

@@ -8,7 +8,7 @@ import ssl
 import subprocess
 import tempfile
 
-from core import ADMIN, call, chat, issue, wait_until
+from core import ADMIN, MODELS, call, chat, issue, wait_until
 from mock_chat import BIN, ROUTE, backend, bundle
 
 
@@ -30,21 +30,25 @@ def tls(root):
     return ctx
 
 
-def scenario(root, app, name, trust, mismatch=False):
+def scenario(root, app, name, trust, mismatch=False, external=False):
     root.mkdir()
     token = secrets.token_hex(32)
     key = root / "app.key"
     key.write_text(token + "\n")
     origin = f"https://{name}.invalid:{app.server_port}"
     pin = dict(deployment="a-01", origin=origin, ip="127.0.0.1", bearer_file=str(key))
+    if external:
+        pin["external_provider"] = "a"
     if trust:
         pin["ca_file"] = str(root.parent / "ca.pem")
     pins = root / "pins.json"
     pins.write_text(json.dumps([pin]))
 
     def configure(registry):
+        if external:
+            registry["providers"][0].update(data_policy="external", processing_chain_private=False)
         registry["deployments"][0].update(
-            base_url=origin, auth={"mode": "file", "ref": "file:" + str(key)})
+            base_url=origin, auth={"mode": "file", "ref": "file:" + ("/run/secrets/" + key.name if external else str(key))})
 
     bundle(root, {"a": app}, configure)
     db = root / "db"
@@ -64,6 +68,13 @@ def scenario(root, app, name, trust, mismatch=False):
             return
         assert states() == "ready"
         client = issue(admin, operator, providers=["a"])["secret"]
+        if external:
+            probes = len(app.probes)
+            assert not call(info["data"], MODELS, client)["data"]
+            call(info["data"], ROUTE, client, chat(), 503)
+            client = issue(admin, operator, providers=["a"], private_only=False)["secret"]
+            call(info["data"], ROUTE, client, chat(), 503, {"X-Zato-Policy": "private-only"})
+            assert len(app.calls) == before[1] and len(app.probes) == probes
         call(info["data"], ROUTE, client, chat(), headers={
             "X-Forwarded-For": "spoofed", "Proxy-Authorization": "spoofed",
             "X-Api-Key": "spoofed", "X-Zato-Provider": "a"})
@@ -78,16 +89,19 @@ def scenario(root, app, name, trust, mismatch=False):
         proc.terminate()
         assert token.encode() not in proc.communicate(timeout=5)[1]
     for change in (dict(ip="169.254.169.254"), dict(origin=origin+"/other"),
-                   dict(bearer_file=str(root / "other"))):
+                   dict(bearer_file=str(root / "other")), dict(external_provider="b"),
+                   dict(external_provider=None if external else "a")):
         pins.write_text(json.dumps([pin | change]))
         check = subprocess.run(args, env=env, capture_output=True, timeout=4)
         assert check.returncode and not check.stdout and token.encode() not in check.stderr
 
 
-with tempfile.TemporaryDirectory() as temp:
-    root = Path(temp)
-    with backend(tls(root)) as server:
-        scenario(root / "trusted", server, "local-app", True)
-        scenario(root / "wrong-name", server, "wrong", True, True)
-        scenario(root / "untrusted", server, "local-app", False)
-print("PASS TLS CA and hostname, pinned IP, private bearer, redirect and header isolation")
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        with backend(tls(root)) as server:
+            scenario(root / "trusted", server, "local-app", True)
+            scenario(root / "wrong-name", server, "wrong", True, True)
+            scenario(root / "untrusted", server, "local-app", False)
+            scenario(root / "external", server, "local-app", True, external=True)
+    print("PASS TLS CA and hostname, pinned IP, private-only, external bearer, redirect and header isolation")

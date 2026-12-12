@@ -20,6 +20,8 @@ pub struct Pin {
     ip: IpAddr,
     ca_file: Option<PathBuf>,
     bearer_file: Option<PathBuf>,
+    external_provider: Option<String>,
+    tunnel_port: Option<u16>,
 }
 
 pub struct Origins(Vec<Pin>);
@@ -74,13 +76,20 @@ impl Origins {
                 .registry
                 .provider(&d.provider)
                 .ok_or("provider missing")?;
-            if provider.data_policy != "private"
-                || !provider.processing_chain_private
-                || bundle.apps[&d.app].management.mode != "external"
-            {
-                return Err("only private direct applications are supported");
+            if bundle.apps[&d.app].management.mode != "external" {
+                return Err("unsupported app management");
             }
             let pin = self.0.iter().find(|p| p.deployment == d.id);
+            let external = provider.data_policy == "external";
+            // Privacy is asserted independently by the operator. Even a local
+            // tunnel must not let an external origin compile as a private app.
+            let expected = external.then_some(d.provider.as_str());
+            if pin.and_then(|p| p.external_provider.as_deref()) != expected
+                || external == provider.processing_chain_private
+                || external && d.auth.mode != "file"
+            {
+                return Err("provider network policy mismatch");
+            }
             endpoints.insert(d.id.clone(), Upstream::new(d, pin)?);
         }
         Ok(endpoints)
@@ -98,6 +107,17 @@ fn allowed(ip: IpAddr) -> bool {
             IpAddr::V4(v) => v.is_private(),
             IpAddr::V6(v) => v.is_unique_local(),
         }
+}
+
+fn public_v4(ip: IpAddr) -> bool {
+    let IpAddr::V4(v) = ip else { return false };
+    !allowed(ip)
+        && !v.is_link_local()
+        && !v.is_documentation()
+        && !matches!(
+            v.octets(),
+            [0 | 224..=255, ..] | [192, 0, 0, _] | [198, 18 | 19, _, _]
+        )
 }
 
 impl Upstream {
@@ -118,8 +138,26 @@ impl Upstream {
         {
             return Err(bad);
         }
+        let external = pin.is_some_and(|p| p.external_provider.is_some());
+        let mut connect_port = port;
         let ip = match pin {
-            Some(p) if p.origin == origin && allowed(p.ip) && literal.is_none_or(|v| v == p.ip) => {
+            Some(p) if p.origin == origin && external && tls && literal.is_none() => {
+                match p.tunnel_port {
+                    Some(t) if p.ip.is_loopback() && t > 0 && url.port().is_none() => {
+                        connect_port = t
+                    }
+                    None if public_v4(p.ip) || p.ip.is_loopback() && p.ca_file.is_some() => {}
+                    _ => return Err(bad),
+                }
+                p.ip
+            }
+            Some(p)
+                if !external
+                    && p.tunnel_port.is_none()
+                    && p.origin == origin
+                    && allowed(p.ip)
+                    && literal.is_none_or(|v| v == p.ip) =>
+            {
                 p.ip
             }
             None if origin
@@ -144,7 +182,7 @@ impl Upstream {
             .connect_timeout(Duration::from_secs(3))
             .read_timeout(Duration::from_secs(120));
         if literal.is_none() {
-            client = client.resolve(host, SocketAddr::new(ip, port));
+            client = client.resolve(host, SocketAddr::new(ip, connect_port));
         }
         if let Some(path) = pin.and_then(|p| p.ca_file.as_ref()) {
             let root = reqwest::Certificate::from_pem(&read_file(path)?)
@@ -164,7 +202,13 @@ impl Upstream {
                         .reference
                         .as_deref()
                         .and_then(|s| s.strip_prefix("file:"))
-                        == path.to_str() =>
+                        .is_some_and(|id| {
+                            path.to_str() == Some(id)
+                                || external
+                                    && id.strip_prefix("/run/secrets/").is_some_and(|name| {
+                                        path.file_name().and_then(|n| n.to_str()) == Some(name)
+                                    })
+                        }) =>
             {
                 let bad = "invalid upstream bearer";
                 let raw = read_file(path)?;
@@ -210,12 +254,24 @@ mod tests {
     use super::*;
     #[test]
     fn address_classes() {
+        assert!(public_v4("91.210.169.63".parse().unwrap()));
+        for ip in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "100.96.42.121",
+            "224.0.0.1",
+            "198.18.0.1",
+        ] {
+            assert!(!public_v4(ip.parse().unwrap()))
+        }
         for ip in ["100.64.0.0", "100.127.255.255"] {
             assert!(tailnet(ip.parse().unwrap()))
         }
+        for ip in ["100.63.255.255", "100.128.0.0"] {
+            let ip = ip.parse().unwrap();
+            assert!(!allowed(ip) && public_v4(ip));
+        }
         for ip in [
-            "100.63.255.255",
-            "100.128.0.0",
             "169.254.169.254",
             "0.0.0.0",
             "::",
@@ -223,6 +279,7 @@ mod tests {
             "::ffff:127.0.0.1",
         ] {
             assert!(!allowed(ip.parse().unwrap()));
+            assert!(!public_v4(ip.parse().unwrap()));
         }
     }
 }

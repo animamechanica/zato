@@ -181,6 +181,7 @@ function choices(title,name,items) {
 }
 function issueKey() {
   const models=snapshot.models;
+  const external=new Set(models.flatMap(m=>m.offers.filter(o=>o.external).map(o=>o.provider)));
   const operations=[...new Set(models.flatMap(m=>m.offers.map(o=>o.operation)))];
   const providers=[...new Set(models.flatMap(m=>m.offers.map(o=>o.provider)))];
   const nodes=p=>[...new Set(models.flatMap(m=>m.offers.filter(o=>o.provider===p).map(o=>o.node)))];
@@ -190,10 +191,12 @@ function issueKey() {
     '<div class="fields"><label>Срок действия<select id="expiry">'+
     options([['1','24 часа'],['7','7 дней'],['30','30 дней'],['90','90 дней'],['0','Бессрочно']],'30')+'</select></label>'+
     stepper('parallel','Параллельность',1,65535)+'</div>'+
-    choices('Модели','models',models.map(m=>[m.id,m.aliases.join(', ')]))+
+    choices('Модели','models',models.map(m=>[m.id,(m.offers.every(o=>o.external)?'Внешняя · ':'')+m.aliases.join(', ')]))+
     (operations.length>1?choices('Операции','operations',operations.map(op=>
       [op,models.filter(m=>m.offers.some(o=>o.operation===op)).map(m=>m.id).join(', ')])):'')+
-    choices('Провайдеры','providers',providers.map(p=>[p,nodes(p).join(', ')]))+
+    choices('Провайдеры','providers',providers.map(p=>[p,(external.has(p)?'Внешний · ':'')+nodes(p).join(', ')]))+
+    (external.size?'<label class="switchRow" id="externalRow" hidden><input type="checkbox" role="switch" id="externalAccess">'+
+      '<span>Внешняя обработка<small>Выбранные внешние провайдеры смогут получать содержимое запросов.</small></span></label>':'')+
     '<label class="switchRow"><input type="checkbox" role="switch" id="fallback">'+
     '<span>Резервный маршрут<small>Разрешить клиенту другой узел при сбое.</small></span></label>',
     'Выдать ключ',async()=>{
@@ -207,15 +210,25 @@ function issueKey() {
       if(chosen.some(m=>!m.offers.some(eligible))||
         ops.some(op=>!chosen.some(m=>m.offers.some(o=>o.operation===op&&eligible(o)))))
         return feedback('Проверьте сочетание моделей, операций и провайдеров.');
+      const outside=allowed.some(p=>external.has(p));
+      if(outside&&!$('externalAccess')?.checked)return feedback('Подтвердите внешнюю обработку или снимите выбор внешнего провайдера.');
       const days=Number($('expiry').value);
       const tenant=$('tenant').value;
       const key=await api(admin+'keys',{tenant_id:tenant,expires_at:days?Math.floor(Date.now()/1000)+days*86400:null,
-        policy:{operations:ops,models:ids,providers:allowed,private_only:true,
+        policy:{operations:ops,models:ids,providers:allowed,private_only:!outside,
           allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber}});
       selectedKey=key.key_id;
       savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>isChat(o)&&eligible(o)))?.id);
       refresh(true);
-    },{note:(operations.length===1?operations[0]+' · ':'')+'Только частная сеть'});
+    },{note:external.size?'По умолчанию только частная сеть':(operations.length===1?operations[0]+' · ':'')+'Только частная сеть'});
+  if(external.size){
+    const changed=()=>{
+      $('externalAccess').checked=false;
+      $('externalRow').hidden=!new FormData($('edit')).getAll('providers').some(p=>external.has(p));
+    };
+    $('edit').querySelectorAll('[name=providers]').forEach(field=>field.onchange=changed);
+    changed();
+  }
 }
 function savedKey(tenant,key,model) {
   show('Ключ выдан','<p>Сохраните ключ для '+code(tenant)+'. После закрытия окна увидеть его снова нельзя.</p>'+
@@ -308,7 +321,7 @@ function reviewPackage(revision,digest,next) {
     const before=prev.find(x=>x.id===n.id);
     const status=!before?state('Новый','ok'):before.provider!==n.provider?state('Изменён','warn'):
       before.state==='draining'?state('Вернётся','ok'):state('Остаётся');
-    return '<div class="detailAction">'+code(n.id+' · '+n.provider)+status+'</div>';
+    return '<div class="detailAction">'+code(n.id+' · '+n.provider+(n.external?' · внешний':''))+status+'</div>';
   });
   for(const n of prev.filter(x=>!next.nodes.some(y=>x.id===y.id)))
     rows.push('<div class="detailAction">'+code(n.id)+state('Отключится','warn')+'</div>');
@@ -324,6 +337,7 @@ function reviewPackage(revision,digest,next) {
   form('Применить конфигурацию','settings',
     '<div class="detailAction">'+state('Пакет проверен','ok')+code('r'+revision+' → '+short(digest))+'</div>'+
     '<div class="inset"><h3>Узлы</h3>'+rows.join('')+'</div>'+
+    (next.nodes.some(n=>n.external)?'<p class="warn">В пакете есть внешний провайдер. Проверьте маршруты и права ключей.</p>':'')+
     (routes.length?'<div class="inset"><h3>Маршруты</h3>'+routes.join('')+'</div>':'')+
     (cleared.length?'<p class="warn">Все отключённые узлы из нового пакета снова начнут принимать запросы после проверки. Сейчас отключены '+esc(cleared.join(', '))+'.</p>':'')+
     '<p>Пакет целиком заменит текущую конфигурацию. Открытые потоки продолжат работу на прежней ревизии.</p>',
@@ -345,6 +359,8 @@ function openChat(key='',model='',limit,expectedKey='') {
     '<label>Модель<select id="chatModel">'+options(models,model)+'</select></label>'+
     '<div class="fields"><label>Узел<select id="deployment"></select></label>'+
     stepper('tokens','Лимит токенов',limit||96,1000000)+'</div>'+
+    '<label id="chatExternal" class="switchRow" hidden><input type="checkbox" role="switch" id="sendOutside">'+
+      '<span>Внешняя обработка<small id="chatDestination"></small></span></label>'+
     '<label>Сообщение<textarea id="prompt" rows="3" placeholder="Введите сообщение для модели…" required></textarea></label>'+
     '<section class="inset" id="response" aria-live="polite" hidden><h3 id="answerState"></h3><div class="reply" id="answer"></div><small class="help" id="usage"></small></section>',
     'Отправить'+icon('arrow'),async()=>{
@@ -353,6 +369,8 @@ function openChat(key='',model='',limit,expectedKey='') {
       if(expectedKey&&bearer.split('.')[0]!==expectedKey)return feedback('Для проверки выбран другой ключ.',$('dataKey'));
       if(!$('prompt').value.trim())return feedback('Введите сообщение.',$('prompt'));
       const headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
+      if($('sendOutside').required&&!$('sendOutside').checked)return feedback('Подтвердите отправку внешнему провайдеру.');
+      if(!$('sendOutside').checked)headers['X-Zato-Policy']='private-only';
       if($('deployment').value)headers['X-Zato-Deployment']=$('deployment').value;
       const body={model:$('chatModel').value,max_tokens:$('tokens').valueAsNumber,
         messages:[{role:'user',content:$('prompt').value}]};
@@ -418,7 +436,13 @@ function openChat(key='',model='',limit,expectedKey='') {
       const ids=[...new Set(offers.map(o=>o.node))];
       $('deployment').innerHTML=options([['','Автоматически'],...ids.map(n=>[n,n])]);
     }
-    const ranges=offers.filter(o=>!$('deployment').value||o.node===$('deployment').value).map(o=>o.tokens).filter(Boolean);
+    const available=offers.filter(o=>!$('deployment').value||o.node===$('deployment').value);
+    const external=[...new Set(available.filter(o=>o.external).map(o=>o.provider))];
+    $('chatExternal').hidden=!external.length;
+    $('sendOutside').required=external.length>0&&available.every(o=>o.external);
+    $('sendOutside').checked=false;
+    $('chatDestination').textContent='Сообщение может получить '+external.join(', ')+'.';
+    const ranges=available.map(o=>o.tokens).filter(Boolean);
     const input=$('tokens');
     input.min=ranges.length?Math.min(...ranges.map(r=>r[0])):1;
     input.max=ranges.length?Math.max(...ranges.map(r=>r[1])):1000000;

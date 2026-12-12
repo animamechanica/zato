@@ -142,6 +142,16 @@ async function run(page) {
     await shot('issue-'+width);
   }
   await page.fill('#tenant','audio-client');
+  assert(!await page.locator('#externalRow').isVisible());
+  await page.check('[name=providers][value=b]');
+  await shown('#externalRow');
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/внешнюю обработку/);
+  await page.check('#externalAccess');
+  await shot('external');
+  await page.uncheck('[name=providers][value=b]');
+  assert(!await page.locator('#externalAccess').isChecked());
   await page.uncheck('[name=operations][value="llm.chat"]');
   await page.check('[name=operations][value="audio.transcribe"]');
   await click('submit');
@@ -158,6 +168,34 @@ async function run(page) {
   await page.fill('#reason','Тест доступа к аудио');
   await click('submit');
   await shown('#view .empty');
+  await click('action');
+  await page.fill('#tenant','external-fixture');
+  await page.uncheck('[name=providers][value=a]');
+  await page.check('[name=providers][value=b]');
+  await page.check('#externalAccess');
+  await click('submit');
+  await shown('#secret');
+  await click('tryKey');
+  await page.fill('#prompt','browser-fixture');
+  await page.selectOption('#deployment','b-01');
+  await shown('#chatExternal');
+  await click('submit');
+  assert(await page.locator('#sendOutside:invalid').count());
+  await page.check('#sendOutside');
+  await page.selectOption('#deployment','a-01');
+  assert(!await page.locator('#sendOutside').isChecked());
+  assert(!await page.locator('#chatExternal').isVisible());
+  await page.selectOption('#deployment','b-01');
+  await page.check('#sendOutside');
+  await click('submit');
+  await shown('#answer:not(:empty)');
+  assert.equal(await page.innerText('#answer'),'ok');
+  await page.keyboard.press('Escape');
+  await page.locator('tbody .more').first().click();
+  await click('manage');
+  await page.fill('#reason','Тест внешней обработки');
+  await click('submit');
+  await shown('#view .empty');
   await click('logout');
   await shown('#login');
   assert.equal(await page.inputValue('#token'),'');
@@ -169,7 +207,7 @@ async function run(page) {
   await page.click('#login .primary');
   await shown('#workspace');
   assert.deepEqual(errors,[]);
-  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, preview, revoke, drain, resume, stage, scoped audio key, 2 themes, 8 widths, logout');
+  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, logout');
 }
 
 (async()=>{

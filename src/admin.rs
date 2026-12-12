@@ -58,6 +58,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                     };
                     offers.push(
                         json!({"id":o.id,"node":d.id,"provider":d.provider,"tokens":tokens,
+                    "external":r.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
                     "operation":o.operation,"features":o.features,"limit":o.limits.max_inflight}),
                     );
                 }
@@ -154,7 +155,7 @@ async fn inspect(State(app): State<Runtime>, req: Request) -> Result<Json<Value>
         .deployments
         .iter()
         .filter(|d| d.enabled && d.offerings.iter().any(|o| o.approved))
-        .map(|d| json!({"id":d.id,"provider":d.provider}))
+        .map(|d| json!({"id":d.id,"provider":d.provider,"external":candidate.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external")}))
         .collect();
     Ok(Json(
         json!({"nodes":nodes,"aliases":candidate.bundle.registry.aliases}),
@@ -236,6 +237,7 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
                     .filter_map(|o| obs.inflight.get(&o.id))
                     .sum();
                 json!({"id":d.id,"provider":d.provider,"capacity_group":d.capacity_group,
+              "external":s.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
               "state":state,"inflight":inflight})
             })
             .collect(),

@@ -42,7 +42,7 @@ impl Probe {
         if status >= 500 {
             self.failures = self.failures.saturating_add(1);
         }
-        if status == 429 || self.failures >= 3 {
+        if matches!(status, 401 | 429) || self.failures >= 3 {
             self.cooldown = Some(Instant::now() + Duration::from_secs(10));
         }
     }
