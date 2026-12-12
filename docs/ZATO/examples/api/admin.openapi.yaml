@@ -119,6 +119,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Revision'
+        '409':
+          description: Existing embedding model or alias changes vector space
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '412':
           description: Stale revision
           content:
@@ -510,6 +516,10 @@ components:
         input_bytes:
           type: integer
           minimum: 0
+        fingerprint:
+          type: string
+          minLength: 1
+          maxLength: 256
       required:
       - key_id
       - operation
