@@ -24,6 +24,7 @@ pub struct Server {
     pub bundle: Bundle,
     pub store: Store,
     pub revision: i64,
+    pub recent: zato::usage::Recent,
     pub client: reqwest::Client,
     pub global: Arc<Semaphore>,
     live: Mutex<Live>,
@@ -226,6 +227,7 @@ pub async fn serve(
         revision,
         client,
         global: Arc::new(Semaphore::new(64)),
+        recent: Default::default(),
         live: Mutex::default(),
     });
     for (index, d) in server.bundle.registry.deployments.iter().enumerate() {

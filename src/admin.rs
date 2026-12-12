@@ -24,14 +24,91 @@ pub fn router(s: Shared) -> Router {
     Router::new()
         .route("/admin/v1/status", get(status))
         .route("/admin/v1/config", get(config))
+        .route("/admin/v1/console", get(console))
         .route("/admin/v1/deployments", get(deployments))
         .route("/admin/v1/keys", post(issue))
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
         .route("/admin/v1/route-preview", post(preview))
         .route_layer(middleware::from_fn_with_state(s.clone(), operator))
+        .route(
+            "/",
+            get(|| async {
+                asset(
+                    "text/html; charset=utf-8",
+                    include_str!("../extensions/console/index.html"),
+                )
+            }),
+        )
+        .route(
+            "/console.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../extensions/console/console.js"),
+                )
+            }),
+        )
+        .route(
+            "/console.css",
+            get(|| async {
+                asset(
+                    "text/css; charset=utf-8",
+                    include_str!("../extensions/console/console.css"),
+                )
+            }),
+        )
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .with_state(s)
+}
+
+fn asset(mime: &'static str, text: &'static str) -> impl IntoResponse {
+    (
+        [
+            ("content-type", mime),
+            ("cache-control", "no-store"),
+            ("x-frame-options", "DENY"),
+            ("x-content-type-options", "nosniff"),
+            (
+                "content-security-policy",
+                "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
+        text,
+    )
+}
+
+async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, Fault> {
+    let mut keys = s.store.active_grants(bearer(&h)?).await?;
+    let more = keys.len() > 100;
+    keys.truncate(100);
+    let r = &s.bundle.registry;
+    let models: Vec<_> = r
+        .models
+        .iter()
+        .filter_map(|m| {
+            let mut offers = Vec::new();
+            for d in r.deployments.iter().filter(|d| d.enabled) {
+                for o in d.offerings.iter().filter(|o| o.approved && o.model == m.id) {
+                    offers.push(json!({"id":o.id,"node":d.id,"provider":d.provider,
+                    "features":o.features,"limit":o.limits.max_inflight}));
+                }
+            }
+            let aliases: Vec<_> = r
+                .aliases
+                .iter()
+                .filter(|(_, id)| **id == m.id)
+                .map(|(alias, _)| alias)
+                .collect();
+            (!offers.is_empty())
+                .then(|| json!({"id":m.id,"revision":m.revision,"aliases":aliases,"offers":offers}))
+        })
+        .collect();
+    let Json(nodes) = deployments(State(s.clone())).await;
+    Ok(Json(
+        json!({"config":revision(&s),"nodes":nodes,"models":models,
+         "keys":keys,"more_keys":more,"requests":s.recent.snapshot()}),
+    ))
 }
 
 async fn operator(State(s): State<Shared>, req: Request, next: Next) -> Response {

@@ -2,9 +2,10 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     io::Write,
     sync::{
-        LazyLock,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicU64, Ordering},
         mpsc::{SyncSender, sync_channel},
     },
@@ -66,7 +67,34 @@ impl Usage {
     }
 }
 
+/// Bounded, process-local summary for the operator. No payloads or credentials.
+#[derive(Clone, Default)]
+pub struct Recent(Arc<Mutex<VecDeque<Value>>>);
+
+impl Recent {
+    pub fn snapshot(&self) -> Vec<Value> {
+        self.0.lock().unwrap().iter().cloned().collect()
+    }
+
+    fn record(&self, event: &Value) {
+        let row = json!({
+            "id":event["request_id"], "at":event["timestamp_ms"],
+            "model":event["requested_model"], "resolved":event["model"],
+            "node":event["deployment"], "code":event["http_status"],
+            "outcome":event["outcome"], "ms":event["duration_ms"],
+            "attempts":event["attempts"], "usage":event["usage"],
+            "revision":event["config_revision"]
+        });
+        let mut rows = self.0.lock().unwrap();
+        if rows.len() == 50 {
+            rows.pop_back();
+        }
+        rows.push_front(row);
+    }
+}
+
 pub struct Trace {
+    recent: Recent,
     pub id: Uuid,
     started: Instant,
     meta: Value,
@@ -79,8 +107,9 @@ pub struct Trace {
 }
 
 impl Trace {
-    pub fn start(id: Uuid, revision: i64) -> Self {
+    pub fn start(id: Uuid, revision: i64, recent: Recent) -> Self {
         let trace = Self {
+            recent,
             id,
             started: Instant::now(),
             attempt: None,
@@ -176,6 +205,9 @@ impl Trace {
             "unknown"
         });
         v["dropped_events"] = json!(DROPPED.load(Ordering::Relaxed));
+        if event == "request_finished" {
+            self.recent.record(&v);
+        }
         if LOG.try_send(v).is_err() {
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -199,6 +231,19 @@ impl Drop for Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn operator_history_is_bounded_and_excludes_key_metadata() {
+        let recent = Recent::default();
+        for i in 1..=51 {
+            recent.record(&json!({"request_id": i,"key_id":"hidden","payload":"hidden"}));
+        }
+        let rows = recent.snapshot();
+        assert_eq!(rows.len(), 50);
+        assert_eq!(rows[0]["id"], 51);
+        assert_eq!(rows[49]["id"], 2);
+        assert!(!json!(rows).to_string().contains("hidden"));
+    }
+
     #[test]
     fn missing_not_free() {
         let missing = Usage::from_chat(&Value::Null);

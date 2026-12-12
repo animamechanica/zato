@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZATO · Консоль оператора</title>
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/console.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="brand" viewBox="0 0 30 30"><path fill="currentColor" stroke="none" d="M1 3H29L24 9H1ZM13 11H22L8 27H0ZM14 21H29V27H9Z"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.2M6 17.5h.2M15 6.5h3M15 17.5h3"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="key" viewBox="0 0 24 24"><path d="M14 13.5A6 6 0 1 0 10.5 10L2 18.5V22h4v-3h3v-2h1.5Z"/><circle cx="17" cy="7" r=".8"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></symbol>
+  <symbol id="route" viewBox="0 0 24 24"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M5 8v7q0 4 4 4h7M11 5h10M17 1l4 4-4 4"/></symbol>
+  <symbol id="reload" viewBox="0 0 24 24"><path d="M21 5v6h-6M3 19v-6h6M21 11a9 9 0 0 0-17-3M3 13a9 9 0 0 0 17 3"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 1 1 10 3a9 9 0 0 0 11 11Z"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="exit" viewBox="0 0 24 24"><path d="M10 3H4v18h6M10 12h12m-5-5 5 5-5 5"/></symbol>
+</defs></svg>
+<a href="#main" class="skip">К содержимому</a>
+<aside>
+  <div class="brand"><svg aria-hidden="true"><use href="#brand"/></svg>ZATO <small>v3</small></div>
+  <nav aria-label="Консоль оператора">
+    <a href="#overview"><svg><use href="#grid"/></svg>Обзор</a>
+    <a href="#nodes"><svg><use href="#server"/></svg>Узлы</a>
+    <a href="#models"><svg><use href="#box"/></svg>Модели</a>
+    <a href="#keys"><svg><use href="#key"/></svg>Ключи</a>
+    <a href="#requests"><svg><use href="#list"/></svg>Запросы</a>
+  </nav>
+  <div class="config" hidden>
+    <span>Конфигурация</span>
+    <button id="revision" title="Открыть конфигурацию"></button>
+  </div>
+</aside>
+<main id="main">
+  <header>
+    <div class="row"><span id="connection" role="status">Подключение…</span><span id="environment"></span></div>
+    <div class="row">
+      <time id="updated"></time>
+      <button id="refresh" class="square" title="Обновить" aria-label="Обновить"><svg><use href="#reload"/></svg></button>
+      <button id="theme" class="square" title="Сменить тему" aria-label="Светлая тема">
+        <svg class="sun"><use href="#sun"/></svg><svg class="moon"><use href="#moon"/></svg>
+      </button>
+      <button id="logout" class="square" hidden title="Выйти" aria-label="Выйти"><svg><use href="#exit"/></svg></button>
+    </div>
+  </header>
+  <div class="wrap">
+    <p id="error" role="alert" hidden></p>
+    <form id="login" hidden>
+      <h1>Консоль оператора</h1>
+      <p>Для доступа к шлюзу введите секрет оператора. Он останется в памяти этой вкладки до выхода или перезагрузки.</p>
+      <label>Ключ оператора<input id="token" autocomplete="off" type="password" maxlength="128" required></label>
+      <button class="primary" type="submit">Войти</button>
+    </form>
+    <section id="workspace" hidden>
+      <div class="heading">
+        <div><h1 id="pageTitle"></h1><p id="subtitle"></p></div>
+        <button id="test" class="primary"><svg><use href="#route"/></svg>Проверить маршрут</button>
+      </div>
+      <div id="view"></div>
+    </section>
+  </div>
+</main>
+<dialog id="modal" aria-labelledby="modalTitle">
+  <div class="dialogHead">
+    <h2 id="modalTitle"></h2>
+    <button class="square" id="dismiss" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
+  </div>
+  <div id="detail"></div>
+</dialog>
+</body>
+</html>

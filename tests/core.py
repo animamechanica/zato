@@ -17,6 +17,7 @@ from mock_chat import ALIAS, BIN, MODEL, PROFILE, ROUTE, backend, bundle
 ADMIN = "/admin/v1"
 KEYS = ADMIN + "/keys"
 PREVIEW = ADMIN + "/route-preview"
+CONSOLE = ADMIN + "/console"
 MODELS = "/v1/models"
 MARKER = "private-prompt-marker"
 POLICY = {"operations": ["llm.chat"], "models": [MODEL], "providers": ["a", "b"],
@@ -139,6 +140,22 @@ def issue(admin, op, status=200, **policy):
 def access(data, admin, op, a, b):
     key = issue(admin, op)
     token = key["secret"]
+    call(data, CONSOLE, op, status=404)
+    call(admin, CONSOLE, token, status=401)
+    call(data, "/", op, status=404)
+    conn, response = request(admin, "/", "")
+    html = response.read().decode()
+    conn.close()
+    assert response.status == 200 and "Консоль оператора" in html
+    assert "data-local" not in html and "демонстрационные" not in html
+    assert "/console.js" in html and "/console.css" in html
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+    view = call(admin, CONSOLE, op)
+    assert [k["id"] for k in view["keys"]] == [key["key_id"]]
+    assert view["models"][0]["aliases"] == [ALIAS] and view["requests"] == []
+    assert view["nodes"] == call(admin, ADMIN + "/deployments", op)
+    assert all(x not in json.dumps(view) for x in (op, token, "verifier", "secret", "base_url"))
     call(data, ADMIN + "/status", op, status=404)
     call(admin, MODELS, token, status=404)
     call(admin, ADMIN + "/status", token, status=401)
@@ -296,6 +313,12 @@ def revoke(data, admin, op, key):
     conn.close()
     call(data, MODELS, token, status=401)
     call(admin, PREVIEW, op, dict(PLAN, key_id=key["key_id"]), 404)
+    view = call(admin, CONSOLE, op)
+    assert len(view["keys"]) == 1 and view["keys"][0]["id"] != key["key_id"]
+    assert view["requests"][0]["code"] == 401
+    assert sum(r["outcome"] == "incomplete" for r in view["requests"]) == 2
+    assert all(x not in json.dumps(view) for x in (MARKER, token, op, "sensitive-upstream-error"))
+    print("ok  admin-only console, scoped state, redacted request history, revoked key removed")
     print("ok  revoke during upload, revoked bearer and preview denied")
 
 

@@ -1,51 +1,25 @@
-"""Run the console against a disposable, loopback-only Chat test stand."""
+"""Run the actual admin UI against a disposable loopback test gateway."""
 
-from collections import deque
+import argparse
 from contextlib import ExitStack
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import tempfile
-import threading
-import time
 
-from core import PLAN, PREVIEW, call, chat, gateway, issue, request
-from mock_chat import ALIAS, MODEL, ROOT, ROUTE, backend
+from core import ADMIN, PLAN, PREVIEW, call, chat, connect, gateway, issue, request
+from mock_chat import ALIAS, MODEL, ROUTE, backend
 
 PROVIDERS = ("direct", "lab", "spare")
+SNAPSHOT = ADMIN + "/console"
 
 
-def result(path, offset, request_id):
-    """Match the completed request. Never expose the raw log or any key ID."""
-    until = time.monotonic() + 1
-    while time.monotonic() < until:
-        with path.open("rb") as events:
-            events.seek(offset)
-            for line in events:
-                if not line.endswith(b"\n") or not line.startswith(b"{"):
-                    continue
-                event = json.loads(line)
-                if event["request_id"] != request_id or event["event"] != "request_finished":
-                    continue
-                usage = event["usage"]
-                total = None
-                if usage["complete"]:
-                    total = usage["prompt_tokens"] + usage["completion_tokens"]
-                return {"id": request_id, "at": event["timestamp_ms"],
-                        "ms": event["duration_ms"], "code": event["http_status"],
-                        "node": event.get("deployment"), "tokens": total}
-        time.sleep(0.01)
-    raise TimeoutError("no matching completion")
-
-
-def handler(data, admin, op, path):
-    keys = [issue(admin, op, providers=list(PROVIDERS)),
-            issue(admin, op, providers=["lab"])]
-    history = deque(maxlen=30)
-    lock = threading.Lock()
-    html = (ROOT / "examples/console.html").read_bytes().replace(
-        b'<html lang="ru"', b'<html data-local lang="ru"', 1)
+def handler(data, admin, op):
+    # The browser can select either test grant, but receives no credentials.
+    keys = {"all": issue(admin, op, providers=list(PROVIDERS)),
+            "lab": issue(admin, op, providers=["lab"])}
+    names = {key["key_id"]: name for name, key in keys.items()}
 
     class Console(BaseHTTPRequestHandler):
         timeout = 8
@@ -53,13 +27,16 @@ def handler(data, admin, op, path):
         def log_message(self, *args):
             pass
 
-        def send(self, body, content_type, status=200):
+        def send(self, body, content_type="application/json", status=200):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'self'; "
+                             "frame-ancestors 'none'; object-src 'none'; "
+                             "base-uri 'none'; form-action 'none'")
             self.end_headers()
             self.wfile.write(body)
 
@@ -67,60 +44,82 @@ def handler(data, admin, op, path):
             return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
 
         def do_GET(self):
-            if self.path != "/" or not self.allowed_host():
-                return self.send(b"", "text/plain", 404)
-            self.send(html, "text/html; charset=utf-8")
+            if not self.allowed_host():
+                return self.send(b"", status=403)
+            try:
+                if self.path in ("/", "/console.css", "/console.js"):
+                    conn = connect(admin)
+                    try:
+                        conn.request("GET", self.path)
+                        response = conn.getresponse()
+                        return self.send(response.read(), response.headers["Content-Type"],
+                                         response.status)
+                    finally:
+                        conn.close()
+                if self.path != SNAPSHOT or self.headers.get("X-Zato-Console") != "1":
+                    return self.send(b"", status=404)
+                state = call(admin, SNAPSHOT, op)
+                state["stand"] = True
+                for item in state["keys"]:
+                    item["id"] = names[item["id"]]
+                state["keys"].sort(key=lambda key: key["id"])
+                self.send(json.dumps(state).encode())
+            except (AssertionError, HTTPException, OSError, ValueError, KeyError):
+                self.send(b"", status=502)
 
         def do_POST(self):
-            if (not self.allowed_host() or self.path not in ("/preview", "/run")
+            if (not self.allowed_host() or self.path not in (PREVIEW, "/run")
                     or self.headers.get("Origin") != "http://" + self.headers["Host"]
                     or self.headers.get("Content-Type") != "application/json"):
-                return self.send(b"", "text/plain", 403)
+                return self.send(b"", status=403)
             try:
                 n = int(self.headers.get("Content-Length", "0"))
-                if not 0 < n <= 256:
+                if not 0 < n <= 1024:
                     raise ValueError
                 args = json.loads(self.rfile.read(n))
-                if (not isinstance(args, dict) or set(args) != {"model", "restricted"}
+                if (not isinstance(args, dict) or set(args) != set(PLAN) | {"key_id"}
                         or args["model"] not in (MODEL, ALIAS)
-                        or type(args["restricted"]) is not bool):
+                        or args["key_id"] not in tuple(keys)
+                        or args["operation"] != PLAN["operation"]
+                        or args["profile"] != PLAN["profile"] or args["features"] != []
+                        or not isinstance(args["parameters"], dict)):
                     raise ValueError
-            except ValueError:
-                return self.send(b"", "text/plain", 400)
+                limit = args["parameters"]["max_tokens"]
+                if (type(limit) is not int or not 1 <= limit <= 1000000
+                        or args["parameters"] != {"messages": None, "max_tokens": limit}):
+                    raise ValueError
+            except (ValueError, KeyError):
+                return self.send(b"", status=400)
+            key = keys[args["key_id"]]
+            body = chat("Local test", model=args["model"], max_tokens=limit)
             try:
-                with lock:
-                    response = self.query(keys[args["restricted"]], args["model"])
+                if self.path == PREVIEW:
+                    query = dict(args, key_id=key["key_id"], input_bytes=len(json.dumps(body)))
+                    result = call(admin, PREVIEW, op, query)
+                else:
+                    conn, response = request(data, ROUTE, key["secret"], body)
+                    try:
+                        response.read()
+                        result = {"id": response.headers["X-Request-ID"], "code": response.status}
+                    finally:
+                        conn.close()
+                self.send(json.dumps(result).encode())
             except (AssertionError, HTTPException, OSError, ValueError):
-                return self.send(b"", "text/plain", 502)
-            self.send(json.dumps(response).encode(), "application/json")
-
-        def query(self, key, model):
-            # Only the test stand supplies the prompt and the two upstream URLs.
-            body = chat("Local test", model=model)
-            query = dict(PLAN, model=model, key_id=key["key_id"],
-                         input_bytes=len(json.dumps(body)),
-                         parameters={"messages": None, "max_tokens": 16})
-            plan = call(admin, PREVIEW, op, query)
-            if self.path == "/run":
-                offset = path.stat().st_size
-                conn, response = request(data, ROUTE, key["secret"], body)
-                try:
-                    response.read()
-                    row = result(path, offset, response.headers["X-Request-ID"])
-                    history.appendleft(dict(row, model=model))
-                finally:
-                    conn.close()
-            return dict(plan, history=list(history))
+                self.send(b"", status=502)
 
     return Console
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         servers = {p: stack.enter_context(backend()) for p in PROVIDERS}
-        state = stack.enter_context(gateway(root, servers))
-        http = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), handler(*state)))
+        data, admin, op, _ = stack.enter_context(gateway(root, servers))
+        http = stack.enter_context(ThreadingHTTPServer(
+            ("127.0.0.1", args.port), handler(data, admin, op)))
         print(f"http://127.0.0.1:{http.server_port}/", flush=True)
         try:
             http.serve_forever()

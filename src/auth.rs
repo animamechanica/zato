@@ -239,6 +239,32 @@ impl Store {
             .await
     }
 
+    /// Operator display only. Exclude verifiers and inactive grants in SQL.
+    pub async fn active_grants(&self, operator: String) -> Result<Vec<Value>> {
+        self.run(false, move |db, store| {
+            store.operator(db, &operator)?;
+            let mut query = db.prepare(
+                "SELECT key_id,tenant_id,policy_json,expires_at
+                 FROM api_keys JOIN tenants USING(tenant_id)
+                 WHERE enabled=1 AND revoked_at IS NULL
+                 AND (expires_at IS NULL OR expires_at>?1)
+                 ORDER BY api_keys.rowid DESC LIMIT 101",
+            )?;
+            let mut rows = query.query([now()?])?;
+            let mut grants = Vec::new();
+            while let Some(row) = rows.next()? {
+                let policy: Policy = serde_json::from_str(&row.get::<_, String>(2)?)
+                    .map_err(|_| Error::Unavailable)?;
+                grants.push(json!({
+                    "id":row.get::<_, String>(0)?, "tenant":row.get::<_, String>(1)?,
+                    "expires":row.get::<_, Option<i64>>(3)?, "policy":policy
+                }));
+            }
+            Ok(grants)
+        })
+        .await
+    }
+
     pub async fn ready(&self) -> Result<()> {
         self.run(false, |db, _| {
             db.query_row(

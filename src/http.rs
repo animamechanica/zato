@@ -266,7 +266,7 @@ impl Chat {
 
 async fn chat(State(s): State<Shared>, req: Request) -> Response {
     let id = Uuid::new_v4();
-    let mut trace = Trace::start(id, s.revision);
+    let mut trace = Trace::start(id, s.revision, s.recent.clone());
     let result = async {
         let global = s
             .global
