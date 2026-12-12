@@ -1,0 +1,424 @@
+'use strict';
+
+// A file or a pasted bootstrap result stays in this tab only.
+function secretFrom(raw) {
+  const value=raw.trim();
+  if(!value.startsWith('{'))return value;
+  try {
+    const data=JSON.parse(value);
+    return typeof data.secret==='string'?data.secret.trim():'';
+  }catch{return ''}
+}
+function loginError(message='') {
+  $('loginError').textContent=message;
+  $('loginError').hidden=!message;
+  $('token').setAttribute('aria-invalid',String(!!message));
+}
+function setVisibility(visible) {
+  $('token').type=visible?'text':'password';
+  $('reveal').setAttribute('aria-label',visible?'Скрыть ключ':'Показать ключ');
+  $('reveal').setAttribute('aria-pressed',String(visible));
+}
+$('host').textContent=location.host;
+$('reveal').onclick=()=>setVisibility($('token').type==='password');
+$('token').oninput=()=>loginError();
+$('login').onsubmit=async e=>{
+  e.preventDefault();
+  const submit=e.target.querySelector('[type=submit]');
+  if(submit.disabled)return;
+  const key=secretFrom($('token').value);
+  if(!/^op_[a-f0-9]{32}\.[a-f0-9]{64}$/.test(key)){
+    loginError('Нужен ключ оператора с префиксом op_.');
+    $('token').focus();
+    return;
+  }
+  submit.disabled=$('pickFile').disabled=true;
+  submit.setAttribute('aria-busy','true');
+  loginError();
+  token=key;
+  $('token').value='';
+  setVisibility(false);
+  await refresh(true);
+  submit.disabled=$('pickFile').disabled=false;
+  submit.removeAttribute('aria-busy');
+};
+async function readKey(file) {
+  if(!file || $('login').hidden)return;
+  try {
+    if(file.size>4096)throw new Error();
+    const key=secretFrom(await file.text());
+    if(!/^op_[a-f0-9]{32}\.[a-f0-9]{64}$/.test(key))throw new Error();
+    if($('login').hidden)return;
+    $('token').value=key;
+    $('login').requestSubmit();
+  }catch{loginError('Выберите файл ключа оператора, созданный командой bootstrap.')}
+}
+$('pickFile').onclick=()=>$('operatorFile').click();
+$('operatorFile').onchange=e=>{
+  readKey(e.target.files[0]);
+  e.target.value='';
+};
+$('pickFile').ondragover=e=>{e.preventDefault();e.currentTarget.classList.add('drag')};
+$('pickFile').ondragleave=e=>e.currentTarget.classList.remove('drag');
+$('pickFile').ondrop=e=>{
+  e.preventDefault();
+  e.currentTarget.classList.remove('drag');
+  readKey(e.dataTransfer.files[0]);
+};
+
+let toastTimeout;
+function toast(message) {
+  clearTimeout(toastTimeout);
+  $('toast').textContent=message;
+  $('toast').hidden=false;
+  toastTimeout=setTimeout(()=>{$('toast').hidden=true},3600);
+}
+function configureActions() {
+  const button=$('action');
+  button.hidden=!!snapshot.stand;
+  if(snapshot.stand)return;
+  $('test').className='secondary';
+  $('test').hidden=!snapshot.keys.length||!snapshot.models.length;
+  const action=page==='nodes'||!snapshot.models.length
+    ?['plus','Подключить узел',()=>packageForm()]
+    :page==='keys'||!snapshot.keys.length
+      ?['plus','Выдать ключ',issueKey]
+      :['chat','Открыть чат',()=>openChat()];
+  button.innerHTML=icon(action[0])+action[1];
+  button.onclick=action[2];
+}
+function detailActions(section,item) {
+  const actions={
+    models:['chat','Открыть чат',()=>openChat('',item.id)],
+    keys:['stop','Отозвать ключ',()=>withdraw(item,true)],
+    nodes:item.state==='draining'
+      ?['pulse','Вернуть в работу',()=>packageForm(snapshot.config.digest)]
+      :['stop','Вывести из работы',()=>withdraw(item,false)],
+    config:['settings','Сменить конфигурацию',()=>packageForm()]
+  };
+  if(!actions[section])return;
+  const [glyph,label,open]=actions[section];
+  const button=document.createElement('button');
+  button.type='button';
+  button.id='manage';
+  button.className=glyph==='stop'?'secondary bad':'secondary';
+  button.innerHTML=icon(glyph)+label;
+  button.onclick=open;
+  $('detail').append(button);
+}
+function stepper(id,label,value,max,min=1) {
+  return '<div class="formGroup numeric"><label for="'+id+'">'+label+'</label>'+
+    '<div class="number"><input type="number" id="'+id+'" min="'+min+'" max="'+max+'" required value="'+value+'">'+
+    '<button type="button" data-step="-1" aria-label="Уменьшить">'+icon('minus')+'</button>'+
+    '<button type="button" data-step="1" aria-label="Увеличить">'+icon('plus')+'</button></div></div>';
+}
+$('detail').onclick=e=>{
+  const button=e.target.closest('button[data-step]');
+  if(!button)return;
+  const input=button.parentElement.querySelector('input');
+  if(input.disabled)return;
+  input.stepUp(Number(button.dataset.step));
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+};
+function feedback(message,input) {
+  const el=$('feedback');
+  el.textContent=message;
+  el.hidden=!message;
+  if(input){
+    input.setAttribute('aria-invalid','true');
+    input.focus();
+  }
+  if(message)el.scrollIntoView({block:'nearest'});
+}
+function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
+  show(title,'<form id="edit" autocomplete="off">'+body+
+    '<p class="feedback" id="feedback" role="alert" hidden></p>'+
+    '<div class="footer">'+(note?'<p>'+note+'</p>':'')+
+    '<button type="button" id="cancel" class="secondary">Отмена</button>'+
+    '<button class="'+(danger?'danger':'primary')+'" id="submit" type="submit">'+submit+'</button></div></form>',glyph);
+  const edit=$('edit');
+  $('cancel').onclick=()=>$('modal').close();
+  edit.oninput=e=>{
+    e.target.removeAttribute('aria-invalid');
+    feedback('');
+  };
+  edit.onsubmit=async e=>{
+    e.preventDefault();
+    if($('dismiss').disabled)return;
+    const button=$('submit');
+    button.setAttribute('aria-busy','true');
+    const active=[...edit.elements].filter(el=>!el.disabled&&el.tagName!=='FIELDSET'&&el.id!=='abortChat');
+    $('dismiss').disabled=true;
+    feedback('');
+    try {
+      const result=handler();
+      active.forEach(el=>el.disabled=true);
+      await result;
+    } catch(error) {
+      if(!edit.isConnected)return;
+      if(error.message==='401')return logout('Ключ оператора недействителен.');
+      if(error.message==='412')return complete('Конфигурация изменилась. Проверьте её заново.');
+      feedback(({400:'Проверьте значения полей и доступные модели.',404:'Объект больше недоступен. Обновите список.'})[error.message]||
+        'Шлюз не подтвердил операцию. Обновите данные перед повтором.');
+    } finally {
+      button.removeAttribute('aria-busy');
+      active.forEach(el=>el.disabled=false);
+      $('dismiss').disabled=false;
+    }
+  };
+}
+async function complete(message) {
+  await refresh(true);
+  $('modal').close();
+  if(snapshot)toast(message);
+}
+function choices(title,name,items) {
+  return '<fieldset><legend>'+title+'</legend><div class="pickList">'+
+    items.map(([id,note],i)=>'<label><input type="checkbox" name="'+name+'" value="'+esc(id)+'"'+
+      (i===0?' checked':'')+'>'+code(id)+'<small>'+esc(note)+'</small></label>').join('')+
+    '</div></fieldset>';
+}
+function issueKey() {
+  const models=snapshot.models;
+  const providers=[...new Set(models.flatMap(m=>m.offers.map(o=>o.provider)))];
+  const nodes=p=>[...new Set(models.flatMap(m=>m.offers.filter(o=>o.provider===p).map(o=>o.node)))];
+  form('Выдать ключ','key',
+    '<label>Клиент<input autofocus required id="tenant" maxlength="128" pattern="[A-Za-z0-9._\\-]+" placeholder="Например, demo-agent" spellcheck="false">'+
+    '<small>Латинские буквы, цифры, точка, дефис и подчёркивание.</small></label>'+
+    '<div class="fields"><label>Срок действия<select id="expiry">'+
+    options([['1','24 часа'],['7','7 дней'],['30','30 дней'],['90','90 дней'],['0','Бессрочно']],'30')+'</select></label>'+
+    stepper('parallel','Одновременных запросов',1,65535)+'</div>'+
+    choices('Модели','models',models.map(m=>[m.id,m.aliases.join(', ')]))+
+    choices('Провайдеры','providers',providers.map(p=>[p,nodes(p).join(', ')]))+
+    '<label class="switchRow"><span>Резервный маршрут<small>Разрешить клиенту запрашивать другой подходящий узел при сбое.</small></span>'+
+    '<input type="checkbox" role="switch" id="fallback"></label>',
+    'Выдать ключ',async()=>{
+      const values=new FormData($('edit'));
+      const ids=values.getAll('models'), allowed=values.getAll('providers');
+      if(!ids.length||!allowed.length)return feedback('Выберите модель и провайдера.');
+      if(models.some(m=>ids.includes(m.id)&&!m.offers.some(o=>allowed.includes(o.provider))))
+        return feedback('Для каждой модели выберите хотя бы одного подходящего провайдера.');
+      const days=Number($('expiry').value);
+      const tenant=$('tenant').value;
+      const key=await api(admin+'keys',{tenant_id:tenant,expires_at:days?Math.floor(Date.now()/1000)+days*86400:null,
+        policy:{operations:['llm.chat'],models:ids,providers:allowed,private_only:true,
+          allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber}});
+      selectedKey=key.key_id;
+      savedKey(tenant,key,ids[0]);
+      refresh(true);
+    },{note:'Chat · Только частная сеть'});
+}
+function savedKey(tenant,key,model) {
+  show('Ключ выдан','<p>Сохраните ключ для '+code(tenant)+'. После закрытия окна увидеть его снова нельзя.</p>'+
+    '<label>Ключ доступа<textarea id="secret" readonly spellcheck="false"></textarea></label>'+
+    '<div class="detailAction"><button class="secondary" id="copyKey">'+icon('copy')+'Скопировать</button>'+
+    '<button class="secondary" id="saveKey">'+icon('file')+'Скачать .key</button></div>'+
+    '<div class="footer"><button id="finish" class="secondary">Готово</button>'+
+    '<button class="primary" id="tryKey">'+icon('chat')+'Открыть чат</button></div>','check');
+  $('secret').value=key.secret;
+  const copy=$('copyKey');
+  copy.onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(key.secret);
+      copy.innerHTML=icon('check')+'Скопировано';
+    }catch{
+      $('secret')?.select();
+      copy.textContent='Выделено для копирования';
+    }
+  };
+  $('saveKey').onclick=()=>{
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([key.secret+'\n'],{type:'text/plain'}));
+    link.download=tenant+'.key';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  };
+  $('finish').onclick=()=>$('modal').close();
+  $('tryKey').onclick=()=>openChat(key.secret,model);
+}
+function withdraw(item,isKey) {
+  const rev=snapshot.config.revision;
+  const label=isKey?'Отозвать ключ':'Вывести узел';
+  const last=!isKey && !snapshot.nodes.some(n=>n.id!==item.id&&n.state==='ready');
+  form(label,'stop','<div class="inset"><h3>'+esc(isKey?item.tenant:item.provider)+'</h3>'+code(item.id)+'</div>'+
+    '<p>'+(isKey?'Клиент потеряет доступ по этому ключу. Отменить отзыв нельзя.':
+      'Шлюз перестанет направлять сюда новые запросы. Текущие потоки завершатся, сервис продолжит работу.')+'</p>'+
+    (last?'<p class="warn">Других готовых узлов нет. Новые запросы будут недоступны.</p>':'')+
+    '<label>Причина<textarea autofocus id="reason" required maxlength="512" placeholder="'+
+    (isKey?'Например, плановая ротация':'Например, техническое обслуживание')+
+    '"></textarea><small>Причина попадёт в журнал аудита. Не указывайте секреты.</small></label>',
+    label,async()=>{
+      const reason=$('reason').value.trim();
+      if(!reason || new TextEncoder().encode(reason).length>512)return feedback('Укажите причину длиной до 512 байт.',$('reason'));
+      const id=encodeURIComponent(item.id);
+      if(isKey)await api(admin+'keys/'+id+'/revoke',{reason});
+      else await api(admin+'deployments/'+id+'/drain',{reason},rev);
+      await complete(isKey?'Ключ отозван':'Узел выведен из работы');
+    },{danger:true});
+}
+
+function packageForm(initial='') {
+  const {revision,digest:current}=snapshot.config;
+  form(initial?'Вернуть узлы в работу':'Узлы и маршруты','settings',
+    '<p>Выберите пакет с настройками узлов, моделей и маршрутов. Перед применением вы увидите изменения.</p>'+
+    '<label>Пакет на шлюзе<select id="package" autofocus></select></label>'+
+    '<label>SHA-256 пакета<textarea id="digest" required maxlength="66" spellcheck="false" rows="2" placeholder="Вставьте 64 символа из zato validate"></textarea>'+
+    '<small id="packageHint">Ищем пакеты в каталоге staged…</small></label>',
+    'Проверить пакет',async()=>{
+      const digest=$('digest').value.trim().toLowerCase();
+      if(!/^[a-f0-9]{64}$/.test(digest))return feedback('Введите 64 шестнадцатеричных символа.',$('digest'));
+      const validation=await api(admin+'config/validate',{digest});
+      if(!validation.valid)return feedback('Пакет не найден или не прошёл проверку. Проверьте каталог staged, сертификаты и разрешённые адреса.',$('digest'));
+      const next=await api(admin+'console/inspect',{digest});
+      reviewPackage(revision,digest,next);
+    });
+  const field=$('digest'), select=$('package'), hint=$('packageHint');
+  const items=[['','Ввести SHA-256 вручную'],[current,'Текущий · r'+revision+' · '+short(current)]];
+  select.innerHTML=options(items,initial);
+  field.value=initial;
+  select.onchange=()=>{
+    field.value=select.value;
+    field.removeAttribute('aria-invalid');
+    if(!field.value)field.focus();
+    feedback('');
+  };
+  field.oninput=()=>select.value=items.some(([id])=>id===field.value)?field.value:'';
+  api(admin+'console/packages').then(({base,staged})=>{
+    if(!select.isConnected)return;
+    if(base&&base!==current)items.push([base,'Исходный · '+short(base)]);
+    for(const id of staged)if(id!==base&&id!==current)items.push([id,'Подготовлен · '+short(id)]);
+    select.innerHTML=options(items,field.value);
+    hint.textContent=items.length>2?'Сверьте SHA-256 с результатом zato validate.':
+      'Новых пакетов нет. Поместите проверенный пакет в staged под именем его SHA-256.';
+  }).catch(()=>{hint.textContent='Список недоступен. Вставьте SHA-256 вручную.'});
+}
+function reviewPackage(revision,digest,next) {
+  const prev=snapshot.nodes;
+  const rows=next.nodes.map(n=>{
+    const before=prev.find(x=>x.id===n.id);
+    const status=!before?state('Новый','ok'):before.provider!==n.provider?state('Изменён','warn'):
+      before.state==='draining'?state('Вернётся','ok'):state('Остаётся');
+    return '<div class="detailAction">'+code(n.id+' · '+n.provider)+status+'</div>';
+  });
+  for(const n of prev.filter(x=>!next.nodes.some(y=>x.id===y.id)))
+    rows.push('<div class="detailAction">'+code(n.id)+state('Отключится','warn')+'</div>');
+  const previous=new Map(snapshot.models.flatMap(m=>m.aliases.map(a=>[a,m.id])));
+  const routes=Object.entries(next.aliases).map(([k,v])=>{
+    const old=previous.get(k);
+    previous.delete(k);
+    return '<div class="detailAction">'+code(k)+icon('arrow')+code(v)+
+      (old&&v!==old?'<small class="warn">Было · '+esc(old)+'</small>':'')+'</div>';
+  });
+  for(const k of previous.keys())routes.push('<div class="detailAction">'+code(k)+state('Удалится','warn')+'</div>');
+  const cleared=prev.filter(n=>n.state==='draining').map(n=>n.id);
+  form('Применить конфигурацию','settings',
+    '<div class="detailAction">'+state('Пакет проверен','ok')+code('r'+revision+' → '+short(digest))+'</div>'+
+    '<div class="inset"><h3>Узлы</h3>'+rows.join('')+'</div>'+
+    (routes.length?'<div class="inset"><h3>Маршруты</h3>'+routes.join('')+'</div>':'')+
+    (cleared.length?'<p class="warn">Все отключённые узлы из нового пакета снова начнут принимать запросы после проверки. Сейчас отключены '+esc(cleared.join(', '))+'.</p>':'')+
+    '<p>Пакет целиком заменит текущую конфигурацию. Открытые потоки продолжат работу на прежней ревизии.</p>',
+    'Применить',async()=>{
+      const result=await api(admin+'config/activate',{digest},revision);
+      await complete('Активна конфигурация r'+result.revision);
+    });
+}
+function openChat(key='',model='',limit,expectedKey='') {
+  const models=snapshot.models.flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
+  const endpoint='http://127.0.0.1:'+Number(snapshot.data_port)+'/v1';
+  form('Чат с моделью','chat',
+    '<label for="dataKey">Ключ доступа<span class="password">'+icon('key')+
+    '<input required id="dataKey" type="password" placeholder="zk_…" autocomplete="off">'+
+    '<button class="square" id="pickData" type="button" aria-label="Выбрать файл ключа">'+icon('file')+'</button></span>'+
+    '<small>'+(expectedKey?'Используйте ключ из проверки маршрута · '+esc(short(expectedKey)):
+      'Нужен ключ клиента. Ключ оператора не подходит.')+'</small></label>'+
+    '<input id="dataFile" type="file" hidden accept=".key,.json">'+
+    '<label>Модель<select id="chatModel">'+options(models,model)+'</select></label>'+
+    '<div class="fields"><label>Узел<select id="deployment"></select></label>'+
+    stepper('tokens','Лимит токенов',limit||96,1000000)+'</div>'+
+    '<label>Сообщение<textarea id="prompt" rows="3" placeholder="Введите сообщение для модели…" required></textarea></label>'+
+    '<section class="inset" id="response" aria-live="polite" hidden><h3 id="answerState"></h3><div class="reply" id="answer"></div><small class="help" id="usage"></small></section>',
+    'Отправить'+icon('arrow'),async()=>{
+      const bearer=secretFrom($('dataKey').value);
+      if(!/^zk_[0-9a-f]{32}\.[0-9a-f]{64}$/.test(bearer))return feedback('Укажите ключ клиента с префиксом zk_.',$('dataKey'));
+      if(expectedKey&&bearer.split('.')[0]!==expectedKey)return feedback('Для проверки выбран другой ключ.',$('dataKey'));
+      if(!$('prompt').value.trim())return feedback('Введите сообщение.',$('prompt'));
+      const headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
+      if($('deployment').value)headers['X-Zato-Deployment']=$('deployment').value;
+      const body={model:$('chatModel').value,max_tokens:$('tokens').valueAsNumber,
+        messages:[{role:'user',content:$('prompt').value}]};
+      $('response').hidden=false;
+      $('answerState').textContent='Ожидаем ответ…';
+      $('answer').textContent=$('usage').textContent='';
+      $('response').scrollIntoView({block:'nearest'});
+      const start=performance.now();
+      const controller=new AbortController();
+      const stop=$('abortChat');
+      stop.hidden=false;
+      stop.onclick=()=>controller.abort();
+      const timer=setTimeout(()=>controller.abort(),60000);
+      try {
+        const res=await fetch(endpoint+'/chat/completions',{method:'POST',headers,body:JSON.stringify(body),
+          credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
+        if(!res.ok){
+          const errors={400:'Проверьте модель и лимит токенов.',401:'Ключ недействителен или отозван.',
+            403:'Недостаточно прав у ключа.',404:'Модель недоступна с этим ключом.',
+            413:'Слишком длинное сообщение.',429:'Достигнут лимит запросов.',
+            502:'Узел вернул ошибку.',503:'Нет свободных подходящих узлов.',504:'Узел не ответил вовремя.'};
+          $('response').hidden=true;
+          feedback('HTTP '+res.status+' · '+(errors[res.status]||'Ошибка запроса.'));
+          return;
+        }
+        const data=await res.json();
+        const choice=data.choices?.[0], usage=data.usage;
+        $('answerState').textContent='Ответ · '+Math.round(performance.now()-start)+' мс';
+        $('answer').textContent=choice?.message?.content||
+          (choice?.finish_reason==='length'?'Лимит исчерпан. Увеличьте число токенов.':'Нет текста ответа.');
+        $('usage').textContent=(usage?'Вход '+usage.prompt_tokens+' · Выход '+usage.completion_tokens+' · ':'')+
+          (res.headers.get('X-Request-ID')||'');
+        $('response').scrollIntoView({block:'nearest'});
+      }catch{
+        $('response').hidden=true;
+        feedback(controller.signal.aborted?'Ожидание остановлено.':'Не удалось получить ответ от шлюза.');
+      }finally{
+        clearTimeout(timer);
+        stop.hidden=true;
+        refresh(true);
+      }
+    });
+  $('dataKey').value=key;
+  $('pickData').onclick=()=>$('dataFile').click();
+  $('dataFile').onchange=async e=>{
+    const file=e.target.files[0], input=$('dataKey');
+    e.target.value='';
+    if(!file)return;
+    try {
+      if(file.size>4096)throw new Error();
+      const secret=secretFrom(await file.text());
+      if(!secret.startsWith('zk_'))throw new Error();
+      input.value=secret;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    }catch{if(input.isConnected)feedback('Выберите файл ключа клиента.',input)}
+  };
+  const cancel=$('cancel');
+  cancel.insertAdjacentHTML('beforebegin','<button type="button" class="secondary bad" hidden id="abortChat">Остановить</button>');
+  function settings(force) {
+    const id=$('chatModel').value;
+    const offers=snapshot.models.find(m=>m.id===id||m.aliases.includes(id))?.offers||[];
+    if(force){
+      const ids=[...new Set(offers.map(o=>o.node))];
+      $('deployment').innerHTML=options([['','Автоматически'],...ids.map(n=>[n,n])]);
+    }
+    const ranges=offers.filter(o=>!$('deployment').value||o.node===$('deployment').value).map(o=>o.tokens).filter(Boolean);
+    const input=$('tokens');
+    input.min=ranges.length?Math.min(...ranges.map(r=>r[0])):1;
+    input.max=ranges.length?Math.max(...ranges.map(r=>r[1])):1000000;
+    input.value=Math.max(Number(input.min),Math.min(Number(input.max),input.valueAsNumber||96));
+  }
+  $('chatModel').onchange=()=>settings(true);
+  $('deployment').onchange=()=>settings(false);
+  settings(true);
+  $(key?'prompt':'dataKey').focus();
+}
+
+navigate();
+refresh();

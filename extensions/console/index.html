@@ -6,8 +6,9 @@
   <title>ZATO · Консоль оператора</title>
   <link rel="stylesheet" href="/console.css">
   <script defer src="/console.js"></script>
+  <script defer src="/forms.js"></script>
 </head>
-<body>
+<body class="locked">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
   <symbol id="brand" viewBox="0 0 30 30"><path fill="currentColor" stroke="none" d="M1 3H29L24 9H1ZM13 11H22L8 27H0ZM14 21H29V27H9Z"/></symbol>
   <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
@@ -23,6 +24,17 @@
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
   <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
   <symbol id="exit" viewBox="0 0 24 24"><path d="M10 3H4v18h6M10 12h12m-5-5 5 5-5 5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M7 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-7l-6 4Z"/><path d="M7 9h10M7 13h6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7ZM14 2v6h5M12 18v-7m-3 3 3-3 3 3"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><path d="M8 5V2h13v15h-3"/><rect x="3" y="7" width="12" height="15" rx="2"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></symbol>
+  <symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
 </defs></svg>
 <a href="#main" class="skip">К содержимому</a>
 <aside>
@@ -53,16 +65,54 @@
   </header>
   <div class="wrap">
     <p id="error" role="alert" hidden></p>
-    <form id="login" hidden>
-      <h1>Консоль оператора</h1>
-      <p>Для доступа к шлюзу введите секрет оператора. Он останется в памяти этой вкладки до выхода или перезагрузки.</p>
-      <label>Ключ оператора<input id="token" autocomplete="off" type="password" maxlength="128" required></label>
-      <button class="primary" type="submit">Войти</button>
+    <form id="login" hidden novalidate>
+      <div class="identity">
+        <div class="brand"><svg aria-hidden="true"><use href="#brand"/></svg>ZATO <small>v3</small></div>
+        <svg class="machine" viewBox="0 0 316 262" aria-hidden="true">
+          <defs>
+            <linearGradient id="top" x1="0" x2="0.88" y2="1"><stop stop-color="#e0ffe0"/><stop offset="1" stop-color="#72d792"/></linearGradient>
+            <linearGradient id="edge"><stop stop-color="#385844"/><stop offset=".49" stop-color="#254132"/><stop offset=".51" stop-color="#172b20"/><stop offset="1" stop-color="#41644d"/></linearGradient>
+            <path id="face" d="M68 90Q62 87 68 84L153 41Q158 38 163 41L248 84Q254 87 248 90L163 133Q158 136 153 133Z"/>
+            <g id="layer" stroke="#69947a" stroke-width="1">
+              <path fill="url(#edge)" d="M65 87v12q0 3 4 5l84 42q5 3 10 0l84-42q4-2 4-5V87"/>
+              <use href="#face" fill="#243d30"/>
+              <path d="M81 103l15 7.5m5 2.5 4 2" stroke="#9cf9ad" stroke-width="2.5"/>
+              <path d="m191 124 43-21" stroke="#659c79" stroke-width="3" stroke-dasharray="2 5"/>
+            </g>
+          </defs>
+          <path d="m-5 117 163 82 164-82M-2 212l160-80 160 80M-4 86l162 81 162-81M-4 244l162-81 162 81" stroke="#42624e" stroke-dasharray="4 5"/>
+          <g stroke="#9ed7ab" fill="#264330"><circle cx="44" cy="142" r="4"/><circle cx="273" cy="142" r="4"/><circle cx="49" cy="217" r="4"/><circle cx="265" cy="216" r="4"/></g>
+          <use href="#layer" y="65"/><use href="#layer" y="32"/><use href="#layer"/>
+          <use href="#face" fill="url(#top)" stroke="#d4ffda"/>
+          <use href="#face" transform="translate(16 9) scale(.9)" fill="none" stroke="#509764" stroke-dasharray="3 4"/>
+          <use href="#brand" width="30" height="30" transform="matrix(1.9 -.96 1.9 .96 101 87)" color="#1e4831"/>
+        </svg>
+        <span class="mono" id="host"></span>
+      </div>
+      <div class="signin">
+        <h1>Консоль оператора</h1>
+        <p>Войдите с ключом оператора ZATO.</p>
+        <label for="token">Секретный ключ</label>
+        <div class="password">
+          <svg aria-hidden="true"><use href="#key"/></svg>
+          <input id="token" autocomplete="off" type="password" maxlength="256" placeholder="op_…" required>
+          <button type="button" class="square" id="reveal" aria-label="Показать ключ"><svg><use href="#eye"/></svg></button>
+        </div>
+        <p class="feedback" id="loginError" role="alert" hidden></p>
+        <button class="primary" type="submit">Войти<svg><use href="#arrow"/></svg></button>
+        <div class="or">или</div>
+        <input hidden type="file" id="operatorFile" accept=".key,.json">
+        <button id="pickFile" type="button"><svg><use href="#file"/></svg>Выбрать файл ключа</button>
+        <p class="privacy"><svg><use href="#lock"/></svg>Ключ хранится только в памяти вкладки.</p>
+      </div>
     </form>
     <section id="workspace" hidden>
       <div class="heading">
         <div><h1 id="pageTitle"></h1><p id="subtitle"></p></div>
-        <button id="test" class="primary"><svg><use href="#route"/></svg>Проверить маршрут</button>
+        <div class="commands">
+          <button id="test" class="primary"><svg><use href="#route"/></svg>Проверить маршрут</button>
+          <button id="action" class="primary" hidden></button>
+        </div>
       </div>
       <div id="view"></div>
     </section>
@@ -70,10 +120,12 @@
 </main>
 <dialog id="modal" aria-labelledby="modalTitle">
   <div class="dialogHead">
+    <span id="formIcon" class="badge" aria-hidden="true"></span>
     <h2 id="modalTitle"></h2>
     <button class="square" id="dismiss" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
   </div>
   <div id="detail"></div>
 </dialog>
+<div id="toast" role="status" hidden></div>
 </body>
 </html>

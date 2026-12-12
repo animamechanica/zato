@@ -1,0 +1,140 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {op,admin,data,digest}=JSON.parse(fs.readFileSync(0,'utf-8'));
+
+async function run(page) {
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  page.on('request',req=>{
+    const url=new URL(req.url());
+    if(!['http:','https:'].includes(url.protocol))return;
+    if(![admin,data].includes(url.origin)||url.href.includes(op))errors.push('unexpected URL');
+    if(url.origin===data && req.headers().authorization?.includes(op))errors.push('operator on data');
+  });
+  const click=id=>page.locator('#'+id).click();
+  const shown=selector=>page.locator(selector).first().waitFor();
+  const shot=async name=>{
+    const overflow=await page.evaluate(()=>{
+      const modal=document.getElementById('modal');
+      return Math.max(document.documentElement.scrollWidth-window.innerWidth,
+        modal.open ? modal.scrollWidth-modal.clientWidth:0);
+    });
+    assert.equal(overflow,0,'horizontal overflow '+name);
+    if(process.env.ZATO_SHOTS)await page.screenshot({path:process.env.ZATO_SHOTS+'/'+name+'.png'});
+  };
+  const nav=async name=>{
+    await page.click('nav a[href="#'+name+'"]');
+    await shown('nav a[aria-current][href="#'+name+'"]');
+  };
+  page.setDefaultTimeout(5000);
+  await page.goto(admin);
+  await shown('#login');
+  await shot('signin');
+  await page.fill('#token','op_'+'0'.repeat(32)+'.'+'1'.repeat(64));
+  await page.click('#login .primary');
+  await shown('#loginError');
+  assert(!await page.locator('#workspace').isVisible());
+  await page.setInputFiles('#operatorFile',{name:'operator.key',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({secret:op}))});
+  await shown('#workspace');
+  assert.equal(await page.innerText('#environment'),'Admin API');
+  await shot('home');
+  await click('action');
+  await shown('#tenant');
+  await shot('issue');
+  await page.fill('#tenant','browser-client');
+  await page.selectOption('#expiry','7');
+  await page.click('[data-step="1"]');
+  assert.equal(await page.inputValue('#parallel'),'2');
+  await page.uncheck('[name=models]');
+  await click('submit');
+  await shown('#feedback');
+  await page.check('[name=models]');
+  await click('submit');
+  await shown('#secret');
+  assert.match(await page.inputValue('#secret'),/^zk_/);
+  const download=page.waitForEvent('download');
+  await click('saveKey');
+  const file=await download;
+  assert.equal(file.suggestedFilename(),'browser-client.key');
+  await click('tryKey');
+  await shown('#prompt');
+  assert.equal(await page.locator('#secret').count(),0);
+  await page.fill('#prompt','browser-fixture');
+  await page.selectOption('#deployment','a-01');
+  await shot('chat');
+  await click('submit');
+  await shown('#answer:not(:empty)');
+  assert.equal(await page.innerText('#answer'),'ok');
+  await page.keyboard.press('Escape');
+  await shown('tr[data-section=requests]');
+  await click('test');
+  await shown('#plan .ok');
+  assert.equal(await page.locator('#run').count(),0);
+  await shot('preview');
+  await click('toChat');
+  await page.setInputFiles('#dataFile',await file.path());
+  await page.waitForFunction(()=>document.getElementById('dataKey').value.startsWith('zk_'));
+  await page.keyboard.press('Escape');
+  await nav('keys');
+  await page.locator('tbody .more').first().click();
+  await click('manage');
+  await page.fill('#reason','Тест ротации');
+  await shot('revoke');
+  await click('submit');
+  await shown('#view .empty');
+  await nav('nodes');
+  await page.locator('tbody .more').first().click();
+  await click('manage');
+  await shown('#edit p.warn');
+  await page.fill('#reason','Проверка');
+  await click('submit');
+  await shown('tbody .warn');
+  await page.locator('tbody .more').first().click();
+  await click('manage');
+  await click('submit');
+  await shown('#edit .inset');
+  await shot('reactivate');
+  await click('submit');
+  await page.getByText('Активна конфигурация',{exact:false}).waitFor();
+  await click('action');
+  await page.fill('#digest','0'.repeat(64));
+  await click('submit');
+  await shown('#feedback');
+  await page.selectOption('#package',digest);
+  assert.equal(await page.inputValue('#digest'),digest);
+  await click('submit');
+  await page.getByText('Новый',{exact:true}).waitFor();
+  await shot('config');
+  await click('submit');
+  await page.locator('tr[data-section=nodes]').nth(1).waitFor();
+  await click('theme');
+  await nav('keys');
+  await click('action');
+  await shot('light');
+  for(const width of [320,375,430,690,760,1024]){
+    await page.setViewportSize({width,height:780});
+    await shot('issue-'+width);
+  }
+  await page.keyboard.press('Escape');
+  await click('logout');
+  await shown('#login');
+  assert.equal(await page.inputValue('#token'),'');
+  assert.equal(await page.locator('#detail textarea').count(),0);
+  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  await page.reload();
+  await shown('#login');
+  await page.fill('#token',op);
+  await page.click('#login .primary');
+  await shown('#workspace');
+  assert.deepEqual(errors,[]);
+  console.log('PASS sign-in, scope, download, Chat, preview, revoke, drain, resume, stage, 2 themes, 7 widths, logout');
+}
+
+(async()=>{
+  const browser=await chromium.launch();
+  try {
+    await run(await browser.newPage({viewport:{width:1366,height:800}}));
+  } finally {await browser.close()}
+})().catch(err=>{console.error(err.message);process.exitCode=1});

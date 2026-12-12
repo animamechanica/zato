@@ -16,10 +16,11 @@ const nodeState = n => state(states[n.state]||'Неизвестно',n.state==='
 const outcome = r => state(r.code ?? 'Обрыв',r.outcome==='ok'?'ok':r.code===200?'warn':'bad');
 const keyCount = () => snapshot.keys.length+(snapshot.more_keys?'+':'');
 let snapshot, token='', refreshing=false, page='overview', generation=0, planSequence=0;
-let query='', filter='', selectedModel='', selectedKey='', lastLimit=16;
+let query='', filter='', selectedModel='', selectedKey='', lastLimit;
 
-async function api(url, body) {
+async function api(url, body, revision) {
   const headers={'X-Zato-Console':'1'};
+  if(revision!==undefined) headers['If-Match']='"'+revision+'"';
   if(token) headers.Authorization='Bearer '+token;
   if(body) headers['Content-Type']='application/json';
   const response=await fetch(url,{headers,method:body?'POST':'GET',
@@ -39,7 +40,9 @@ function notice(message='') {
 }
 function logout(message='') {
   token=''; snapshot=null; generation++;
+  document.body.classList.add('locked');
   selectedKey=selectedModel=filter=query='';
+  lastLimit=undefined;
   $('modal').close();
   $('view').replaceChildren(); $('detail').replaceChildren();
   $('environment').textContent=$('updated').textContent=$('revision').textContent='';
@@ -47,12 +50,16 @@ function logout(message='') {
   $('login').hidden=false;
   $('token').value='';
   connection('Вход');
-  notice(message);
+  notice();
+  $('toast').hidden=true;
+  loginError(message);
+  setVisibility(false);
   $('token').focus();
 }
 
 async function refresh(force=false) {
-  if(refreshing) return;
+  if(refreshing&&!force) return;
+  if(refreshing) generation++;
   refreshing=true;
   const version=generation;
   $('refresh').disabled=true;
@@ -61,6 +68,7 @@ async function refresh(force=false) {
     if(version!==generation) return;
     const changed=!snapshot||JSON.stringify(next)!==JSON.stringify(snapshot);
     snapshot=next;
+    document.body.classList.remove('locked');
     connection('В сети','ok');
     $('environment').textContent=next.stand?'Локальный стенд':'Admin API';
     $('updated').textContent='Обновлено в '+time(Date.now());
@@ -74,12 +82,15 @@ async function refresh(force=false) {
   } catch(e) {
     if(version!==generation) return;
     if(e.message==='401') return logout(token?'Ключ оператора недействителен.':'');
+    if(!snapshot)return logout('Шлюз не отвечает. Повторите вход.');
     connection('Нет связи','bad');
     $('test').disabled=true;
     notice('Не удалось обновить данные шлюза. Повторите подключение.');
   } finally {
-    refreshing=false;
-    $('refresh').disabled=false;
+    if(version===generation || !snapshot){
+      refreshing=false;
+      $('refresh').disabled=false;
+    }
   }
 }
 
@@ -147,6 +158,7 @@ function options(items,selected) {
 }
 function render() {
   if(!snapshot)return;
+  configureActions();
   const sub={
     overview:snapshot.stand?'Тестовый шлюз работает локально. Ответы моделей имитируются.':'Состояние узлов и активной конфигурации',
     models:'Опубликованные модели Chat и их псевдонимы',
@@ -175,10 +187,15 @@ function render() {
   } else $('view').innerHTML=table(page);
 }
 
-function show(title,html) {
+function show(title,html,glyph='list') {
+  planSequence++;
+  $('formIcon').innerHTML=icon(glyph);
   $('modalTitle').textContent=title;
   $('detail').innerHTML=html;
   if(!$('modal').open)$('modal').showModal();
+  $('modal').scrollTop=0;
+  const first=$('detail').querySelector('[autofocus]');
+  (first||$('dismiss')).focus({preventScroll:true});
 }
 function details(label,fields) {
   const entries=fields.map(([name,value])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value)+'</dd></div>');
@@ -188,6 +205,7 @@ function inspect(section,v) {
   if(section==='nodes'){
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
     details(v.id,[['Провайдер',v.provider],['Статус',states[v.state]],['Группа',v.capacity_group],
+      ['Проверка',v.probe_age==null?'Нет данных':v.probe_age+' с назад'],
       ['В работе',v.inflight],['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
@@ -204,12 +222,13 @@ function inspect(section,v) {
       ['Задержка',v.ms+' мс'],['Входные токены',v.usage.prompt_tokens],
       ['Выходные токены',v.usage.completion_tokens],['Конфигурация','r'+v.revision]]);
   }
+  if(!snapshot.stand)detailActions(section,v);
 }
 
 function navigate() {
   const hash=location.hash.slice(1);
   page=Object.hasOwn(titles,hash)?hash:'overview';
-  $('modal').close();
+  if(!$('dismiss').disabled)$('modal').close();
   render();
   window.scrollTo(0,0);
 }
@@ -217,15 +236,11 @@ $('view').onclick=e=>{
   const tr=e.target.closest('tr[data-section]');
   if(tr) inspect(tr.dataset.section,snapshot[tr.dataset.section][Number(tr.dataset.index)]);
 };
-$('revision').onclick=()=>details('Конфигурация',[
-  ['Ревизия','r'+snapshot.config.revision],['SHA-256',snapshot.config.digest]]);
-$('refresh').onclick=()=>refresh(true);
-$('login').onsubmit=e=>{
-  e.preventDefault();
-  token=$('token').value.trim();
-  $('token').value='';
-  refresh(true);
+$('revision').onclick=()=>{
+  details('Конфигурация',[['Ревизия','r'+snapshot.config.revision],['SHA-256',snapshot.config.digest]]);
+  if(!snapshot.stand)detailActions('config',snapshot.config);
 };
+$('refresh').onclick=()=>refresh(true);
 $('logout').onclick=()=>logout();
 $('theme').onclick=()=>{
   const root=document.documentElement;
@@ -236,15 +251,18 @@ $('theme').onclick=()=>{
   requestAnimationFrame(()=>root.classList.remove('swapping'));
 };
 $('dismiss').onclick=()=>$('modal').close();
-$('modal').onclose=()=>{planSequence++};
+$('modal').oncancel=e=>{if($('dismiss').disabled)e.preventDefault()};
+$('modal').onclose=()=>{
+  if($('modal').open)return;
+  planSequence++;
+  $('detail').replaceChildren();
+};
 $('modal').onclick=e=>{
-  if(e.target!==$('modal'))return;
+  if(e.target!==$('modal') || $('dismiss').disabled || $('secret'))return;
   const box=e.target.getBoundingClientRect();
   if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)$('modal').close();
 };
 window.addEventListener('hashchange',navigate);
-navigate();
-refresh();
 setInterval(()=>{
   if(!document.hidden && snapshot && !$('modal').open) refresh();
 },10000);
@@ -252,18 +270,21 @@ setInterval(()=>{
 function testRoute() {
   const keys=snapshot.keys.map(k=>[k.id,keyName(k)]);
   const models=snapshot.models.flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
+  lastLimit??=Math.min(96,snapshot.models[0].offers[0]?.tokens?.[1]||16);
   show('Проверка маршрута',
     '<label>Модель<select id="model">'+options(models,selectedModel)+'</select></label>'+
     '<div class="fields"><label>Ключ доступа<select id="grant">'+options(keys,selectedKey)+'</select></label>'+
-    '<label>Лимит токенов<input id="limit" type="number" min="1" max="1000000" required value="'+lastLimit+'"></label></div>'+
+    stepper('limit','Лимит токенов',lastLimit,1000000)+'</div>'+
     '<div role="status" id="plan"></div><div class="actions"><p id="result">Предпросмотр не отправляет запрос модели.</p>'+
-    (snapshot.stand?'<button class="primary" id="run" disabled>Отправить тест</button>':'')+'</div>');
+    (snapshot.stand?'<button class="primary" id="run" disabled>Отправить тест</button>':
+      '<button class="secondary" id="toChat" disabled>'+icon('chat')+'Открыть чат</button>')+'</div>','route');
   const run=$('run'), plan=$('plan'), result=$('result');
   const controls=[$('model'),$('grant'),$('limit')];
   let payload;
   async function preview() {
     const sequence=++planSequence;
     if(run)run.disabled=true;
+    if($('toChat'))$('toChat').disabled=true;
     if(!$('limit').checkValidity()){
       plan.textContent='Укажите целое число от 1 до 1 000 000.';
       return;
@@ -292,6 +313,7 @@ function testRoute() {
       plan.innerHTML='<h3>Решение шлюза</h3>'+rows.join('');
       if(!data.selected)result.textContent='Нет подходящих узлов.';
       if(run)run.disabled=!data.selected;
+      if($('toChat'))$('toChat').disabled=!data.selected;
     } catch(e) {
       if(sequence!==planSequence)return;
       plan.textContent=e.message==='404'?'Модель или ключ недоступны.':'Не удалось проверить маршрут.';
@@ -299,6 +321,7 @@ function testRoute() {
     }
   }
   for(const control of controls)control.oninput=preview;
+  if($('toChat'))$('toChat').onclick=()=>openChat('',selectedModel,lastLimit,selectedKey);
   if(run)run.onclick=async()=>{
     run.disabled=true;
     controls.forEach(el=>el.disabled=true);

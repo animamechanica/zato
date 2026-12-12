@@ -28,12 +28,22 @@ pub fn router(s: Runtime) -> Router {
         .route("/admin/v1/config/activate", post(activate))
         .route("/admin/v1/deployments/{id}/drain", post(drain))
         .route("/admin/v1/console/inspect", post(inspect))
+        .route("/admin/v1/console/packages", get(packages))
         .route("/admin/v1/console", get(console))
         .route("/admin/v1/deployments", get(deployments))
         .route("/admin/v1/keys", post(issue))
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
         .route("/admin/v1/route-preview", post(preview))
         .route_layer(middleware::from_fn_with_state(s.clone(), operator))
+        .route(
+            "/forms.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../extensions/console/forms.js"),
+                )
+            }),
+        )
         .route(
             "/",
             get(|| async {
@@ -94,8 +104,14 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
             let mut offers = Vec::new();
             for d in r.deployments.iter().filter(|d| d.enabled) {
                 for o in d.offerings.iter().filter(|o| o.approved && o.model == m.id) {
-                    offers.push(json!({"id":o.id,"node":d.id,"provider":d.provider,
-                    "features":o.features,"limit":o.limits.max_inflight}));
+                    let tokens = match o.domains.get("max_tokens") {
+                        Some(zato::registry::Domain::Range { min, max }) => Some([min, max]),
+                        _ => None,
+                    };
+                    offers.push(
+                        json!({"id":o.id,"node":d.id,"provider":d.provider,"tokens":tokens,
+                    "features":o.features,"limit":o.limits.max_inflight}),
+                    );
                 }
             }
             let aliases: Vec<_> = r
@@ -150,6 +166,35 @@ async fn validate(State(app): State<Runtime>, req: Request) -> Result<Json<Value
         vec!["package_missing_or_invalid"]
     };
     Ok(Json(json!({"digest":digest,"valid":valid,"errors":errors})))
+}
+
+// A directory name is only a suggestion. Both preview and activation still
+// load the complete package, verify its digest and check the transport policy.
+async fn packages(State(app): State<Runtime>) -> Result<Json<Value>, Fault> {
+    tokio::task::spawn_blocking(move || {
+        let base = zato::registry::Bundle::load(&app.root, false)
+            .ok()
+            .map(|b| b.digest);
+        let dir = app.root.join("staged");
+        let mut candidates = Vec::new();
+        if !dir.is_symlink()
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            for entry in entries.flatten() {
+                let id = entry.file_name().to_string_lossy().into_owned();
+                if digest_id(&id) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    candidates.push(id);
+                    if candidates.len() == 100 {
+                        break;
+                    }
+                }
+            }
+        }
+        candidates.sort_unstable();
+        Json(json!({"base":base,"staged":candidates}))
+    })
+    .await
+    .map_err(|_| crate::http::UNAVAILABLE)
 }
 
 async fn inspect(State(app): State<Runtime>, req: Request) -> Result<Json<Value>, Fault> {

@@ -1,6 +1,7 @@
 /.DS_Store
 .DS_Store
 /target/
+/local-state/
 /todo-legacy/
 .env
 *.key
