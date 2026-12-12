@@ -2,7 +2,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io::Write,
     sync::{
         Arc, LazyLock, Mutex,
@@ -95,6 +95,68 @@ impl Usage {
                     .is_none_or(|v| v.as_u64() == prompt_tokens),
             ..Default::default()
         }
+    }
+
+    fn audio_duration(&mut self, value: &Value) -> Option<f64> {
+        let seconds = value.as_f64().filter(|s| (0.0..=86400.0).contains(s))?;
+        self.service.insert("audio_seconds", seconds.into());
+        Some(seconds)
+    }
+
+    fn audio_timing(&mut self, timings: &Value, name: &'static str) {
+        if let Some(ms) = timings[name]
+            .as_f64()
+            .filter(|ms| (0.0..=120_000.0).contains(ms))
+        {
+            self.service.insert(name, ms.into());
+        }
+    }
+
+    pub fn from_speaker(body: &Value, timings: &Value) -> Self {
+        let mut usage = Self::default();
+        usage.audio_timing(timings, "normalize_ms");
+        usage.audio_timing(timings, "embedding_ms");
+        let duration = usage.audio_duration(&body["usage"]["audio_seconds"]);
+        let quality = &body["quality"];
+        for name in ["speech_ratio", "overlap_ratio", "noise_ratio"] {
+            if let Some(n) = quality[name].as_f64().filter(|n| (0.0..=1.0).contains(n)) {
+                usage.service.insert(name, n.into());
+            }
+        }
+        if let Some(ms) = quality["clean_duration_ms"].as_u64()
+            && ms as f64 <= (duration.unwrap_or(86400.0) * 1000.0).round()
+        {
+            usage.service.insert("clean_duration_ms", ms.into());
+        }
+        if let Some(single) = quality["single_speaker"].as_bool() {
+            usage
+                .service
+                .insert("single_speaker", u8::from(single).into());
+        }
+        usage
+    }
+
+    pub fn from_transcription(body: &Value, diarized: bool) -> Self {
+        let mut usage = Self::default();
+        usage.audio_duration(&body["duration"]);
+        for name in ["normalize_ms", "vad_ms", "decode_ms"] {
+            usage.audio_timing(&body["timings"], name);
+        }
+        // Labels are local to a single validated recording. Retain only counts.
+        if diarized && let Some(segments) = body["segments"].as_array() {
+            usage.audio_timing(&body["timings"], "diarization_ms");
+            let speakers: BTreeSet<_> = segments
+                .iter()
+                .filter_map(|s| s["speaker"].as_str())
+                .collect();
+            usage
+                .service
+                .insert("diarized_segments", segments.len().into());
+            usage
+                .service
+                .insert("diarized_speakers", speakers.len().into());
+        }
+        usage
     }
 
     fn generated(
@@ -529,6 +591,17 @@ impl Trace {
             "timings"
         } else if self.usage.service.contains_key("tts_characters") {
             "gateway"
+        } else if self.usage.service.contains_key("diarized_segments") {
+            if self
+                .usage
+                .service
+                .keys()
+                .any(|k| !k.starts_with("diarized_"))
+            {
+                "mixed"
+            } else {
+                "gateway"
+            }
         } else if self.usage.prompt_tokens.is_some()
             || self.usage.completion_tokens.is_some()
             || !self.usage.service.is_empty()
@@ -586,6 +659,43 @@ mod tests {
         assert_eq!(rows[0]["tenant"], "demo");
         assert_eq!(rows[49]["id"], 2);
         assert!(!json!(rows).to_string().contains("hidden"));
+    }
+
+    #[test]
+    fn speech_metrics_reject_invalid_measurements_and_keep_observed_zeroes() {
+        let speaker = Usage::from_speaker(
+            &json!({
+                "usage": {"audio_seconds":0.5},
+                "quality": {"speech_ratio":-0.1, "overlap_ratio":1.1, "clean_duration_ms":501,
+                            "single_speaker":1, "noise_ratio":"1", "extra":1}
+            }),
+            &json!({"normalize_ms":-1, "embedding_ms":120001, "decode_ms":10}),
+        );
+        assert_eq!(json!(speaker.service), json!({"audio_seconds":0.5}));
+        let speaker = Usage::from_speaker(
+            &json!({
+                "usage": {"audio_seconds":1e300},
+                "quality": {"noise_ratio":0.0, "single_speaker":true}
+            }),
+            &Value::Null,
+        );
+        assert_eq!(
+            json!(speaker.service),
+            json!({"noise_ratio":0.0,"single_speaker":1})
+        );
+        let body = json!({"duration":-1, "segments":[], "timings":{
+            "normalize_ms":1e300, "vad_ms":true, "decode_ms":"42", "diarization_ms":-1, "embedding_ms":1
+        }});
+        assert!(Usage::from_transcription(&body, false).service.is_empty());
+        assert_eq!(
+            json!(Usage::from_transcription(&body, true).service),
+            json!({"diarized_segments":0,"diarized_speakers":0})
+        );
+        let body = json!({"timings":{"decode_ms":120000,"vad_ms":0,"diarization_ms":42}});
+        assert_eq!(
+            json!(Usage::from_transcription(&body, false).service),
+            json!({"decode_ms":120000.0,"vad_ms":0.0})
+        );
     }
 
     #[test]

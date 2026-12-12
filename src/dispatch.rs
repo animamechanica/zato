@@ -228,22 +228,17 @@ pub async fn send(
             }
             Payload::Multipart(_) if o.operation == SPEAKER => {
                 let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
-                body = text::speaker(&mut body, model, o, fingerprint.ok_or(UPSTREAM)?)?;
-                Usage::default()
+                let clean = text::speaker(&mut body, model, o, fingerprint.ok_or(UPSTREAM)?)?;
+                let usage = Usage::from_speaker(&clean, &body["timings"]);
+                body = clean;
+                usage
             }
             Payload::Responses(r) => {
                 outcome = text::terminal(&body, &r.model).ok_or(UPSTREAM)?.outcome();
                 Usage::response_body(&body)
             }
             Payload::Multipart(_) if crate::upload::transcription(&body, q.diarized()) => {
-                let mut usage = Usage::default();
-                if let Some(seconds) = body["duration"]
-                    .as_f64()
-                    .filter(|s| (0.0..=86400.0).contains(s))
-                {
-                    usage.service.insert("audio_seconds", seconds.into());
-                }
-                usage
+                Usage::from_transcription(&body, q.diarized())
             }
             Payload::Chat(_)
                 if body["object"] == "chat.completion"

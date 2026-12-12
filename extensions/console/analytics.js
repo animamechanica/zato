@@ -12,6 +12,13 @@ const serviceMetrics={
   questions:'Вопросы',options:'Варианты ответа',state_tokens:'Токены контекста',
   units_charged:'Единицы Decisions',state_truncated:'Контекст усечён',
   tts_characters:'Символы синтеза',audio_seconds:'Длительность записи, с',
+  clean_duration_ms:'Чистая речь, мс',speech_ratio:'Доля речи в записи',
+  overlap_ratio:'Доля речи с наложением голосов',noise_ratio:'Доля шума',
+  single_speaker:'Один говорящий (0 или 1)',diarized_segments:'Размеченные реплики',
+  diarized_speakers:'Говорящих в записи',
+  normalize_ms:'Подготовка аудио, мс',vad_ms:'Поиск участков речи, мс',
+  decode_ms:'Распознавание, мс',diarization_ms:'Разделение по голосам, мс',
+  embedding_ms:'Вычисление вектора голоса, мс',
   tts_qwen:'Синтез Qwen',tts_espeech:'Синтез ESpeech'
 };
 const metricNames={
