@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use zato::{
     auth,
-    registry::{Binding, CHAT, CHAT_PROFILE},
+    registry::{Binding, CHAT, CHAT_PROFILE, EMBED, RESPONSES},
     selection::{self, Controls},
     usage::Trace,
 };
@@ -35,6 +35,20 @@ pub fn supported(b: &Binding) -> bool {
             "/v1/chat/completions",
             CHAT,
             CHAT_PROFILE,
+            "json",
+            "json-or-sse"
+        ) | (
+            "POST",
+            "/v1/embeddings",
+            EMBED,
+            "openai.embeddings.v1",
+            "json",
+            "json"
+        ) | (
+            "POST",
+            "/v1/responses",
+            RESPONSES,
+            "openai.responses.stateless.v1",
             "json",
             "json-or-sse"
         ) | (
@@ -67,6 +81,8 @@ pub fn router(s: crate::server::Runtime, origin: String) -> Router {
         .route("/v1/models", get(models))
         .route("/v1/realtime", get(inference))
         .route("/v1/chat/completions", post(inference))
+        .route("/v1/embeddings", post(inference))
+        .route("/v1/responses", post(inference))
         .route("/v1/audio/transcriptions", post(inference))
         .route("/v1/audio/speech", post(inference))
         .layer(axum::middleware::from_fn_with_state(origin, console_origin))
@@ -94,13 +110,13 @@ async fn console_origin(
     h.insert("access-control-allow-methods", "GET, POST".parse().unwrap());
     h.insert(
         "access-control-allow-headers",
-        "Authorization, Content-Type, X-Zato-Deployment, X-Zato-Policy"
+        "Authorization, Content-Type, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
             .parse()
             .unwrap(),
     );
     h.insert(
         "access-control-expose-headers",
-        "X-Request-ID".parse().unwrap(),
+        "X-Request-ID, X-Zato-Output-Fingerprint".parse().unwrap(),
     );
     res
 }
@@ -127,6 +143,7 @@ impl From<auth::Error> for Fault {
             auth::Error::Denied => Fault(401, "invalid_key"),
             auth::Error::UnknownKey => Fault(404, "key_not_found"),
             auth::Error::Unavailable => Fault(503, "control_unavailable"),
+            auth::Error::SpaceConflict => Fault(409, "embedding_space_conflict"),
             auth::Error::Conflict => Fault(412, "revision_conflict"),
             _ => INVALID,
         }
@@ -135,6 +152,7 @@ impl From<auth::Error> for Fault {
 
 pub fn policy_error(e: &str) -> Fault {
     match e {
+        "fingerprint_mismatch" => Fault(400, "fingerprint_mismatch"),
         "model_not_found" => Fault(404, "model_not_found"),
         "operation_forbidden" | "fallback_policy_forbidden" => Fault(403, "operation_forbidden"),
         _ => INVALID,
@@ -220,7 +238,16 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
             .map(|(a, _)| a);
         let data: Vec<_> = aliases
             .chain(visible.iter().copied())
-            .map(|id| json!({"id":id,"object":"model","created":0,"owned_by":"zato"}))
+            .map(|id| {
+                let mut row = json!({"id":id,"object":"model","created":0,"owned_by":"zato"});
+                let model = r.model(r.aliases.get(id).unwrap_or(id));
+                if p.operations.iter().any(|op| op == EMBED)
+                    && let Some(m) = model.filter(|m| m.operations.iter().any(|op| op == EMBED))
+                {
+                    row["output_fingerprint"] = json!(m.output_fingerprint);
+                }
+                row
+            })
             .collect();
         Ok(Json(json!({"object":"list","data":data})).into_response())
     }
@@ -273,19 +300,26 @@ struct StreamOptions {
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Message {
+pub struct Message {
     role: String,
     content: String,
 }
 
+impl Message {
+    pub fn valid_role(&self) -> bool {
+        matches!(
+            self.role.as_str(),
+            "user" | "system" | "assistant" | "developer"
+        )
+    }
+}
+
 pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request, Fault> {
-    if h.keys().any(|k| {
-        k.as_str().starts_with("x-zato-")
-            && !(route.request == "multipart" && k.as_str() == "x-zato-model")
-            && !matches!(
-                k.as_str(),
-                "x-zato-provider" | "x-zato-deployment" | "x-zato-policy"
-            )
+    if h.keys().any(|k| match k.as_str() {
+        "x-zato-provider" | "x-zato-deployment" | "x-zato-policy" => false,
+        "x-zato-output-fingerprint" => route.operation != EMBED,
+        "x-zato-model" => route.request != "multipart",
+        name => name.starts_with("x-zato-"),
     }) {
         return Err(INVALID);
     }
@@ -306,6 +340,7 @@ pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request
     Ok(selection::Request {
         operation: route.operation.clone(),
         profile: route.profile.clone(),
+        fingerprint: single(h, "x-zato-output-fingerprint")?.map(str::to_owned),
         provider_pin: pin("x-zato-provider")?,
         deployment_pin: pin("x-zato-deployment")?,
         private_only: match single(h, "x-zato-policy")? {
@@ -322,12 +357,7 @@ impl Chat {
         if self.model.is_empty()
             || self.model.len() > 256
             || self.messages.is_empty()
-            || self.messages.iter().any(|m| {
-                !matches!(
-                    m.role.as_str(),
-                    "user" | "system" | "assistant" | "developer"
-                )
-            })
+            || self.messages.iter().any(|m| !m.valid_role())
             || self.max_tokens == Some(0)
             || self.temperature.is_some_and(|t| !(0.0..=2.0).contains(&t))
             || self.stream_options.is_some() && self.stream != Some(true)
@@ -386,6 +416,8 @@ async fn inference(State(s): State<Shared>, req: Request) -> Response {
             q.input_bytes = n as i64;
             chat.validate(&mut q)?;
             dispatch::Payload::Chat(chat)
+        } else if matches!(route.operation.as_str(), EMBED | RESPONSES) {
+            crate::text::parse(req, &mut q).await?
         } else {
             crate::upload::parse(req, &mut q).await?
         };
@@ -397,12 +429,18 @@ async fn inference(State(s): State<Shared>, req: Request) -> Response {
         Ok((dispatch::Reply::Switch(upgrade), global, key)) => {
             Ok(upgrade.launch(trace, global, key))
         }
-        Ok((dispatch::Reply::Json(value), _global, _key)) => {
+        Ok((dispatch::Reply::Json(value, fingerprint), _global, _key)) => {
             trace.finish(200, "ok");
-            Ok(Json(value).into_response())
+            let mut response = Json(value).into_response();
+            if let Some(fp) = fingerprint {
+                response
+                    .headers_mut()
+                    .insert("x-zato-output-fingerprint", fp);
+            }
+            Ok(response)
         }
-        Ok((dispatch::Reply::Stream(upstream, offer, mime), global, key)) => Ok(
-            crate::stream::relay(upstream, trace, (global, key, offer), mime),
+        Ok((dispatch::Reply::Stream(upstream, offer, kind), global, key)) => Ok(
+            crate::stream::relay(upstream, trace, (global, key, offer), kind),
         ),
         Err(e) => {
             let e: Fault = e;

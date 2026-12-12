@@ -2,6 +2,7 @@
 //! Callers never hold a connection during network I/O. There is no positive
 //! credential cache: an unavailable store fails closed immediately.
 mod backup;
+mod spaces;
 
 use crate::{hex, registry::Bundle, selection::Policy};
 use hmac_sha256::HMAC;
@@ -19,6 +20,7 @@ use tokio::sync::Semaphore;
 #[derive(Debug, PartialEq)]
 pub enum Error {
     Conflict,
+    SpaceConflict,
     Invalid,
     UnknownKey,
     Denied,
@@ -34,6 +36,7 @@ impl From<rusqlite::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::SpaceConflict => "embedding space changed",
             Self::Conflict => "configuration changed",
             Self::Invalid => "invalid input",
             Self::UnknownKey => "unknown or inactive key",
@@ -221,6 +224,7 @@ impl Store {
     pub fn startup(&self, bundle: &Bundle) -> Result<i64> {
         let mut db = self.open(false)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        spaces::check(&tx, bundle)?;
         let previous = tx
             .query_row(
                 "SELECT activation FROM active_config JOIN config_revisions
@@ -265,6 +269,7 @@ impl Store {
         self.run(true, move |db, s| {
             let actor = s.operator(db, &operator)?;
             let stamp = now()?;
+            spaces::check(db, &bundle)?;
             let (action, details) = match drain {
                 Some((id, reason)) => (
                     "deployment.drain",

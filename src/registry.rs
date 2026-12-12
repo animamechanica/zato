@@ -11,6 +11,8 @@ use std::{
     sync::LazyLock,
 };
 
+pub const EMBED: &str = "text.embed";
+pub const RESPONSES: &str = "llm.responses";
 pub const CHAT: &str = "llm.chat";
 pub const CHAT_PROFILE: &str = "openai.chat.v1";
 
@@ -97,6 +99,17 @@ pub struct Offer {
     pub output_fingerprint: Option<String>,
     pub limits: Limits,
     pub approved: bool,
+}
+
+impl Offer {
+    pub fn dimensions(&self) -> Option<usize> {
+        match self.domains.get("dimensions")? {
+            Domain::Range { min, max } if min == max && (1..=16384).contains(min) => {
+                Some(*min as usize)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -291,6 +304,16 @@ impl Bundle {
                 return Err("invalid or indirect alias".into());
             }
         }
+        let mut widths = BTreeMap::new();
+        for m in &r.models {
+            if m.operations.iter().any(|op| op == EMBED)
+                && m.output_fingerprint.as_deref().is_none_or(|f| {
+                    f.is_empty() || f.len() > 256 || !f.bytes().all(|b| b.is_ascii_graphic())
+                })
+            {
+                return Err("invalid embedding fingerprint".into());
+            }
+        }
         for p in &r.providers {
             if p.data_policy == "external" && p.processing_chain_private {
                 return Err("external provider claims private chain".into());
@@ -338,6 +361,17 @@ impl Bundle {
                     || m.output_fingerprint != o.output_fingerprint
                 {
                     return Err(format!("{}: operation or fingerprint mismatch", o.id));
+                }
+                if o.operation == EMBED && !r.fixture_only {
+                    let width = o
+                        .dimensions()
+                        .ok_or("expected fixed embedding dimensions")?;
+                    if widths
+                        .insert(&m.output_fingerprint, width)
+                        .is_some_and(|prev| prev != width)
+                    {
+                        return Err("inconsistent embedding dimensions".into());
+                    }
                 }
                 let op = self.binding(d, o).ok_or("unsupported app profile")?;
                 let mut matches = self.routes.iter().filter(|b| b.matches(o)).peekable();

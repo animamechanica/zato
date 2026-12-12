@@ -256,10 +256,13 @@ impl Runtime {
             return Err(INVALID);
         }
         let root = self.root.clone();
-        tokio::task::spawn_blocking(move || prepare(&root, Some(&digest)))
+        let prepared = tokio::task::spawn_blocking(move || prepare(&root, Some(&digest)))
             .await
             .map_err(|_| UNAVAILABLE)?
-            .map_err(|_| Fault(400, "invalid_bundle"))
+            .map_err(|_| Fault(400, "invalid_bundle"))?;
+        let store = self.current.read().unwrap().store.clone();
+        store.check_spaces(prepared.bundle.clone()).await?;
+        Ok(prepared)
     }
 
     pub async fn publish(

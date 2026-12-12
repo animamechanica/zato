@@ -2,6 +2,8 @@
 use crate::{
     http::{Chat, Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type},
     server::{Permit, Shared},
+    stream::Kind,
+    text::{self, Embeddings, Responses},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -17,14 +19,16 @@ const HEADERS: Duration = Duration::from_secs(30);
 
 pub enum Payload {
     Chat(Chat),
+    Embeddings(Embeddings),
+    Responses(Responses),
     Transcribe(Option<reqwest::multipart::Form>),
     Speech(crate::upload::Speech),
 }
 
 pub enum Reply {
     Switch(Box<crate::websocket::Upgrade>),
-    Json(Value),
-    Stream(reqwest::Response, Permit, &'static str),
+    Json(Value, Option<axum::http::HeaderValue>),
+    Stream(reqwest::Response, Permit, Kind),
 }
 
 fn transport(e: reqwest::Error) -> Fault {
@@ -53,6 +57,14 @@ pub async fn send(
                 chat.model.clone_from(&o.upstream_model);
                 request.json(chat)
             }
+            Payload::Embeddings(e) => {
+                e.model.clone_from(&o.upstream_model);
+                request.json(e)
+            }
+            Payload::Responses(r) => {
+                r.model.clone_from(&o.upstream_model);
+                request.json(r)
+            }
             Payload::Speech(speech) => {
                 speech.model.clone_from(&o.upstream_model);
                 request.json(speech)
@@ -71,7 +83,10 @@ pub async fn send(
         if !s.ready(&d.id) {
             return Err(UNAVAILABLE);
         }
-        let (total, headers) = if matches!(payload, Payload::Chat(_)) {
+        let (total, headers) = if matches!(
+            payload,
+            Payload::Chat(_) | Payload::Responses(_) | Payload::Embeddings(_)
+        ) {
             (TOTAL, HEADERS)
         } else {
             (Duration::from_secs(600), Duration::from_secs(120))
@@ -132,29 +147,59 @@ pub async fn send(
             .into_iter()
             .find(|ty| content_type(upstream.headers(), ty))
             .ok_or(UPSTREAM)?;
-            return Ok(Reply::Stream(upstream, permit, mime));
+            return Ok(Reply::Stream(upstream, permit, Kind::Audio(mime)));
         }
-        if matches!(payload,Payload::Chat(chat) if chat.stream==Some(true)) {
+        let stream = match payload {
+            Payload::Chat(chat) if chat.stream == Some(true) => Some(Kind::Chat),
+            Payload::Responses(r) if r.stream == Some(true) => {
+                Some(Kind::Responses(r.model.clone()))
+            }
+            _ => None,
+        };
+        if let Some(kind) = stream {
             if !content_type(upstream.headers(), "text/event-stream") {
                 return Err(UPSTREAM);
             }
-            return Ok(Reply::Stream(upstream, permit, "text/event-stream"));
+            return Ok(Reply::Stream(upstream, permit, kind));
         }
         if !content_type(upstream.headers(), "application/json") {
             return Err(UPSTREAM);
         }
-        return read_response(upstream, trace, matches!(payload, Payload::Transcribe(_)))
-            .await
-            .map(Reply::Json);
+        let body = read_response(upstream, trace).await?;
+        let mut fingerprint = None;
+        trace.usage = match payload {
+            Payload::Embeddings(e) if e.valid_output(&body, o.dimensions().ok_or(UPSTREAM)?) => {
+                let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
+                if body
+                    .get("output_fingerprint")
+                    .is_some_and(|actual| actual != fp)
+                {
+                    return Err(UPSTREAM);
+                }
+                fingerprint = Some(fp.parse().map_err(|_| UPSTREAM)?);
+                Usage::from_embeddings(&body["usage"])
+            }
+            Payload::Responses(r) if text::completed(&body, &r.model) => {
+                Usage::from_responses(&body["usage"])
+            }
+            Payload::Transcribe(_) if body["text"].is_string() && body.get("error").is_none() => {
+                Usage::default()
+            }
+            Payload::Chat(_)
+                if body["object"] == "chat.completion"
+                    && body["choices"][0]["message"].is_object()
+                    && body.get("error").is_none() =>
+            {
+                Usage::from_chat(&body["usage"])
+            }
+            _ => return Err(UPSTREAM),
+        };
+        return Ok(Reply::Json(body, fingerprint));
     }
     Err(UPSTREAM)
 }
 
-async fn read_response(
-    mut upstream: reqwest::Response,
-    trace: &mut Trace,
-    transcription: bool,
-) -> Result<Value, Fault> {
+async fn read_response(mut upstream: reqwest::Response, trace: &mut Trace) -> Result<Value, Fault> {
     let mut bytes = Vec::new();
     while let Some(chunk) = upstream.chunk().await.map_err(transport)? {
         trace.record(chunk.len());
@@ -163,20 +208,5 @@ async fn read_response(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;
-    if transcription {
-        return if body["text"].is_string() && body.get("error").is_none() {
-            Ok(body)
-        } else {
-            Err(UPSTREAM)
-        };
-    }
-    if body["object"] != "chat.completion"
-        || !body["choices"][0]["message"].is_object()
-        || body.get("error").is_some()
-    {
-        return Err(UPSTREAM);
-    }
-    trace.usage = Usage::from_chat(&body["usage"]);
-    Ok(body)
+    serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)
 }

@@ -130,6 +130,7 @@ def test(root, a, b):
         call(data, "/v1/models", token)
 
 
-with tempfile.TemporaryDirectory() as temp, backend() as a, backend() as b:
-    test(Path(temp), a, b)
-print("PASS CAS race, staged activation, ABA, live drain, group slot across revisions, restart")
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp, backend() as a, backend() as b:
+        test(Path(temp), a, b)
+    print("PASS CAS race, staged activation, ABA, live drain, group slot across revisions, restart")

@@ -59,7 +59,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                     offers.push(
                         json!({"id":o.id,"node":d.id,"provider":d.provider,"tokens":tokens,
                     "external":r.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
-                    "operation":o.operation,"features":o.features,"limit":o.limits.max_inflight}),
+                    "operation":o.operation,"dimensions":o.dimensions(),"features":o.features,"limit":o.limits.max_inflight}),
                     );
                 }
             }
@@ -70,7 +70,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                 .map(|(alias, _)| alias)
                 .collect();
             (!offers.is_empty())
-                .then(|| json!({"id":m.id,"revision":m.revision,"aliases":aliases,"offers":offers}))
+                .then(|| json!({"id":m.id,"revision":m.revision,"aliases":aliases,"output_fingerprint":m.output_fingerprint,"offers":offers}))
         })
         .collect();
     let Json(mut nodes) = deployments(State(s.clone())).await;
@@ -108,12 +108,12 @@ async fn validate(State(app): State<Runtime>, req: Request) -> Result<Json<Value
     if !digest_id(&digest) {
         return Err(INVALID);
     }
-    let valid = app.stage(digest.clone()).await.is_ok();
-    let errors = if valid {
-        vec![]
-    } else {
-        vec!["package_missing_or_invalid"]
+    let errors = match app.stage(digest.clone()).await {
+        Ok(_) => vec![],
+        Err(Fault(409, reason)) => vec![reason],
+        Err(_) => vec!["package_missing_or_invalid"],
     };
+    let valid = errors.is_empty();
     Ok(Json(json!({"digest":digest,"valid":valid,"errors":errors})))
 }
 

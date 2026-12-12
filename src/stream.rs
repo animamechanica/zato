@@ -11,10 +11,18 @@ use std::io;
 use tokio::sync::OwnedSemaphorePermit;
 use zato::usage::{Trace, Usage};
 
+pub enum Kind {
+    Audio(&'static str),
+    Chat,
+    Responses(String),
+}
+
 const MAX_OBSERVED: usize = 64 * 1024;
 
 #[derive(Default)]
 struct Observer {
+    response_model: Option<String>,
+    completed: bool,
     line: Vec<u8>,
     data: Vec<u8>,
     oversized: bool,
@@ -24,6 +32,15 @@ struct Observer {
 }
 
 impl Observer {
+    fn success(&self) -> bool {
+        !self.error
+            && if self.response_model.is_some() {
+                self.completed && !self.parse_failed
+            } else {
+                self.done
+            }
+    }
+
     fn observe(&mut self, chunk: &[u8], usage: &mut Usage) {
         for &b in chunk {
             if b == b'\n' {
@@ -70,8 +87,32 @@ impl Observer {
             self.done = true;
             return;
         }
+        if self.completed {
+            self.error = true;
+            return;
+        }
         match serde_json::from_slice::<Value>(event) {
             Ok(v) if v.get("error").is_some() => self.error = true,
+            Ok(v) if self.response_model.is_some() => {
+                let response = &v["response"];
+                match v["type"].as_str() {
+                    Some("response.completed") => {
+                        self.completed = crate::text::completed(
+                            response,
+                            self.response_model.as_deref().unwrap(),
+                        );
+                        if self.completed {
+                            *usage = Usage::from_responses(&response["usage"]);
+                        } else {
+                            self.error = true;
+                        }
+                    }
+                    Some("response.failed" | "response.incomplete" | "error") | None => {
+                        self.error = true
+                    }
+                    Some(_) => (),
+                }
+            }
             Ok(v) if !v["usage"].is_null() => *usage = Usage::from_chat(&v["usage"]),
             Ok(_) => (),
             Err(_) => self.parse_failed = true,
@@ -83,15 +124,21 @@ pub fn relay(
     upstream: reqwest::Response,
     mut trace: Trace,
     permits: (OwnedSemaphorePermit, Permit, Permit),
-    mime: &'static str,
+    kind: Kind,
 ) -> Response {
     trace.status = Some(200);
-    let initial = Some((
-        upstream,
-        trace,
-        permits,
-        (mime == "text/event-stream").then(Observer::default),
-    ));
+    let (mime, observer) = match kind {
+        Kind::Audio(mime) => (mime, None),
+        Kind::Chat => ("text/event-stream", Some(Observer::default())),
+        Kind::Responses(model) => (
+            "text/event-stream",
+            Some(Observer {
+                response_model: Some(model),
+                ..Default::default()
+            }),
+        ),
+    };
+    let initial = Some((upstream, trace, permits, observer));
     let stream = unfold(initial, |state| async move {
         let (mut upstream, mut trace, permits, mut observer) = state?;
         match tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk()).await {
@@ -102,11 +149,7 @@ pub fn relay(
                 }
                 Some((Ok(chunk), Some((upstream, trace, permits, observer))))
             }
-            Ok(Ok(None))
-                if observer
-                    .as_ref()
-                    .map_or(trace.bytes > 0, |obs| obs.done && !obs.error) =>
-            {
+            Ok(Ok(None)) if observer.as_ref().map_or(trace.bytes > 0, Observer::success) => {
                 trace.finish(200, "ok");
                 None
             }

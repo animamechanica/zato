@@ -1,0 +1,210 @@
+//! Bounded OpenAI text profiles. No server-owned state or cross-API translation.
+use crate::{
+    dispatch::Payload,
+    http::{Fault, INVALID, Message, present, read_json},
+};
+use axum::extract::Request;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use zato::{
+    registry::EMBED,
+    selection::{self, Controls},
+};
+
+const MAX_JSON: usize = 1024 * 1024;
+const MAX_BATCH: usize = 32;
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Input<T> {
+    Text(String),
+    Items(Vec<T>),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Embeddings {
+    pub model: String,
+    input: Input<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    encoding_format: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    dimensions: Option<u32>,
+    #[serde(default, skip_serializing)]
+    provider: Controls,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Responses {
+    pub model: String,
+    input: Input<Message>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    instructions: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    max_output_tokens: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stream: Option<bool>,
+    #[serde(default)]
+    store: bool,
+    #[serde(default, skip_serializing)]
+    provider: Controls,
+    // These are rejected even when explicitly null or empty.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing,
+        alias = "conversation",
+        alias = "background"
+    )]
+    previous_response_id: Option<serde::de::IgnoredAny>,
+}
+
+pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+    q.parameters.insert("input".into());
+    let payload = if q.operation == EMBED {
+        let (mut e, n) = read_json::<Embeddings>(req, MAX_JSON).await?;
+        let valid = match &e.input {
+            Input::Text(text) => !text.is_empty(),
+            Input::Items(batch) => {
+                (1..=MAX_BATCH).contains(&batch.len()) && batch.iter().all(|s| !s.is_empty())
+            }
+        };
+        let format = e.encoding_format.as_deref().unwrap_or("float");
+        if !valid || !matches!(format, "float" | "base64") || e.dimensions == Some(0) {
+            return Err(INVALID);
+        }
+        q.input_bytes = n as i64;
+        q.model.clone_from(&e.model);
+        q.controls = std::mem::take(&mut e.provider);
+        q.features.insert(format.into());
+        if e.encoding_format.is_some() {
+            q.values.insert("encoding_format".into(), json!(format));
+        }
+        if let Some(width) = e.dimensions {
+            q.values.insert("dimensions".into(), json!(width));
+        }
+        Payload::Embeddings(e)
+    } else {
+        let (mut r, n) = read_json::<Responses>(req, MAX_JSON).await?;
+        if r.store || r.previous_response_id.is_some() {
+            return Err(Fault(400, "stateless_only"));
+        }
+        let valid = match &r.input {
+            Input::Text(text) => !text.is_empty(),
+            Input::Items(messages) => {
+                !messages.is_empty() && messages.iter().all(Message::valid_role)
+            }
+        };
+        if !valid || r.max_output_tokens == Some(0) {
+            return Err(INVALID);
+        }
+        q.input_bytes = n as i64;
+        q.model.clone_from(&r.model);
+        q.controls = std::mem::take(&mut r.provider);
+        // Missing store is never forwarded as an upstream default.
+        q.values.insert("store".into(), json!(false));
+        if r.instructions.is_some() {
+            q.parameters.insert("instructions".into());
+        }
+        if let Some(max) = r.max_output_tokens {
+            q.values.insert("max_output_tokens".into(), json!(max));
+        }
+        if let Some(stream) = r.stream {
+            q.values.insert("stream".into(), json!(stream));
+            if stream {
+                q.features.insert("sse".into());
+            }
+        }
+        Payload::Responses(r)
+    };
+    if q.model.is_empty() || q.model.len() > 256 {
+        return Err(INVALID);
+    }
+    q.parameters.extend(q.values.keys().cloned());
+    Ok(payload)
+}
+
+impl Embeddings {
+    pub fn valid_output(&self, body: &Value, width: usize) -> bool {
+        let count = match &self.input {
+            Input::Text(_) => 1,
+            Input::Items(batch) => batch.len(),
+        };
+        let Some(data) = body["data"].as_array() else {
+            return false;
+        };
+        body["object"] == "list"
+            && body["model"] == self.model
+            && body["error"].is_null()
+            && data.len() == count
+            && data.iter().enumerate().all(|(index, entry)| {
+                let v = &entry["embedding"];
+                entry["object"] == "embedding"
+                    && entry["index"].as_u64() == Some(index as u64)
+                    && if self.encoding_format.as_deref() == Some("base64") {
+                        v.as_str().is_some_and(|s| {
+                            s.len() == (width * 4).div_ceil(3) * 4
+                                && STANDARD.decode(s).is_ok_and(|bytes| {
+                                    bytes.len() == width * 4
+                                        && bytes.chunks_exact(4).all(|c| {
+                                            f32::from_le_bytes(c.try_into().unwrap()).is_finite()
+                                        })
+                                })
+                        })
+                    } else {
+                        v.as_array().is_some_and(|values| {
+                            values.len() == width
+                                && values
+                                    .iter()
+                                    .all(|n| n.as_f64().is_some_and(|x| (x as f32).is_finite()))
+                        })
+                    }
+            })
+    }
+}
+
+pub fn completed(body: &Value, model: &str) -> bool {
+    body["object"] == "response"
+        && body["status"] == "completed"
+        && body["model"] == model
+        && body["id"].as_str().is_some_and(|id| !id.is_empty())
+        && body["error"].is_null()
+        && body["previous_response_id"].is_null()
+        && body["conversation"].is_null()
+        && (body["store"].is_null() || body["store"] == false)
+        && (body["background"].is_null() || body["background"] == false)
+        && body["output"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["type"] == "message"
+                    && item["role"] == "assistant"
+                    && item["content"].as_array().is_some_and(|parts| {
+                        parts.iter().any(|part| {
+                            (part["type"] == "output_text" && part["text"].is_string())
+                                || (part["type"] == "refusal" && part["refusal"].is_string())
+                        })
+                    })
+            })
+        })
+}

@@ -39,10 +39,48 @@ pub struct Usage {
 
 impl Usage {
     pub fn from_chat(raw: &Value) -> Self {
-        let input = raw["prompt_tokens"].as_u64();
-        let output = raw["completion_tokens"].as_u64();
-        let cached = raw["prompt_tokens_details"].get("cached_tokens");
-        let reasoning = raw["completion_tokens_details"].get("reasoning_tokens");
+        Self::generated(
+            raw,
+            "prompt_tokens",
+            "completion_tokens",
+            "prompt_tokens_details",
+            "completion_tokens_details",
+        )
+    }
+
+    pub fn from_responses(raw: &Value) -> Self {
+        Self::generated(
+            raw,
+            "input_tokens",
+            "output_tokens",
+            "input_tokens_details",
+            "output_tokens_details",
+        )
+    }
+
+    pub fn from_embeddings(raw: &Value) -> Self {
+        let prompt_tokens = raw["prompt_tokens"].as_u64();
+        Self {
+            prompt_tokens,
+            complete: prompt_tokens.is_some()
+                && raw
+                    .get("total_tokens")
+                    .is_none_or(|v| v.as_u64() == prompt_tokens),
+            ..Default::default()
+        }
+    }
+
+    fn generated(
+        raw: &Value,
+        prompt: &str,
+        completion: &str,
+        input_details: &str,
+        output_details: &str,
+    ) -> Self {
+        let input = raw[prompt].as_u64();
+        let output = raw[completion].as_u64();
+        let cached = raw[input_details].get("cached_tokens");
+        let reasoning = raw[output_details].get("reasoning_tokens");
         let split = |count: Option<u64>, detail: Option<&Value>| {
             let part = detail.and_then(Value::as_u64);
             let remaining = count.zip(part).and_then(|(total, n)| total.checked_sub(n));

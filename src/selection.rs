@@ -269,6 +269,7 @@ pub struct Preview {
     pub parameters: BTreeMap<String, Value>,
     pub features: BTreeSet<String>,
     pub input_bytes: i64,
+    pub fingerprint: Option<String>,
 }
 
 impl Preview {
@@ -281,6 +282,7 @@ impl Preview {
             values: self.parameters,
             features: self.features,
             input_bytes: self.input_bytes,
+            fingerprint: self.fingerprint,
             ..Default::default()
         }
     }

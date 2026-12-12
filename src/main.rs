@@ -7,6 +7,7 @@ mod pilot;
 mod proxy;
 mod server;
 mod stream;
+mod text;
 mod transport;
 mod upload;
 mod websocket;
