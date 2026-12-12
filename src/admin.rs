@@ -35,61 +35,10 @@ pub fn router(s: Runtime) -> Router {
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
         .route("/admin/v1/route-preview", post(preview))
         .route_layer(middleware::from_fn_with_state(s.clone(), operator))
-        .route(
-            "/forms.js",
-            get(|| async {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../extensions/console/forms.js"),
-                )
-            }),
-        )
-        .route(
-            "/",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_str!("../extensions/console/index.html"),
-                )
-            }),
-        )
-        .route(
-            "/console.js",
-            get(|| async {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../extensions/console/console.js"),
-                )
-            }),
-        )
-        .route(
-            "/console.css",
-            get(|| async {
-                asset(
-                    "text/css; charset=utf-8",
-                    include_str!("../extensions/console/console.css"),
-                )
-            }),
-        )
+        .merge(crate::console::pages())
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .with_state(s)
-}
-
-fn asset(mime: &'static str, text: &'static str) -> impl IntoResponse {
-    (
-        [
-            ("content-type", mime),
-            ("cache-control", "no-store"),
-            ("x-frame-options", "DENY"),
-            ("x-content-type-options", "nosniff"),
-            (
-                "content-security-policy",
-                "default-src 'self'; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
-            ),
-        ],
-        text,
-    )
 }
 
 async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, Fault> {

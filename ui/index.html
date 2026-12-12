@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZATO · Компоненты</title>
+  <link rel="stylesheet" href="/ui/app.css">
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/ui/kit.js"></script>
+</head>
+<body class="shell-grid">
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="brand" viewBox="0 0 30 30"><path fill="currentColor" stroke="none" d="M1 3H29L24 9H1ZM13 11H22L8 27H0ZM14 21H29V27H9Z"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.2M6 17.5h.2M15 6.5h3M15 17.5h3"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="key" viewBox="0 0 24 24"><path d="M14 13.5A6 6 0 1 0 10.5 10L2 18.5V22h4v-3h3v-2h1.5Z"/><circle cx="17" cy="7" r=".8"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></symbol>
+  <symbol id="route" viewBox="0 0 24 24"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M5 8v7q0 4 4 4h7M11 5h10M17 1l4 4-4 4"/></symbol>
+  <symbol id="reload" viewBox="0 0 24 24"><path d="M21 5v6h-6M3 19v-6h6M21 11a9 9 0 0 0-17-3M3 13a9 9 0 0 0 17 3"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 1 1 10 3a9 9 0 0 0 11 11Z"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="exit" viewBox="0 0 24 24"><path d="M10 3H4v18h6M10 12h12m-5-5 5 5-5 5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M7 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-7l-6 4Z"/><path d="M7 9h10M7 13h6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7ZM14 2v6h5M12 18v-7m-3 3 3-3 3 3"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><path d="M8 5V2h13v15h-3"/><rect x="3" y="7" width="12" height="15" rx="2"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></symbol>
+  <symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  <symbol id="palette" viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 1.5-3.5 2 2 0 0 1 1.6-3.5h2.5a4.4 4.4 0 0 0 4.3-5A10 10 0 0 0 12 2Z"/><circle cx="7" cy="12" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="16" cy="8" r="1"/></symbol>
+  <symbol id="find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+</defs></svg>
+<a href="#main" class="skip">К содержимому</a>
+<aside class="app-sidebar" data-tone="ink">
+  <div class="sidebar-brand">
+    <a href="/" class="brand">
+      <span class="brand-mark"><svg aria-hidden="true"><use href="#brand"/></svg></span>
+      <span><small>Шлюз моделей</small><strong class="brand-name">ZATO Control</strong></span>
+    </a>
+  </div>
+  <nav class="sidebar-groups" aria-label="Компоненты">
+    <div class="sidebar-group">
+      <p class="sidebar-label">ZATO</p>
+      <a href="/"><svg><use href="#grid"/></svg>Консоль</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-label">Интерфейс</p>
+      <a href="#kit"><svg><use href="#palette"/></svg>Основы</a>
+      <a href="#fields"><svg><use href="#settings"/></svg>Формы</a>
+      <a href="#tables"><svg><use href="#list"/></svg>Данные</a>
+    </div>
+  </nav>
+</aside>
+<main id="main">
+ <div class="wrap kit">
+  <header class="app-header" id="kit">
+    <h1>Компоненты</h1>
+    <button class="ui-button secondary" id="theme"><svg><use href="#moon"/></svg><span>Тёмная тема</span></button>
+  </header>
+  <section class="kit-hero" data-tone="ink">
+    <div>
+      <span class="kit-label"><i class="diamond"></i>ZATO / UI</span>
+      <h2>Консоль<br><span>оператора</span></h2>
+      <p>Проверьте элементы интерфейса на примерах. Все изменения останутся на этой странице.</p>
+      <a href="#fields" class="ui-button primary">К формам <svg><use href="#arrow"/></svg></a>
+    </div>
+    <div class="specimen"><code>chat/default</code><strong>Маршрут<br>запроса</strong>
+      <div class="track"><span>01</span><i></i><span>02</span><i></i><span>03</span></div>
+      <div class="detailAction"><small>Клиент</small><small>ZATO</small><small>Узел</small></div>
+    </div>
+  </section>
+  <div class="kit-grid">
+    <section class="kit-card">
+      <h2>Цвет</h2>
+      <div class="swatches">
+        <div><i class="ink"></i>Чернила<code>#1c1d19</code></div>
+        <div><i class="yellow"></i>Акцент<code>#fff200</code></div>
+        <div><i class="canvas"></i>Холст<code>#f4f3ed</code></div>
+        <div><i class="paper"></i>Бумага<code>#ffffff</code></div>
+      </div>
+    </section>
+    <section class="kit-card">
+      <h2>Типографика</h2>
+      <div class="kit-type"><strong>Nunito · Заголовок</strong><span>Manrope · Подписи и значения</span><code>Mono · chat/default</code></div>
+    </section>
+  </div>
+  <h2 id="fields">Формы</h2>
+  <div class="kit-grid">
+    <section class="kit-card kit-fields">
+      <label>Клиент<input class="ui-control" id="client" placeholder="Например, demo-agent" aria-describedby="hint"></label>
+      <p id="hint">Латинские буквы, цифры, дефис, точка и подчёркивание.</p>
+      <div class="fields">
+        <label>Срок действия<select class="ui-control"><option>7 дней</option><option>30 дней</option><option>90 дней</option></select></label>
+        <div class="formGroup numeric"><label for="count">Параллельность</label>
+          <div class="number"><input class="ui-control" type="number" id="count" value="1" min="1" max="32">
+          <button aria-label="Уменьшить" data-step="-1"><svg><use href="#minus"/></svg></button>
+          <button aria-label="Увеличить" data-step="1"><svg><use href="#plus"/></svg></button></div>
+        </div>
+      </div>
+      <div class="pickList"><label><input type="checkbox" checked><code>chat/default</code><small>Chat</small></label></div>
+      <label class="switchRow"><input type="checkbox" role="switch"><span>Резервный маршрут<small>Разрешить другой узел при сбое.</small></span></label>
+    </section>
+    <section class="kit-card kit-fields">
+      <h3>Действия</h3>
+      <div class="commands">
+        <button id="preview" class="ui-button primary">Проверить <svg><use href="#arrow"/></svg></button>
+        <button id="resetKit" class="ui-button secondary">Сбросить</button>
+        <button class="ui-button secondary" disabled>Недоступно</button>
+      </div>
+      <label>Секретный ключ<input class="ui-control" type="password" value="demo" readonly></label>
+      <label>Причина<textarea class="ui-control" aria-invalid="true" placeholder="Причина отключения" aria-describedby="required"></textarea></label>
+      <p id="required" class="bad">Укажите причину отключения.</p>
+      <button class="ui-button danger" id="confirm">Вывести узел</button>
+    </section>
+  </div>
+  <h2 id="tables">Данные</h2>
+  <section class="stats">
+    <div class="stat"><span class="metric-label">Узлы в сети</span><strong>2<small>/ 3</small></strong></div>
+    <div class="stat"><span class="metric-label">Модели</span><strong>4</strong></div>
+    <div class="stat"><span class="metric-label">Ключи</span><strong>12</strong></div>
+    <div class="stat"><span class="metric-label">В работе</span><strong>3</strong></div>
+  </section>
+  <div class="sheet"><table>
+    <thead><tr><th>Модель</th><th class="wide">Узел</th><th>Статус</th></tr></thead>
+    <tbody>
+      <tr><td><code>chat/default</code></td><td class="wide">alpha</td><td><span class="ui-badge badge-pill"><svg><use href="#check"/></svg>Готов</span></td></tr>
+      <tr><td><code>chat/test</code></td><td class="wide">beta</td><td><span class="ui-badge badge-pill badge-warning">Занят</span></td></tr>
+      <tr><td><code>chat/archive</code></td><td class="wide">gamma</td><td><span class="ui-badge badge-pill badge-danger bad">Недоступен</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>Локальные шрифты · <a href="/ui/fonts/manrope-OFL.txt">Manrope</a> · <a href="/ui/fonts/nunito-OFL.txt">Nunito</a></p>
+ </div>
+</main>
+<dialog id="modal" class="motion-dialog" aria-labelledby="modalTitle">
+  <div class="dialogHead"><span class="badge"><svg><use href="#route"/></svg></span>
+    <h2 id="modalTitle"></h2>
+    <button class="square" id="closeDialog" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+  <div id="detail"><p>Учебный пример. Запросы к шлюзу отключены.</p>
+    <div class="footer"><button class="ui-button secondary" id="cancel">Отмена</button>
+      <button id="accept" class="ui-button primary">Готово</button></div></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

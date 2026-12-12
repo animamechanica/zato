@@ -1,7 +1,7 @@
-const {chromium}=require('playwright');
+const playwright=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {op,admin,data,digest}=JSON.parse(fs.readFileSync(0,'utf-8'));
+const {op,admin,data,digest,browser:engine}=JSON.parse(fs.readFileSync(0,'utf-8'));
 
 async function run(page) {
   const errors=[];
@@ -15,22 +15,46 @@ async function run(page) {
   const click=id=>page.locator('#'+id).click();
   const shown=selector=>page.locator(selector).first().waitFor();
   const shot=async name=>{
+    await page.evaluate(()=>document.fonts.ready);
     const overflow=await page.evaluate(()=>{
       const modal=document.getElementById('modal');
       return Math.max(document.documentElement.scrollWidth-window.innerWidth,
         modal.open ? modal.scrollWidth-modal.clientWidth:0);
     });
     assert.equal(overflow,0,'horizontal overflow '+name);
-    if(process.env.ZATO_SHOTS)await page.screenshot({path:process.env.ZATO_SHOTS+'/'+name+'.png'});
+    if(process.env.ZATO_SHOTS==='-'){
+      const buffer=await page.screenshot({animations:'disabled'});
+      console.log('PNG',name,buffer.toString('base64'));
+    }else if(process.env.ZATO_SHOTS){
+      await page.screenshot({path:process.env.ZATO_SHOTS+'/'+name+'.png',animations:'disabled'});
+    }
   };
   const nav=async name=>{
     await page.click('nav a[href="#'+name+'"]');
     await shown('nav a[aria-current][href="#'+name+'"]');
   };
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(10000);
+  await page.goto(admin+'/ui');
+  await shown('.kit');
+  await shot('kit-desktop');
+  await page.fill('#client','нельзя');
+  await shown('#client[aria-invalid=true]');
+  await click('resetKit');
+  await click('preview');
+  await shown('dialog[open]');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await shot('kit-mobile');
   await page.goto(admin);
   await shown('#login');
+  await shot('signin-mobile');
+  await page.setViewportSize({width:1366,height:800});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await shown('#login');
   await shot('signin');
+  const fonts=await page.evaluate(()=>[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family));
+  assert(fonts.includes('Manrope')&&fonts.includes('Nunito'));
   await page.fill('#token','op_'+'0'.repeat(32)+'.'+'1'.repeat(64));
   await page.click('#login .primary');
   await shown('#loginError');
@@ -112,8 +136,8 @@ async function run(page) {
   await click('theme');
   await nav('keys');
   await click('action');
-  await shot('light');
-  for(const width of [320,375,430,690,760,1024]){
+  await shot('dark');
+  for(const width of [320,375,390,430,690,760,1024]){
     await page.setViewportSize({width,height:780});
     await shot('issue-'+width);
   }
@@ -129,11 +153,11 @@ async function run(page) {
   await page.click('#login .primary');
   await shown('#workspace');
   assert.deepEqual(errors,[]);
-  console.log('PASS sign-in, scope, download, Chat, preview, revoke, drain, resume, stage, 2 themes, 7 widths, logout');
+  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, preview, revoke, drain, resume, stage, 2 themes, 8 widths, logout');
 }
 
 (async()=>{
-  const browser=await chromium.launch();
+  const browser=await playwright[engine].launch();
   try {
     await run(await browser.newPage({viewport:{width:1366,height:800}}));
   } finally {await browser.close()}

@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ZATO · Консоль оператора</title>
+  <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/console.css">
   <script defer src="/console.js"></script>
   <script defer src="/forms.js"></script>
 </head>
-<body class="locked">
+<body class="shell-grid locked">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
   <symbol id="brand" viewBox="0 0 30 30"><path fill="currentColor" stroke="none" d="M1 3H29L24 9H1ZM13 11H22L8 27H0ZM14 21H29V27H9Z"/></symbol>
   <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
@@ -35,90 +36,108 @@
   <symbol id="copy" viewBox="0 0 24 24"><path d="M8 5V2h13v15h-3"/><rect x="3" y="7" width="12" height="15" rx="2"/></symbol>
   <symbol id="stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></symbol>
   <symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  <symbol id="palette" viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 1.5-3.5 2 2 0 0 1 1.6-3.5h2.5a4.4 4.4 0 0 0 4.3-5A10 10 0 0 0 12 2Z"/><circle cx="7" cy="12" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="16" cy="8" r="1"/></symbol>
+  <symbol id="find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
 </defs></svg>
 <a href="#main" class="skip">К содержимому</a>
-<aside>
-  <div class="brand"><svg aria-hidden="true"><use href="#brand"/></svg>ZATO <small>v3</small></div>
-  <nav aria-label="Консоль оператора">
-    <a href="#overview"><svg><use href="#grid"/></svg>Обзор</a>
-    <a href="#nodes"><svg><use href="#server"/></svg>Узлы</a>
-    <a href="#models"><svg><use href="#box"/></svg>Модели</a>
-    <a href="#keys"><svg><use href="#key"/></svg>Ключи</a>
-    <a href="#requests"><svg><use href="#list"/></svg>Запросы</a>
+<aside class="app-sidebar" data-tone="ink">
+  <div class="sidebar-brand">
+    <a href="#overview" class="brand">
+      <span class="brand-mark"><svg aria-hidden="true"><use href="#brand"/></svg></span>
+      <span><small>Шлюз моделей</small><strong class="brand-name">ZATO Control</strong></span>
+    </a>
+  </div>
+  <nav class="sidebar-groups" aria-label="Консоль оператора">
+    <div class="sidebar-group">
+      <p class="sidebar-label">Управление</p>
+      <a href="#overview"><svg><use href="#grid"/></svg>Обзор</a>
+      <a href="#nodes"><svg><use href="#server"/></svg>Узлы</a>
+      <a href="#models"><svg><use href="#box"/></svg>Модели</a>
+      <a href="#keys"><svg><use href="#key"/></svg>Ключи</a>
+    </div>
+    <div class="sidebar-group">
+      <p class="sidebar-label">Мониторинг</p>
+      <a href="#requests"><svg><use href="#list"/></svg>Запросы</a>
+    </div>
+    <div class="sidebar-group config" hidden>
+      <p class="sidebar-label">Система</p>
+      <button id="revision" title="Открыть конфигурацию"></button>
+    </div>
   </nav>
-  <div class="config" hidden>
-    <span>Конфигурация</span>
-    <button id="revision" title="Открыть конфигурацию"></button>
+  <div class="connection-card">
+    <div><span id="environment"></span><strong id="connection" role="status">Подключение…</strong></div>
+    <button id="refresh" class="square" title="Обновить" aria-label="Обновить"><svg><use href="#reload"/></svg></button>
+    <time id="updated"></time>
   </div>
 </aside>
 <main id="main">
-  <header>
-    <div class="row"><span id="connection" role="status">Подключение…</span><span id="environment"></span></div>
-    <div class="row">
-      <time id="updated"></time>
-      <button id="refresh" class="square" title="Обновить" aria-label="Обновить"><svg><use href="#reload"/></svg></button>
-      <button id="theme" class="square" title="Сменить тему" aria-label="Светлая тема">
-        <svg class="sun"><use href="#sun"/></svg><svg class="moon"><use href="#moon"/></svg>
-      </button>
-      <button id="logout" class="square" hidden title="Выйти" aria-label="Выйти"><svg><use href="#exit"/></svg></button>
-    </div>
-  </header>
+  <div class="utilities">
+    <a class="square" id="kitLink" href="/ui" title="Компоненты" aria-label="Компоненты" target="_blank" rel="noopener"><svg><use href="#palette"/></svg></a>
+    <button id="theme" class="square" title="Сменить тему" aria-label="Тёмная тема">
+      <svg class="sun"><use href="#sun"/></svg><svg class="moon"><use href="#moon"/></svg>
+    </button>
+    <button id="logout" class="square" hidden title="Выйти" aria-label="Выйти"><svg><use href="#exit"/></svg></button>
+  </div>
   <div class="wrap">
     <p id="error" role="alert" hidden></p>
     <form id="login" hidden novalidate>
-      <div class="identity">
-        <div class="brand"><svg aria-hidden="true"><use href="#brand"/></svg>ZATO <small>v3</small></div>
-        <svg class="machine" viewBox="0 0 316 262" aria-hidden="true">
+      <div class="identity" data-tone="ink">
+        <div class="brand">
+          <span class="brand-mark"><svg aria-hidden="true"><use href="#brand"/></svg></span>
+          <strong class="brand-name">ZATO Control</strong>
+        </div>
+        <svg class="machine" viewBox="0 0 320 226" aria-hidden="true">
           <defs>
-            <linearGradient id="top" x1="0" x2="0.88" y2="1"><stop stop-color="#e0ffe0"/><stop offset="1" stop-color="#72d792"/></linearGradient>
-            <linearGradient id="edge"><stop stop-color="#385844"/><stop offset=".49" stop-color="#254132"/><stop offset=".51" stop-color="#172b20"/><stop offset="1" stop-color="#41644d"/></linearGradient>
-            <path id="face" d="M68 90Q62 87 68 84L153 41Q158 38 163 41L248 84Q254 87 248 90L163 133Q158 136 153 133Z"/>
-            <g id="layer" stroke="#69947a" stroke-width="1">
-              <path fill="url(#edge)" d="M65 87v12q0 3 4 5l84 42q5 3 10 0l84-42q4-2 4-5V87"/>
-              <use href="#face" fill="#243d30"/>
-              <path d="M81 103l15 7.5m5 2.5 4 2" stroke="#9cf9ad" stroke-width="2.5"/>
-              <path d="m191 124 43-21" stroke="#659c79" stroke-width="3" stroke-dasharray="2 5"/>
-            </g>
+            <g id="socket"><rect x="-24" y="-20" width="48" height="44" rx="11" fill="var(--paper)"/><rect x="-24" y="-24" width="48" height="44" rx="11" fill="var(--ink)" stroke="var(--paper)" stroke-width="2"/></g>
           </defs>
-          <path d="m-5 117 163 82 164-82M-2 212l160-80 160 80M-4 86l162 81 162-81M-4 244l162-81 162 81" stroke="#42624e" stroke-dasharray="4 5"/>
-          <g stroke="#9ed7ab" fill="#264330"><circle cx="44" cy="142" r="4"/><circle cx="273" cy="142" r="4"/><circle cx="49" cy="217" r="4"/><circle cx="265" cy="216" r="4"/></g>
-          <use href="#layer" y="65"/><use href="#layer" y="32"/><use href="#layer"/>
-          <use href="#face" fill="url(#top)" stroke="#d4ffda"/>
-          <use href="#face" transform="translate(16 9) scale(.9)" fill="none" stroke="#509764" stroke-dasharray="3 4"/>
-          <use href="#brand" width="30" height="30" transform="matrix(1.9 -.96 1.9 .96 101 87)" color="#1e4831"/>
+          <path d="M47 111h196q11 0 11-11V53q0-12 12-12h14M238 111q16 0 16 16v43q0 11 12 11h14M254 111h26" stroke="#969885" stroke-width="2" stroke-dasharray="4 6"/>
+          <path d="M46 111H282" stroke="var(--accent)" stroke-width="3"/>
+          <path d="m83 105 6 6-6 6m142-12 6 6-6 6" stroke="var(--accent)" stroke-width="3"/>
+          <use href="#socket" x="36" y="111"/>
+          <use href="#key" x="24" y="97" width="24" height="24"/>
+          <use href="#socket" x="280" y="41"/><use href="#socket" x="280" y="111"/><use href="#socket" x="280" y="181"/>
+          <use href="#box" x="268" y="27" width="24" height="24"/>
+          <use href="#server" x="268" y="97" width="24" height="24" color="var(--accent)"/>
+          <use href="#chat" x="268" y="167" width="24" height="24"/>
+          <g transform="rotate(-6 158 111)">
+            <rect x="108" y="64" width="104" height="104" rx="24" fill="var(--paper)" stroke="var(--ink)" stroke-width="3"/>
+            <rect x="104" y="58" width="104" height="104" rx="24" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>
+            <use href="#brand" x="128" y="82" width="56" height="56" color="var(--ink)"/>
+          </g>
+          <path fill="var(--accent)" stroke="none" d="m78 35 4 11 11 4-11 4-4 11-4-11-11-4 11-4Zm120 151 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/>
         </svg>
         <span class="mono" id="host"></span>
       </div>
       <div class="signin">
-        <h1>Консоль оператора</h1>
-        <p>Войдите с ключом оператора ZATO.</p>
-        <label for="token">Секретный ключ</label>
+        <h1>Вход в консоль</h1>
+        <p>Вставьте ключ оператора или выберите файл <code>operator.key</code>.</p>
+        <label for="token">Ключ оператора</label>
         <div class="password">
           <svg aria-hidden="true"><use href="#key"/></svg>
-          <input id="token" autocomplete="off" type="password" maxlength="256" placeholder="op_…" required>
+          <input class="ui-control" id="token" autocomplete="off" type="password" maxlength="256" placeholder="op_…" aria-describedby="loginError" required>
           <button type="button" class="square" id="reveal" aria-label="Показать ключ"><svg><use href="#eye"/></svg></button>
         </div>
         <p class="feedback" id="loginError" role="alert" hidden></p>
-        <button class="primary" type="submit">Войти<svg><use href="#arrow"/></svg></button>
+        <button class="ui-button primary" type="submit">Войти<svg><use href="#arrow"/></svg></button>
         <div class="or">или</div>
         <input hidden type="file" id="operatorFile" accept=".key,.json">
-        <button id="pickFile" type="button"><svg><use href="#file"/></svg>Выбрать файл ключа</button>
-        <p class="privacy"><svg><use href="#lock"/></svg>Ключ хранится только в памяти вкладки.</p>
+        <button id="pickFile" class="ui-button secondary" type="button"><svg><use href="#file"/></svg>Выбрать файл ключа</button>
+        <p class="privacy"><svg><use href="#lock"/></svg>Ключ останется в памяти этой вкладки.</p>
       </div>
     </form>
     <section id="workspace" hidden>
-      <div class="heading">
+      <div class="app-header">
         <div><h1 id="pageTitle"></h1><p id="subtitle"></p></div>
         <div class="commands">
-          <button id="test" class="primary"><svg><use href="#route"/></svg>Проверить маршрут</button>
-          <button id="action" class="primary" hidden></button>
+          <button id="test" class="ui-button primary"><svg><use href="#route"/></svg>Проверить маршрут</button>
+          <button id="action" class="ui-button primary" hidden></button>
         </div>
       </div>
       <div id="view"></div>
     </section>
   </div>
 </main>
-<dialog id="modal" aria-labelledby="modalTitle">
+<dialog class="motion-dialog" id="modal" aria-labelledby="modalTitle">
   <div class="dialogHead">
     <span id="formIcon" class="badge" aria-hidden="true"></span>
     <h2 id="modalTitle"></h2>

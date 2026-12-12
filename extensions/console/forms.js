@@ -77,7 +77,7 @@ function configureActions() {
   const button=$('action');
   button.hidden=!!snapshot.stand;
   if(snapshot.stand)return;
-  $('test').className='secondary';
+  $('test').className='ui-button secondary';
   $('test').hidden=!snapshot.keys.length||!snapshot.models.length;
   const action=page==='nodes'||!snapshot.models.length
     ?['plus','Подключить узел',()=>packageForm()]
@@ -187,11 +187,11 @@ function issueKey() {
     '<small>Латинские буквы, цифры, точка, дефис и подчёркивание.</small></label>'+
     '<div class="fields"><label>Срок действия<select id="expiry">'+
     options([['1','24 часа'],['7','7 дней'],['30','30 дней'],['90','90 дней'],['0','Бессрочно']],'30')+'</select></label>'+
-    stepper('parallel','Одновременных запросов',1,65535)+'</div>'+
+    stepper('parallel','Параллельность',1,65535)+'</div>'+
     choices('Модели','models',models.map(m=>[m.id,m.aliases.join(', ')]))+
     choices('Провайдеры','providers',providers.map(p=>[p,nodes(p).join(', ')]))+
-    '<label class="switchRow"><span>Резервный маршрут<small>Разрешить клиенту запрашивать другой подходящий узел при сбое.</small></span>'+
-    '<input type="checkbox" role="switch" id="fallback"></label>',
+    '<label class="switchRow"><input type="checkbox" role="switch" id="fallback">'+
+    '<span>Резервный маршрут<small>Разрешить клиенту другой узел при сбое.</small></span></label>',
     'Выдать ключ',async()=>{
       const values=new FormData($('edit'));
       const ids=values.getAll('models'), allowed=values.getAll('providers');

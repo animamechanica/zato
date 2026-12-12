@@ -5,7 +5,10 @@ const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
 const icon = name => '<svg aria-hidden="true"><use href="#'+name+'"/></svg>';
 const code = v => '<code>'+esc(v)+'</code>';
 const time = t => new Date(t).toLocaleTimeString('ru-RU');
-const state = (text, tone='') => '<span class="state '+tone+'">'+esc(text)+'</span>';
+const state = (text,tone='') => {
+  const [variant,glyph]=({ok:['','check'],warn:['badge-warning','pulse'],bad:['badge-danger','stop']})[tone]||['badge-neutral',''];
+  return '<span class="state ui-badge badge-pill '+variant+' '+tone+'">'+(glyph?icon(glyph):'')+esc(text)+'</span>';
+};
 const admin = '/admin/v1/';
 const titles = {overview:'Обзор шлюза',nodes:'Узлы',models:'Модели',keys:'Ключи доступа',requests:'Журнал запросов'};
 const states = {ready:'Готов',cold:'Холодный',unavailable:'Недоступен',unknown:'Неизвестно',draining:'Выводится'};
@@ -17,6 +20,14 @@ const outcome = r => state(r.code ?? 'Обрыв',r.outcome==='ok'?'ok':r.code==
 const keyCount = () => snapshot.keys.length+(snapshot.more_keys?'+':'');
 let snapshot, token='', refreshing=false, page='overview', generation=0, planSequence=0;
 let query='', filter='', selectedModel='', selectedKey='', lastLimit;
+
+const utilities=document.querySelector('.utilities');
+const compact=matchMedia('(max-width:1023px)');
+function placeTools() {
+  if(!snapshot)$('main').prepend(utilities);
+  else document.querySelector(compact.matches?'.sidebar-brand':'.app-sidebar').append(utilities);
+}
+compact.addEventListener('change',placeTools);
 
 async function api(url, body, revision) {
   const headers={'X-Zato-Console':'1'};
@@ -41,6 +52,7 @@ function notice(message='') {
 function logout(message='') {
   token=''; snapshot=null; generation++;
   document.body.classList.add('locked');
+  placeTools();
   selectedKey=selectedModel=filter=query='';
   lastLimit=undefined;
   $('modal').close();
@@ -69,10 +81,11 @@ async function refresh(force=false) {
     const changed=!snapshot||JSON.stringify(next)!==JSON.stringify(snapshot);
     snapshot=next;
     document.body.classList.remove('locked');
+    placeTools();
     connection('В сети','ok');
     $('environment').textContent=next.stand?'Локальный стенд':'Admin API';
     $('updated').textContent='Обновлено в '+time(Date.now());
-    $('revision').innerHTML='r'+Number(next.config.revision)+' · '+esc(next.config.digest.slice(0,8))+icon('next');
+    $('revision').innerHTML=icon('settings')+'Конфигурация<small>r'+Number(next.config.revision)+' · '+esc(next.config.digest.slice(0,8))+'</small>';
     document.querySelector('.config').hidden=$('workspace').hidden=false;
     $('logout').hidden=!!next.stand;
     $('login').hidden=true;
@@ -101,30 +114,31 @@ function titleLink(section) {
 function summary() {
   const ready=snapshot.nodes.filter(n=>n.state==='ready').length;
   const data=[
-    ['nodes','server','Узлы в сети',ready+' <small>/ '+snapshot.nodes.length+'</small>'],
-    ['models','box','Модели',snapshot.models.length],
-    ['keys','key','Активные ключи',keyCount()],
-    ['requests','pulse','В работе',snapshot.nodes.reduce((sum,n)=>sum+n.inflight,0)]
+    ['nodes','Узлы в сети',ready+'<small>/ '+snapshot.nodes.length+'</small>'],
+    ['models','Модели',snapshot.models.length],
+    ['keys','Ключи',keyCount()],
+    ['requests','В работе',snapshot.nodes.reduce((sum,n)=>sum+n.inflight,0)]
   ];
-  return '<div class="stats">'+data.map(([section,i,title,n])=>
-    '<a class="stat" href="#'+section+'"><span>'+icon(i)+title+'</span><strong>'+n+'</strong></a>'
+  return '<div class="stats">'+data.map(([section,title,n])=>
+    '<a class="stat" href="#'+section+'"><span class="metric-label">'+title+'</span><strong>'+n+'</strong></a>'
   ).join('')+'</div>';
 }
 
 const columns={
   nodes:['Узел','Провайдер','Статус','Группа','В работе'],
   models:['Модель','Псевдонимы','Ревизия','Узлы'],
-  keys:['Доступ','Провайдеры','Клиент','Лимит','Истекает'],
+  keys:['Клиент и ключ','Провайдеры','Модели','Лимит','Истекает'],
   requests:['Время','Модель','Узел','Задержка','Токены','Статус']
 };
 const narrow={nodes:[0,2,4], models:[0,1,3],keys:[0,1,3],requests:[0,1,5]};
 function cells(section,item) {
   switch(section) {
-    case 'nodes': return ['<span class="row">'+icon('server')+code(item.id)+'</span>',
+    case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.id)+'</strong></span>',
       code(item.provider),nodeState(item),code(item.capacity_group),item.inflight];
     case 'models': return [code(item.id),code(item.aliases.join(', ')||'—'),
-      code(item.revision),new Set(item.offers.map(o=>o.node)).size];
-    case 'keys': return [esc(keyName(item)),code(item.policy.providers.join(', ')),esc(item.tenant),
+      '<code title="'+esc(item.revision)+'">'+esc(short(item.revision))+'</code>',new Set(item.offers.map(o=>o.node)).size];
+    case 'keys': return ['<strong>'+esc(snapshot.stand?keyName(item):item.tenant)+'</strong><small>'+esc(short(item.id))+'</small>',
+      code(item.policy.providers.join(', ')),code(item.policy.models.join(', ')),
       item.policy.max_inflight,item.expires?esc(new Date(item.expires*1000).toLocaleString('ru-RU')):'Бессрочно'];
     case 'requests': return [code(time(item.at)),code(item.model),code(item.node),
       code(item.ms+' мс'),code(total(item.usage)),outcome(item)];
@@ -167,22 +181,27 @@ function render() {
     requests:'Последние 50 завершённых вызовов Chat. Содержимое сообщений не хранится.'
   };
   document.querySelectorAll('nav a').forEach(el=>{
+    el.classList.toggle('nav-active',el.hash==='#'+page);
     if(el.hash==='#'+page) el.setAttribute('aria-current','page');
     else el.removeAttribute('aria-current');
   });
   $('pageTitle').textContent=titles[page]; $('subtitle').textContent=sub[page];
   document.title='ZATO · '+titles[page];
   if(page==='overview') {
-    $('view').innerHTML=summary()+titleLink('nodes')+table('nodes',5)+titleLink('requests')+table('requests',6);
+    const registry=(section,n)=>'<section class="registry">'+titleLink(section)+table(section,n)+'</section>';
+    $('view').innerHTML=summary()+registry('nodes',5)+registry('requests',6);
   } else if(page==='requests'){
     if(!$('search')){
-      const nodes=snapshot.nodes.map(n=>[n.id,n.id]);
-      $('view').innerHTML='<div class="filter"><input type="search" id="search" aria-label="Поиск по запросам" placeholder="Поиск по модели, ID или статусу">'+
-        '<select id="filter" aria-label="Фильтр по узлу">'+options([['','Все узлы'],...nodes],filter)+'</select></div><div id="results"></div>';
+      $('view').innerHTML='<section class="registry"><div class="filter"><label>'+icon('find')+
+        '<input class="ui-control" type="search" id="search" aria-label="Поиск по запросам" placeholder="Модель, ID или статус"></label>'+
+        '<select class="ui-control" id="filter" aria-label="Фильтр по узлу"></select></div><div id="results"></div></section>';
       $('search').value=query;
       $('search').oninput=e=>{query=e.target.value.trim();render()};
       $('filter').onchange=e=>{filter=e.target.value;render()};
     }
+    const ids=new Set([...snapshot.nodes.map(n=>n.id),...snapshot.requests.map(r=>r.node).filter(Boolean)]);
+    if(!ids.has(filter))filter='';
+    $('filter').innerHTML=options([['','Все узлы'],...Array.from(ids,id=>[id,id])],filter);
     $('results').innerHTML=table('requests');
   } else $('view').innerHTML=table(page);
 }
@@ -192,6 +211,8 @@ function show(title,html,glyph='list') {
   $('formIcon').innerHTML=icon(glyph);
   $('modalTitle').textContent=title;
   $('detail').innerHTML=html;
+  $('detail').querySelectorAll('input:not([type=checkbox],[type=file]),textarea,select').forEach(el=>el.classList.add('ui-control'));
+  $('detail').querySelectorAll('.primary,.secondary,.danger').forEach(el=>el.classList.add('ui-button'));
   if(!$('modal').open)$('modal').showModal();
   $('modal').scrollTop=0;
   const first=$('detail').querySelector('[autofocus]');
@@ -245,8 +266,9 @@ $('logout').onclick=()=>logout();
 $('theme').onclick=()=>{
   const root=document.documentElement;
   root.classList.add('swapping');
-  const light=root.classList.toggle('light');
-  $('theme').setAttribute('aria-label',light?'Тёмная тема':'Светлая тема');
+  if(root.dataset.tone)delete root.dataset.tone;
+  else root.dataset.tone='ink';
+  $('theme').setAttribute('aria-label',root.dataset.tone?'Светлая тема':'Тёмная тема');
   void root.offsetWidth;
   requestAnimationFrame(()=>root.classList.remove('swapping'));
 };

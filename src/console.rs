@@ -1,0 +1,111 @@
+//! Only the explicitly listed assets are available on the operator listener.
+use crate::server::Runtime;
+use axum::{Router, response::IntoResponse, routing::get};
+
+macro_rules! file {
+    ($mime:literal, $path:literal) => {
+        get(|| async { asset($mime, include_bytes!(concat!("../", $path))) })
+    };
+}
+
+pub fn pages() -> Router<Runtime> {
+    Router::new()
+        .route(
+            "/",
+            file!("text/html; charset=utf-8", "extensions/console/index.html"),
+        )
+        .route(
+            "/console.js",
+            file!(
+                "text/javascript; charset=utf-8",
+                "extensions/console/console.js"
+            ),
+        )
+        .route(
+            "/forms.js",
+            file!(
+                "text/javascript; charset=utf-8",
+                "extensions/console/forms.js"
+            ),
+        )
+        .route(
+            "/console.css",
+            file!("text/css; charset=utf-8", "extensions/console/console.css"),
+        )
+        .route("/ui", file!("text/html; charset=utf-8", "ui/index.html"))
+        .route("/ui/", file!("text/html; charset=utf-8", "ui/index.html"))
+        .route(
+            "/ui/kit.js",
+            file!("text/javascript; charset=utf-8", "ui/kit.js"),
+        )
+        .route(
+            "/ui/app.css",
+            file!("text/css; charset=utf-8", "ui/app.css"),
+        )
+        .route(
+            "/ui/fonts.css",
+            file!("text/css; charset=utf-8", "ui/fonts.css"),
+        )
+        .route(
+            "/ui/fonts/manrope-OFL.txt",
+            file!("text/plain; charset=utf-8", "ui/fonts/manrope-OFL.txt"),
+        )
+        .route(
+            "/ui/fonts/nunito-OFL.txt",
+            file!("text/plain; charset=utf-8", "ui/fonts/nunito-OFL.txt"),
+        )
+        .route(
+            "/ui/lib/assets/fonts/manrope-cyrillic-ext.woff2",
+            file!(
+                "font/woff2",
+                "ui/lib/assets/fonts/manrope-cyrillic-ext.woff2"
+            ),
+        )
+        .route(
+            "/ui/lib/assets/fonts/manrope-cyrillic.woff2",
+            file!("font/woff2", "ui/lib/assets/fonts/manrope-cyrillic.woff2"),
+        )
+        .route(
+            "/ui/lib/assets/fonts/manrope-latin-ext.woff2",
+            file!("font/woff2", "ui/lib/assets/fonts/manrope-latin-ext.woff2"),
+        )
+        .route(
+            "/ui/lib/assets/fonts/manrope-latin.woff2",
+            file!("font/woff2", "ui/lib/assets/fonts/manrope-latin.woff2"),
+        )
+        .route(
+            "/ui/lib/assets/fonts/nunito-cyrillic-ext.woff2",
+            file!(
+                "font/woff2",
+                "ui/lib/assets/fonts/nunito-cyrillic-ext.woff2"
+            ),
+        )
+        .route(
+            "/ui/lib/assets/fonts/nunito-cyrillic.woff2",
+            file!("font/woff2", "ui/lib/assets/fonts/nunito-cyrillic.woff2"),
+        )
+        .route(
+            "/ui/lib/assets/fonts/nunito-latin-ext.woff2",
+            file!("font/woff2", "ui/lib/assets/fonts/nunito-latin-ext.woff2"),
+        )
+        .route(
+            "/ui/lib/assets/fonts/nunito-latin.woff2",
+            file!("font/woff2", "ui/lib/assets/fonts/nunito-latin.woff2"),
+        )
+}
+
+fn asset(mime: &'static str, text: &'static [u8]) -> impl IntoResponse {
+    (
+        [
+            ("content-type", mime),
+            ("cache-control", "no-store"),
+            ("x-frame-options", "DENY"),
+            ("x-content-type-options", "nosniff"),
+            (
+                "content-security-policy",
+                "default-src 'self'; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
+        text,
+    )
+}

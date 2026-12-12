@@ -1,4 +1,5 @@
 mod admin;
+mod console;
 mod dispatch;
 mod health;
 mod http;
