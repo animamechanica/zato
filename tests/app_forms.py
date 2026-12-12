@@ -12,6 +12,7 @@ import decisions
 import images
 import job_fixture as music
 import media
+import speech
 from core import CONSOLE, call, gateway, issue
 from forms import run_browser
 from mock_chat import backend
@@ -23,28 +24,40 @@ def operations(origin, registry, routes, bindings):
     images.images(registry, routes, bindings)
     profiles = {**decisions.PROFILES, decisions.NEURALDEEP: "neuraldeep.decisions.v1"}
     decisions.decisions(registry, routes, bindings, profiles=profiles)
-    media.audio(registry, routes, bindings)
+    speech.contracts(registry, routes, bindings)
     for node in registry["deployments"]:
-        stt, tts = node["offerings"][-2:]
+        stt, tts, speaker = node["offerings"][-3:]
+        stt["features"] = ["diarization"]
         stt["domains"] = {"language": ["ru", "en"]}
         tts["parameters"] = [*tts["parameters"], "language"]
         tts["domains"] = {"language": ["Auto", "Russian", "English"],
                           "voice": ["vivian", "serena"]}
     registry["providers"][1].update(data_policy="external", processing_chain_private=False)
-    registry["deployments"][1].update(base_url=origin, offerings=[stt, tts],
+    registry["deployments"][1].update(base_url=origin, offerings=[stt, tts, speaker],
         auth={"mode": "file", "ref": "file:/run/secrets/synthetic"})
 
 
 class Applications(music.Adapter):
     def do_POST(self):
-        if self.path in ("/engine/stt", "/engine/tts"):
+        if self.path in ("/engine/stt", "/engine/tts", "/v1/audio/embeddings"):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
-            assert self.headers["Authorization"] == "Bearer " + self.server.secret
-            assert not self.headers.get("Cookie") and b"private-upload" not in raw
-            stt = self.path == "/engine/stt"
-            body = media.unpack(self.headers["Content-Type"], raw) if stt else json.loads(raw)
+            assert not self.headers.get("Cookie")
+            assert b"private-upload" not in raw and not self.headers.get(speech.HEADER)
+            tts = self.path == "/engine/tts"
+            body = json.loads(raw) if tts else media.unpack(self.headers["Content-Type"], raw)
             self.server.calls.append((self.path, body))
-            return self.reply(200, {"text": "Речь <b>здесь</b>"} if stt else music.RESULT)
+            if hasattr(self.server, "secret"):
+                assert self.headers["Authorization"] == "Bearer " + self.server.secret
+                return self.reply(200, music.RESULT if tts else {"text": "Речь <b>здесь</b>"})
+            assert not self.headers.get("Authorization")
+            if self.path == "/engine/stt":
+                return self.reply(200, dict(text="Первый. Второй.", segments=[
+                    dict(speaker="Голос <b>1</b>", text="Первый.", start=0, end=2.2),
+                    dict(speaker="Голос 2", text="<i>Второй.</i>", start=62, end=65)]))
+            item = dict(object="embedding", index=0, embedding=speech.VECTOR)
+            return self.reply(200, dict(object="list", model=speech.MODEL, model_revision="test-r1",
+                data=[item], usage=dict(audio_seconds=1.2), quality=dict(speech_ratio=0.9,
+                overlap_ratio=0.15, single_speaker=False, clean_duration_ms=900, snr_db=20)))
         if self.path == "/engine/image":
             return images.Images.do_POST(self)
         if self.path == decisions.NEURALDEEP:
@@ -78,6 +91,11 @@ class Applications(music.Adapter):
 
 
 def check_calls(app, remote):
+    assert [row for row in app.calls if row[0] in ("/engine/stt", "/v1/audio/embeddings")] == [
+        ("/engine/stt", dict(model=b"stt-internal", response_format=b"diarized_json",
+                             file=music.RESULT)),
+        ("/v1/audio/embeddings", dict(model=b"wespeaker", dimensions=b"256", file=music.RESULT)),
+    ]
     assert remote.calls == [
         ("/engine/tts", dict(model="tts-internal", input="browser-speech", voice="serena",
                              language="Russian", response_format="wav")),
@@ -127,15 +145,15 @@ def main():
                 root, {"a": app, "b": remote}, extra=partial(operations, origin)
         ) as (data, admin, op, log):
             features = (music, images, decisions)
-            key = issue(admin, op, operations=[f.OP for f in features]+["audio.speak", "audio.transcribe"],
-                        models=[f.MODEL for f in features]+["demo/stt@r1", "demo/tts@r1"],
+            key = issue(admin, op, operations=[f.OP for f in features]+["audio.speak", "audio.transcribe", speech.OP],
+                        models=[f.MODEL for f in features]+["demo/stt@r1", "demo/tts@r1", speech.MODEL],
                         providers=["a", "b"], private_only=False)["secret"]
             # The runner passes its fixture payload via stdin, outside the SSH command.
             run_browser(args, admin, data, op, {"key": key}, source=Path(__file__).with_suffix(".cjs"))
             check_calls(app, remote)
             visible = json.dumps(call(admin, CONSOLE, op)) + log.read_text()
             assert all(value not in visible for value in (
-                op, key, remote.secret, "private-upload", "browser-", "iVBORw0KGgo"))
+                op, key, remote.secret, "private-upload", "browser-", "iVBORw0KGgo", "[0.0625,", "<i>"))
 
 
 if __name__ == "__main__":

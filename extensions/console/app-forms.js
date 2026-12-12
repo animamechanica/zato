@@ -4,14 +4,19 @@ const appTypes={
   'music.generate':{label:'Создать музыку',glyph:'pulse',feature:'durable_jobs'},
   'image.generate':{label:'Создать изображение',glyph:'box',feature:'base64'},
   'audio.transcribe':{label:'Распознать речь',glyph:'chat',profile:'openai.transcription.v1'},
+  'audio.embed.speaker':{label:'Проверить вектор голоса',glyph:'pulse',profile:'zato.speaker-embeddings.v1',feature:'float'},
   'audio.speak':{label:'Озвучить текст',glyph:'pulse',profile:'openai.speech.v1',feature:'wav'},
   'decision.evaluate':{label:'Проверить решение',glyph:'chart'}
 };
 const decisionPaths={'typesafe.evaluate.v1':'/v1/systemone','zato.decisions.v1':'/api/v1/decisions',
   'neuraldeep.decisions.v1':'/v1/decisions'};
 const decisionLabels=[['choice','Выбор'],['noul','Да или нет'],['score','Шкала']];
+const privateAudio=o=>!o.external&&o.processing_chain_private;
+const canDiarize=o=>privateAudio(o)&&o.features.includes('diarization')&&o.parameters.includes('response_format')&&
+  (!o.domains.response_format||o.domains.response_format.includes('diarized_json'));
 function isApp(o){
   if(!Object.hasOwn(appTypes,o.operation))return false;
+  if(o.operation==='audio.embed.speaker'&&!privateAudio(o))return false;
   const {feature,profile}=appTypes[o.operation];
   if(profile||feature)return (!profile||profile===o.profile)&&(!feature||o.features.includes(feature));
   return Object.hasOwn(decisionPaths,o.profile)&&decisionLabels.some(([k])=>o.features.includes(k))&&
@@ -48,8 +53,8 @@ function decisionResult(answer){
       'Оценка — средний балл по шкале от 0 до '+(Object.keys(answer.legend).length-1)+'.')+'</small>';
 }
 const audioFormats=['wav','mp3','m4a','mp4','ogg','opus','aac','flac','webm'];
-function speechFields(transcribe){
-  return transcribe?'<fieldset><legend>Аудиозапись</legend><div class="inset">'+
+function speechFields(upload){
+  return upload?'<fieldset><legend>Аудиозапись</legend><div class="inset">'+
       '<div class="detailAction"><button class="secondary" type="button" id="pickAudio">'+icon('file')+
       'Выбрать файл</button><code id="audioSummary" aria-live="polite"></code></div>'+
       '<input hidden type="file" id="audioFile" accept=".'+audioFormats.join(',.')+'">'+
@@ -58,7 +63,17 @@ function speechFields(transcribe){
       '<label>Текст для озвучки<textarea required rows="4" id="prompt" maxlength="5000" placeholder="Введите текст"></textarea>'+
       '<small>До 5 000 символов. Результат можно прослушать и скачать в WAV.</small></label>';
 }
-function speechSettings(o,transcribe){
+function speechSettings(o){
+  const transcribe=o.operation==='audio.transcribe', speaker=o.operation==='audio.embed.speaker';
+  if(transcribe||speaker){
+    const limit=o.max_input_bytes;
+    $('audioHint').textContent='WAV, MP3, M4A и другие форматы · до '+
+      (limit<1048576?number(limit/1024)+' КиБ':number(limit/1048576)+' МиБ')+'. Имя файла не отправляется.';
+  }
+  if(speaker){
+    $('speakerWidth').textContent=number(o.dimensions)+'D';
+    return;
+  }
   const language=$('audioLanguage');
   const names={ru:'Русский',en:'Английский',Auto:'Авто',Russian:'Русский',English:'Английский',
     German:'Немецкий',French:'Французский',Spanish:'Испанский',Italian:'Итальянский',
@@ -69,14 +84,15 @@ function speechSettings(o,transcribe){
   language.innerHTML=options(choices,language.value);
   $('languageRow').hidden=language.disabled=!o.parameters.includes('language');
   if(transcribe){
-    $('audioHint').textContent='WAV, MP3, M4A и другие форматы · до '+number(o.max_input_bytes/1048576)+' МиБ. Имя файла не отправляется.';
+    $('diarizeRow').hidden=$('diarize').disabled=!canDiarize(o);
+    $('diarize').checked=false;
   }else{
     const voices=o.domains.voice||['serena'];
     const title=k=>k.split('_').map(s=>s.charAt(0).toUpperCase()+s.slice(1)).join(' ');
     $('voice').innerHTML=options(voices.map(k=>[k,title(k)]),$('voice').value||'serena');
   }
 }
-function audioUpload(model,offer){
+function audioUpload(model,offer,diarized){
   const file=$('audioFile').files[0];
   if(!file?.size)return feedback('Выберите непустой аудиофайл.',$('pickAudio'));
   if(file.size>=offer.max_input_bytes)return feedback('Файл слишком большой для выбранного узла.',$('pickAudio'));
@@ -84,9 +100,37 @@ function audioUpload(model,offer){
   if(!audioFormats.includes(ext))return feedback('Выберите файл в формате '+audioFormats.join(', ')+'.',$('pickAudio'));
   const body=new FormData();
   body.append('model',model);
-  if(!$('audioLanguage').disabled&&$('audioLanguage').value)body.append('language',$('audioLanguage').value);
+  if(offer.operation==='audio.embed.speaker')body.append('dimensions',offer.dimensions);
+  else{
+    if(!$('audioLanguage').disabled&&$('audioLanguage').value)body.append('language',$('audioLanguage').value);
+    if(diarized)body.append('response_format','diarized_json');
+  }
   body.append('file',file,'audio.'+ext);
   return body;
+}
+function transcriptResult(data,diarized){
+  if(!diarized||!data.segments.length)return '<strong>Расшифровка</strong><div class="reply" tabindex="0">'+
+    esc(data.text||'Речь не обнаружена.')+'</div>';
+  const speakers=new Set(data.segments.map(s=>s.speaker));
+  const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')+','+Math.floor(t*10)%10;
+  return '<div class="detailAction"><strong>Расшифровка</strong>'+state('Говорящих · '+speakers.size)+'</div>'+
+    '<div class="reply" tabindex="0">'+data.segments.map(s=>'<div class="segment"><div class="detailAction">'+
+      '<strong>'+esc(s.speaker)+'</strong>'+code(clock(s.start)+' – '+clock(s.end))+'</div>'+esc(s.text)+'</div>').join('')+'</div>';
+}
+function speakerResult(data){
+  const q=data.quality||{};
+  const ratio=v=>v>=0&&v<=1?v:null;
+  const rows=[
+    ['Длительность',data.usage?.audio_seconds,v=>number(v)+' с'],
+    ['Доля речи',ratio(q.speech_ratio),pct],['Одновременная речь',ratio(q.overlap_ratio),pct],
+    ['Доля шума',ratio(q.noise_ratio),pct],
+    ['Чистая речь',q.clean_duration_ms,ms],['Сигнал / шум',q.snr_db,v=>number(v)+' дБ']
+  ];
+  return '<div class="detailAction"><strong>Вектор голоса</strong>'+state(data.data[0].embedding.length+'D','ok')+'</div>'+
+    (q.single_speaker===false?'<small class="warn">Не удалось подтвердить, что на записи один говорящий.</small>':'')+
+    rows.filter(([,v])=>Number.isFinite(v)).map(([label,v,format])=>'<div class="detailAction">'+esc(label)+
+      code(format(v))+'</div>').join('')+
+    '<small class="help">Размерность и отпечаток совпали. Значения вектора скрыты.</small>';
 }
 function speechResult(result,blob){
   result.innerHTML='<div class="detailAction"><strong>Озвучка</strong><a class="ui-button secondary" download="zato.wav">'+
@@ -123,7 +167,7 @@ function openAppForm(model,operation,key=''){
   const {label,glyph}=appTypes[operation];
   const music=operation==='music.generate', decision=operation==='decision.evaluate';
   const transcribe=operation==='audio.transcribe', speak=operation==='audio.speak';
-  const speech=transcribe||speak;
+  const speaker=operation==='audio.embed.speaker', upload=transcribe||speaker, speech=upload||speak;
   const base='http://127.0.0.1:'+Number(snapshot.data_port);
   let current,previous,nonce,lookup=false;
   form(label,glyph,
@@ -134,12 +178,16 @@ function openAppForm(model,operation,key=''){
     '<fieldset class="formGroup" id="appInput">'+
     (decision?decisionFields(offers):'')+
     '<div class="fields"><label>Узел<select id="deployment"></select></label>'+
-    (speech?'<label id="languageRow">Язык<select id="audioLanguage"></select></label>':
+    (speaker?'<label>Размерность<output id="speakerWidth"></output></label>':
+      speech?'<label id="languageRow">Язык<select id="audioLanguage"></select></label>':
       music?stepper('duration','Длительность, с',30,3600):
       decision?'<label>Тип ответа<select id="decisionType"></select></label>':
       '<label>Размер, пикс.<select id="imageSize">'+options(['256x256','512x512','1024x1024','1024x1536','1536x1024']
         .map(size=>[size,size.replace('x',' × ')]),'1024x1024')+'</select></label>')+'</div>'+
-    (speech?speechFields(transcribe):
+    (transcribe?'<label class="switchRow" id="diarizeRow" hidden><input type="checkbox" role="switch" id="diarize">'+
+      '<span>Разделить по говорящим<small>Реплики с метками времени. Только частная обработка.</small></span></label>':'')+
+    (speaker?'<small class="help">Только частная обработка. Выберите короткую запись одного говорящего, желательно WAV 16 кГц.</small>':'')+
+    (speech?speechFields(upload):
       '<label>'+(decision?'Контекст':'Описание')+'<textarea id="prompt" required rows="3" placeholder="'+
       (music?'Жанр, настроение, инструменты':decision?'Текст, который нужно оценить':'Сюжет, композиция, стиль')+'"></textarea></label>')+
     (music?'<label>Текст песни<textarea id="lyrics" rows="3" placeholder="Необязательно"></textarea></label>':'')+
@@ -149,7 +197,7 @@ function openAppForm(model,operation,key=''){
     '<label id="outsideRow" class="switchRow" hidden><input type="checkbox" role="switch" id="sendOutside">'+
       '<span>Внешняя обработка<small id="destination"></small></span></label>'+
     '<section class="inset" aria-live="polite" id="appResult" hidden></section>',
-    transcribe?'Распознать':speak?'Озвучить':decision?'Проверить':'Создать',submit);
+    transcribe?'Распознать':speak?'Озвучить':decision||speaker?'Проверить':'Создать',submit);
   setupDataKey(key);
   $('cancel').insertAdjacentHTML('beforebegin','<button type="button" class="ui-button secondary" id="abortChat" hidden>Не ждать</button>');
   const stop=$('abortChat');
@@ -166,7 +214,7 @@ function openAppForm(model,operation,key=''){
     $('outsideRow').hidden=lookup?!offers.some(o=>o.external):!offer().external;
     $('destination').textContent=lookup?'Разрешить обращение к внешнему владельцу задания с передачей IP.':
       'Узел '+nodeLabel(node.value)+' получит '+(transcribe?'аудиозапись':speak?'текст':'содержимое запроса')+' и ваш IP.';
-    if(speech)speechSettings(offer(),transcribe);
+    if(speech)speechSettings(offer());
     if(decision){
       $('decisionType').innerHTML=options(decisionLabels.filter(([k])=>offer().features.includes(k)),$('decisionType').value);
       criteria();
@@ -179,7 +227,7 @@ function openAppForm(model,operation,key=''){
   }
   deployments();
   node.onchange=destination;
-  if(transcribe){
+  if(upload){
     $('pickAudio').onclick=()=>$('audioFile').click();
     $('audioFile').onchange=e=>{
       outside.checked=false;
@@ -221,7 +269,8 @@ function openAppForm(model,operation,key=''){
     if(!lookup&&offer().external&&!outside.checked)
       return feedback('Подтвердите внешнюю обработку.',outside);
     const headers={Authorization:'Bearer '+token};
-    if(!outside.checked)headers['X-Zato-Policy']='private-only';
+    const diarized=transcribe&&$('diarize').checked;
+    if(!outside.checked||speaker||diarized)headers['X-Zato-Policy']='private-only';
     let body,path;
     if(current||lookup){
       const id=current?.id||$('jobLookup').value.trim();
@@ -231,11 +280,13 @@ function openAppForm(model,operation,key=''){
         path+='/cancel';
         body='{}';
       }else if(button?.id==='jobDownload')path+='/result';
-    }else if(transcribe){
-      body=audioUpload(model.id,offer());
+    }else if(upload){
+      body=audioUpload(model.id,offer(),diarized);
       if(!body)return;
-      path='/v1/audio/transcriptions';
+      path=speaker?'/api/v1/audio/embeddings':'/v1/audio/transcriptions';
+      if(speaker)headers['X-Zato-Output-Fingerprint']=model.output_fingerprint;
       headers['X-Zato-Deployment']=node.value;
+      result.hidden=true;
     }else{
       const prompt=$('prompt').value;
       if(!prompt.trim())return feedback('Заполните поле.',$('prompt'));
@@ -302,7 +353,12 @@ function openAppForm(model,operation,key=''){
           return feedback('Приложение не вернуло WAV.');
         speechResult(result,data);
       }else if(transcribe){
-        result.innerHTML='<strong>Расшифровка</strong><div class="reply" tabindex="0">'+esc(data.text||'Речь не обнаружена.')+'</div>';
+        result.innerHTML=transcriptResult(data,diarized);
+      }else if(speaker){
+        if(response.headers.get('X-Zato-Output-Fingerprint')!==model.output_fingerprint||
+          data.output_fingerprint!==model.output_fingerprint||data.data[0].embedding.length!==offer().dimensions)
+          return feedback('Размерность или отпечаток вектора не совпадают.');
+        result.innerHTML=speakerResult(data);
       }else if(decision){
         if(response.headers.get('X-Zato-Output-Fingerprint')!==model.output_fingerprint)
           return feedback('Не совпадает отпечаток модели.');
@@ -320,7 +376,7 @@ function openAppForm(model,operation,key=''){
         result.replaceChildren(img,link);
       }
       result.hidden=false;
-      result.scrollIntoView({block:'nearest'});
+      result.scrollIntoView({block:upload?'center':'nearest'});
       refresh(true);
     }catch{
       if(result.isConnected)feedback(music&&!current&&!lookup?
@@ -332,5 +388,5 @@ function openAppForm(model,operation,key=''){
       stop.onclick=null;
     }
   }
-  $(key?(transcribe?'pickAudio':'prompt'):'dataKey').focus();
+  $(key?(upload?'pickAudio':'prompt'):'dataKey').focus();
 }

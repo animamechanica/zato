@@ -69,13 +69,13 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                         Some(zato::registry::Domain::Range { min, max }) => Some([min, max]),
                         _ => None,
                     };
-                    let external = r
-                        .provider(&d.provider)
-                        .is_some_and(|p| p.data_policy == "external");
+                    let provider = r.provider(&d.provider);
+                    let external = provider.is_some_and(|p| p.data_policy == "external");
                     providers.insert(&d.provider);
                     offers.push(json!({
                         "id":o.id, "node":d.id, "provider":d.provider, "tokens":tokens,
                         "external":external, "operation":o.operation, "profile":o.profile,
+                        "processing_chain_private":provider.is_some_and(|p|p.processing_chain_private),
                         "dimensions":o.dimensions(), "parameters":o.parameters,
                         "domains":o.domains, "max_input_bytes":o.limits.max_input_bytes,
                         "features":o.features, "limit":o.limits.max_inflight

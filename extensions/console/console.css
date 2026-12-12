@@ -256,6 +256,10 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #appResult a {justify-self:center;font-weight:720;color:var(--foreground)}
 #appResult .row,#appResult .detailAction {flex-wrap:wrap}
 #appResult .detailAction:empty {display:none}
+#speakerWidth {display:flex;align-items:center;min-height:44px;font:550 14px var(--font-mono)}
+.segment+.segment {border-top:1px solid var(--border-subtle);margin-top:10px;padding-top:10px}
+.segment .detailAction {gap:4px;margin-bottom:3px}
+.segment code {color:var(--muted-foreground)}
 .distribution {display:grid;grid-template-columns:minmax(0,1fr) 35% 54px;gap:8px;align-items:center}
 .distribution meter {width:100%;height:10px;border:0;border-radius:var(--radius-pill);background:var(--surface-3)}
 .distribution meter::-webkit-meter-bar {background:var(--surface-3);border:0;height:10px}

@@ -14,8 +14,12 @@ async function run(page){
     if(![admin,data].includes(url.origin)||[key,op].some(t=>url.href.includes(t)))errors.push('unexpected URL');
     const auth=req.headers().authorization;
     if(auth&&auth!=='Bearer '+(url.origin===admin?op:key))errors.push('wrong bearer');
-    if(url.pathname.startsWith('/v1/audio/')&&req.method()==='POST'){
-      if(req.headers()['x-zato-deployment']!=='b-01')errors.push('wrong speech deployment');
+    if(url.pathname.includes('/v1/audio/')&&req.method()==='POST'){
+      const speaker=url.pathname==='/api/v1/audio/embeddings';
+      const local=speaker||req.headers()['x-zato-deployment']==='a-01';
+      if(req.headers()['x-zato-deployment']!==(local?'a-01':'b-01'))errors.push('wrong speech deployment');
+      if(local&&req.headers()['x-zato-policy']!=='private-only')errors.push('missing private policy');
+      if(speaker&&req.headers()['x-zato-output-fingerprint']!=='test-speaker-256-v1')errors.push('missing fingerprint');
       if(req.postDataBuffer()?.includes('private-upload'))errors.push('exposed audio filename');
     }
   });
@@ -37,6 +41,7 @@ async function run(page){
           !tokens.some(t=>document.body.innerText.includes(t));
       },[op,key]),'overflow or exposed key in '+name+' '+width);
       if(process.env.ZATO_SHOTS==='-'){
+        if(name==='speaker')await page.locator('#appResult').evaluate(el=>el.scrollIntoView({block:'center'}));
         const shot=await page.screenshot({animations:'disabled',mask:[page.locator('#dataKey')]});
         console.log('PNG',name+'-'+width,shot.toString('base64'));
       }
@@ -115,7 +120,11 @@ async function run(page){
   await click('submit');
   await shown('#feedback');
   assert.match(await page.innerText('#feedback'),/аудиофайл/);
+  await page.focus('#diarize');
+  await page.keyboard.press('Space');
+  assert(await page.isChecked('#diarize'));
   await page.selectOption('#deployment','b-01');
+  assert(!await page.isChecked('#diarize')&&!await page.locator('#diarizeRow').isVisible());
   await page.selectOption('#audioLanguage','ru');
   await page.check('#sendOutside');
   await page.setInputFiles('#audioFile',{name:'private-upload.wav',mimeType:'audio/wav',buffer:wav});
@@ -132,6 +141,42 @@ async function run(page){
   assert.equal(await page.innerText('#appResult .reply'),'Речь <b>здесь</b>');
   assert(!await page.locator('#appResult b').count());
   await layout('transcribe');
+  await close();
+
+  await open('stt');
+  await page.check('#diarize');
+  assert(!await page.locator('#sendOutside').isVisible());
+  const clip={name:'private-upload.wav',mimeType:'audio/wav',buffer:wav};
+  await page.setInputFiles('#audioFile',clip);
+  await click('submit');
+  await shown('#appResult .segment:first-child, #feedback:not([hidden])');
+  assert.equal(await page.locator('#appResult .segment').count(),2,await page.textContent('#feedback'));
+  const transcript=await page.innerText('#appResult');
+  assert(transcript.includes('Голос <b>1</b>')&&transcript.includes('<i>Второй.</i>'));
+  assert(transcript.includes('1:02,0')&&transcript.includes('0:02,2'));
+  assert(!await page.locator('#appResult b, #appResult i').count());
+  await layout('diarization');
+  await close();
+
+  await open('speaker');
+  assert.equal(await page.locator('#deployment option').count(),1);
+  assert.equal(await page.inputValue('#deployment'),'a-01');
+  assert(!await page.locator('#sendOutside').isVisible());
+  assert.equal(await page.innerText('#speakerWidth'),'256D');
+  await page.setInputFiles('#audioFile',{...clip,buffer:Buffer.alloc(16384)});
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/слишком большой/);
+  await page.setInputFiles('#audioFile',clip);
+  await click('submit');
+  await shown('#appResult:not([hidden]), #feedback:not([hidden])');
+  const summary=await page.innerText('#appResult');
+  assert(summary.includes('256D')&&summary.includes('90%')&&summary.includes('15%'),await page.textContent('#feedback'));
+  assert(summary.includes('один говорящий')&&summary.includes('отпечаток'));
+  assert(!/0[.,]0625|private-upload/.test(await page.innerHTML('#appResult')));
+  assert(await page.evaluate(()=>document.querySelector('#appResult').getBoundingClientRect().bottom<=
+    document.querySelector('#edit .footer').getBoundingClientRect().top+1),'speaker summary is covered by footer');
+  await layout('speaker');
   await close();
 
   await open('image');
@@ -170,7 +215,7 @@ async function run(page){
   await shown('#login');
   assert(await page.evaluate(()=>!localStorage.length&&!sessionStorage.length));
   assert.deepEqual(errors,[]);
-  console.log('PASS '+engine+' model forms, jobs, cancellation, ASR, TTS, consent, WAV, PNG, decisions, 390/1366 px, storage');
+  console.log('PASS '+engine+' model forms, jobs, cancellation, ASR, speakers, private vectors, TTS, consent, WAV, PNG, decisions, 390/1366 px, storage');
 }
 
 (async()=>{
