@@ -1,0 +1,357 @@
+//! Local SQLite control state. One short transaction per check or mutation.
+//! Callers never hold a connection during network I/O. There is no positive
+//! credential cache: an unavailable store fails closed immediately.
+use crate::{hex, registry::Bundle, selection::Policy};
+use hmac_sha256::HMAC;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
+
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    Invalid,
+    UnknownKey,
+    Denied,
+    Unavailable,
+    AlreadyInitialized,
+}
+type Result<T> = std::result::Result<T, Error>;
+impl From<rusqlite::Error> for Error {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Unavailable
+    }
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "invalid input",
+            Self::UnknownKey => "unknown or inactive key",
+            Self::Denied => "invalid credential",
+            Self::Unavailable => "control store unavailable or master key mismatch",
+            Self::AlreadyInitialized => "operator already exists",
+        })
+    }
+}
+impl std::error::Error for Error {}
+
+#[derive(Clone)]
+pub struct Store {
+    path: PathBuf,
+    master: Arc<str>,
+    // Bound SQLite workers even when clients disconnect during a write.
+    workers: Arc<Semaphore>,
+}
+
+pub struct Identity {
+    pub tenant_id: String,
+    pub key_id: String,
+    pub policy: Policy,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub tenant_id: String,
+    pub policy: Policy,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub expires_at: Option<i64>,
+}
+
+fn now() -> Result<i64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Unavailable)?
+        .as_secs() as i64)
+}
+
+fn mint(kind: &str) -> Result<(String, String)> {
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|_| Error::Unavailable)?;
+    let id = format!("{kind}_{}", uuid::Uuid::new_v4().simple());
+    let bearer = format!("{id}.{}", hex(&random));
+    Ok((id, bearer))
+}
+
+fn audit(db: &Connection, actor: &str, action: &str, id: &str, details: Value) -> Result<i64> {
+    db.execute(
+        "INSERT INTO audit_events(occurred_at,actor_id,action,target_id,details_json)
+        VALUES(?1,?2,?3,?4,?5)",
+        params![now()?, actor, action, id, details.to_string()],
+    )?;
+    Ok(db.last_insert_rowid())
+}
+
+impl Store {
+    pub fn new(path: PathBuf, master: String) -> std::result::Result<Self, &'static str> {
+        if master.len() != 64 || !master.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("ZATO_MASTER_KEY must be 32 random bytes in hex");
+        }
+        Ok(Self {
+            path,
+            master: master.into(),
+            workers: Arc::new(Semaphore::new(4)),
+        })
+    }
+
+    fn mac(&self, token: &str) -> [u8; 32] {
+        HMAC::mac(token.as_bytes(), self.master.as_bytes())
+    }
+
+    fn open(&self, create: bool) -> Result<Connection> {
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        if create {
+            flags |= OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        let db = Connection::open_with_flags(&self.path, flags)?;
+        db.busy_timeout(Duration::from_millis(300))?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
+        if !create {
+            let check: Vec<u8> = db.query_row(
+                "SELECT master_check FROM operator WHERE singleton=1",
+                [],
+                |r| r.get(0),
+            )?;
+            if !bool::from(check.ct_eq(&self.mac("zato/master/v1"))) {
+                return Err(Error::Unavailable);
+            }
+        }
+        Ok(db)
+    }
+
+    // Only the local CLI can bootstrap or rotate the operator.
+    pub fn operator_key(&self, rotate: bool) -> Result<Value> {
+        let mut db = self.open(!rotate)?;
+        let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+        if mode != "wal" {
+            return Err(Error::Unavailable);
+        }
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        match version {
+            0 if !rotate => tx.execute_batch(include_str!("../migrations/001-core.sql"))?,
+            1 if !rotate => return Err(Error::AlreadyInitialized),
+            1 => (),
+            _ => return Err(Error::Unavailable),
+        }
+        let (id, secret) = mint("op")?;
+        tx.execute(
+            "INSERT INTO operator(singleton,key_id,verifier,master_check) VALUES(1,?1,?2,?3)
+           ON CONFLICT(singleton) DO UPDATE SET key_id=excluded.key_id,verifier=excluded.verifier",
+            params![id, self.mac(&secret), self.mac("zato/master/v1")],
+        )?;
+        audit(
+            &tx,
+            "local",
+            if rotate {
+                "operator.rotate"
+            } else {
+                "operator.bootstrap"
+            },
+            &id,
+            json!({}),
+        )?;
+        tx.commit()?;
+        Ok(json!({"key_id":id,"secret":secret}))
+    }
+
+    /// The file bundle is the startup authority. Reuse an unchanged revision.
+    pub fn startup(&self, bundle: &Bundle) -> Result<i64> {
+        let mut db = self.open(false)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous = tx
+            .query_row(
+                "SELECT activation FROM active_config JOIN config_revisions
+          USING(revision_id) WHERE digest=?1",
+                [&bundle.digest],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(revision) = previous {
+            return Ok(revision);
+        }
+        let stamp = now()?;
+        tx.execute(
+            "INSERT INTO config_revisions(digest,document_json,created_at,created_by)
+            VALUES(?1,?2,?3,'local') ON CONFLICT(digest) DO NOTHING",
+            params![bundle.digest, bundle.document.to_string(), stamp],
+        )?;
+        let revision = audit(&tx, "local", "config.startup", &bundle.digest, json!({}))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO active_config(singleton,revision_id,activated_at,activation)
+            VALUES(1,(SELECT revision_id FROM config_revisions WHERE digest=?1),?2,?3)",
+            params![bundle.digest, stamp, revision],
+        )?;
+        tx.commit()?;
+        Ok(revision)
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        write: bool,
+        action: impl FnOnce(&Connection, &Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let store = self.clone();
+        let slot = store
+            .workers
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let mut db = store.open(false)?;
+            let behavior = if write {
+                TransactionBehavior::Immediate
+            } else {
+                TransactionBehavior::Deferred
+            };
+            let tx = db.transaction_with_behavior(behavior)?;
+            let result = action(&tx, &store)?;
+            tx.commit()?;
+            Ok(result)
+        })
+        .await
+        .map_err(|_| Error::Unavailable)?
+    }
+
+    fn operator(&self, db: &Connection, token: &str) -> Result<String> {
+        let (id, mac): (String, Vec<u8>) = db.query_row(
+            "SELECT key_id,verifier FROM operator WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if !bool::from(mac.ct_eq(&self.mac(token))) {
+            return Err(Error::Denied);
+        }
+        Ok(id)
+    }
+
+    pub async fn check_operator(&self, token: String) -> Result<()> {
+        self.run(false, move |db, s| s.operator(db, &token).map(|_| ()))
+            .await
+    }
+
+    pub async fn issue(&self, operator: String, grant: Grant) -> Result<Value> {
+        let tenant = grant.tenant_id;
+        if tenant.is_empty()
+            || tenant.len() > 128
+            || !tenant
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            || !grant.policy.valid()
+        {
+            return Err(Error::Invalid);
+        }
+        self.run(true, move |db, s| {
+            let actor = s.operator(db, &operator)?;
+            let stamp = now()?;
+            if grant.expires_at.is_some_and(|t| t <= stamp) {
+                return Err(Error::Invalid);
+            }
+            db.execute(
+                "INSERT INTO tenants(tenant_id) VALUES(?1) ON CONFLICT DO NOTHING",
+                [&tenant],
+            )?;
+            let (id, secret) = mint("zk")?;
+            let rows = db.execute(
+                "INSERT INTO api_keys(key_id,tenant_id,verifier,policy_json,created_at,expires_at)
+              SELECT ?1,tenant_id,?3,?4,?5,?6 FROM tenants WHERE tenant_id=?2 AND enabled=1",
+                params![
+                    id,
+                    tenant,
+                    s.mac(&secret),
+                    json!(grant.policy).to_string(),
+                    stamp,
+                    grant.expires_at
+                ],
+            )?;
+            if rows != 1 {
+                return Err(Error::Invalid);
+            }
+            audit(
+                db,
+                &actor,
+                "key.issue",
+                &id,
+                json!({"tenant_id":tenant,"expires_at":grant.expires_at}),
+            )?;
+            Ok(json!({"key_id":id,"secret":secret}))
+        })
+        .await
+    }
+
+    pub async fn revoke(&self, operator: String, id: String, reason: String) -> Result<Value> {
+        if reason.trim().is_empty() || reason.len() > 512 {
+            return Err(Error::Invalid);
+        }
+        self.run(true, move |db, s| {
+            let actor = s.operator(db, &operator)?;
+            let stamp = now()?;
+            let changed = db.execute(
+                "UPDATE api_keys SET revoked_at=?1 WHERE key_id=?2 AND revoked_at IS NULL",
+                params![stamp, id],
+            )?;
+            if changed == 1 {
+                audit(db, &actor, "key.revoke", &id, json!({"reason":reason}))?;
+            }
+            let revoked: i64 = db
+                .query_row(
+                    "SELECT revoked_at FROM api_keys WHERE key_id=?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(Error::UnknownKey)?;
+            Ok(json!({"key_id":id,"revoked_at":revoked}))
+        })
+        .await
+    }
+
+    pub async fn authenticate(&self, token: String) -> Result<Identity> {
+        self.run(false, move |db, s| {
+            let (id, _) = token.split_once('.').ok_or(Error::Denied)?;
+            let identity = lookup(db, id, Some(s.mac(&token)))?;
+            Ok(identity)
+        })
+        .await
+    }
+
+    pub async fn preview_as(&self, operator: String, id: String) -> Result<Identity> {
+        self.run(false, move |db, s| {
+            s.operator(db, &operator)?;
+            lookup(db, &id, None)
+        })
+        .await
+    }
+}
+
+fn lookup(db: &Connection, id: &str, mac: Option<[u8; 32]>) -> Result<Identity> {
+    let error = if mac.is_some() {
+        Error::Denied
+    } else {
+        Error::UnknownKey
+    };
+    let (tenant_id,stored,policy):(String,Vec<u8>,String)=db.query_row(
+        "SELECT tenant_id,verifier,policy_json FROM api_keys JOIN tenants USING(tenant_id)
+         WHERE key_id=?1 AND enabled=1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?2)",
+        params![id,now()?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(error)?;
+    if mac.is_some_and(|x| !bool::from(x.ct_eq(&stored))) {
+        return Err(Error::Denied);
+    }
+    let policy: Policy = serde_json::from_str(&policy).map_err(|_| Error::Unavailable)?;
+    if !policy.valid() {
+        return Err(Error::Unavailable);
+    }
+    Ok(Identity {
+        key_id: id.into(),
+        tenant_id,
+        policy,
+    })
+}

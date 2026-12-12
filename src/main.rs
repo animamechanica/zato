@@ -19,6 +19,13 @@ struct Gateway {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [cmd, db] = args.as_slice()
+        && matches!(cmd.as_str(), "bootstrap" | "rotate-operator")
+    {
+        let store = zato::auth::Store::new(db.into(), env::var("ZATO_MASTER_KEY")?)?;
+        println!("{}", store.operator_key(cmd == "rotate-operator")?);
+        return Ok(());
+    }
     if let [cmd, root, flags @ ..] = args.as_slice()
         && cmd == "validate"
     {
