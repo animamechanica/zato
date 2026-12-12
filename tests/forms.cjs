@@ -81,6 +81,11 @@ async function run(page) {
   await restore();
   assert.equal(await page.innerText('#environment'),'Admin API');
   await shot('home');
+  await nav('analytics');
+  await shown('#requestCount');
+  assert.equal(await page.innerText('#requestCount'),'0');
+  assert.equal(await page.innerText('#hitRate'),'—');
+  await nav('overview');
   await click('action');
   await shown('#tenant');
   await shot('issue');
@@ -284,6 +289,47 @@ async function run(page) {
   await click('submit');
   await shown('#view .empty');
   await storage(true);
+  await nav('analytics');
+  await shown('#requestCount');
+  assert.equal(await page.innerText('#requestCount'),'5');
+  await page.selectOption('#by-tenant','browser-client');
+  await page.getByText('30%',{exact:true}).first().waitFor();
+  await page.waitForFunction(()=>document.getElementById('requestCount')?.textContent==='1');
+  assert.equal(await page.innerText('#hitRate'),'30%');
+  await page.click('[data-group="key_id"]');
+  await shown('[data-group="key_id"][aria-pressed=true]');
+  await page.click('.drill');
+  await page.waitForFunction(()=>document.getElementById('by-key_id').value.startsWith('zk_'));
+  await page.selectOption('#period','1');
+  await shown('#report:not([aria-busy])');
+  await page.selectOption('#chooseMetric','ttfb_ms');
+  assert.equal(await page.locator('.plot svg').count(),3);
+  assert(!await page.locator('#report').evaluate(el=>el.innerText.includes('browser-fixture')));
+  await shot('analytics-1024');
+  await page.setViewportSize({width:390,height:844});
+  await shot('analytics-390');
+  await page.setViewportSize({width:320,height:710});
+  await shot('analytics-320');
+  await page.setViewportSize({width:1366,height:840});
+  await click('theme');
+  await click('action');
+  await shown('#report:not([aria-busy])');
+  assert.equal(await page.inputValue('#by-key_id'),'');
+  await shot('analytics');
+  await shown('.gufo');
+  assert.match(await page.innerText('.gufo'),/1 \/ 3/);
+  assert.match(await page.innerText('.gufo'),/85%/);
+  await page.click('.gufo summary');
+  await page.locator('.gufo').scrollIntoViewIfNeeded();
+  await shot('gufo');
+  await nav('nodes');
+  await page.locator('tbody .more').first().click();
+  await page.click('#detail summary');
+  await page.locator('#detail summary').click();
+  await page.click('#detail a[href="#analytics"]');
+  await shown('#requestCount');
+  assert.equal(await page.inputValue('#by-node'),'a-01');
+  assert.equal(await page.innerText('#requestCount'),'4');
   await click('logout');
   await shown('#login');
   assert(!await page.inputValue('#token'));
@@ -303,7 +349,7 @@ async function run(page) {
   assert(!await page.locator('#workspace').isVisible());
   assert(!await page.inputValue('#token'));
   assert.deepEqual(errors,[]);
-  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, session restore, logout, stale 401');
+  console.log('PASS /ui, fonts, sign-in, scope, analytics, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, session restore, logout, stale 401');
 }
 
 (async()=>{

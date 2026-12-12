@@ -47,7 +47,7 @@ def handler(data, admin, op):
             if not self.allowed_host():
                 return self.send(b"", status=403)
             try:
-                if (self.path in ("/", "/console.css", "/console.js", "/forms.js", "/ui")
+                if (self.path in ("/", "/console.css", "/console.js", "/forms.js", "/analytics.js", "/ui")
                         or self.path.startswith("/ui/")):
                     conn = connect(admin)
                     try:
@@ -61,6 +61,8 @@ def handler(data, admin, op):
                     return self.send(b"", status=404)
                 state = call(admin, SNAPSHOT, op)
                 state["stand"] = True
+                for item in state["requests"]:
+                    item["key_id"] = names.get(item["key_id"])
                 for item in state["keys"]:
                     item["id"] = names[item["id"]]
                 state["keys"].sort(key=lambda key: key["id"])

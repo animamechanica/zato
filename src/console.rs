@@ -22,6 +22,13 @@ pub fn pages() -> Router<Runtime> {
             ),
         )
         .route(
+            "/analytics.js",
+            file!(
+                "text/javascript; charset=utf-8",
+                "extensions/console/analytics.js"
+            ),
+        )
+        .route(
             "/forms.js",
             file!(
                 "text/javascript; charset=utf-8",

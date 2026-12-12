@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/console.css">
   <script defer src="/console.js"></script>
+  <script defer src="/analytics.js"></script>
   <script defer src="/forms.js"></script>
 </head>
 <body class="shell-grid locked">
@@ -16,6 +17,7 @@
   <symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.2M6 17.5h.2M15 6.5h3M15 17.5h3"/></symbol>
   <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
   <symbol id="key" viewBox="0 0 24 24"><path d="M14 13.5A6 6 0 1 0 10.5 10L2 18.5V22h4v-3h3v-2h1.5Z"/><circle cx="17" cy="7" r=".8"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></symbol>
   <symbol id="list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></symbol>
   <symbol id="route" viewBox="0 0 24 24"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M5 8v7q0 4 4 4h7M11 5h10M17 1l4 4-4 4"/></symbol>
   <symbol id="reload" viewBox="0 0 24 24"><path d="M21 5v6h-6M3 19v-6h6M21 11a9 9 0 0 0-17-3M3 13a9 9 0 0 0 17 3"/></symbol>
@@ -58,6 +60,7 @@
     </div>
     <div class="sidebar-group">
       <p class="sidebar-label">Мониторинг</p>
+      <a href="#analytics" id="statsLink" hidden><svg><use href="#chart"/></svg>Статистика</a>
       <a href="#requests"><svg><use href="#list"/></svg>Запросы</a>
     </div>
     <div class="sidebar-group config" hidden>

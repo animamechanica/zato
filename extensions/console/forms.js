@@ -77,6 +77,12 @@ function configureActions() {
   const button=$('action');
   button.hidden=!!snapshot.stand;
   if(snapshot.stand)return;
+  if(page==='analytics'){
+    $('test').hidden=true;
+    button.innerHTML=icon('reload')+'Сбросить фильтры';
+    button.onclick=()=>{resetAnalytics();renderAnalytics()};
+    return;
+  }
   $('test').className='ui-button secondary';
   $('test').hidden=!chatKeys().length||!chatModels().length;
   const modes=Object.keys(textOperations).filter(op=>snapshot.keys.some(k=>k.policy.operations.includes(op))&&

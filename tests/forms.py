@@ -19,6 +19,28 @@ from text import FINGERPRINT, HEADER, Text, text
 
 
 class ConsoleApp(Text):
+    def do_GET(self):
+        if self.path == "/metrics":
+            body = b"""llamacpp:requests_processing 1
+llamacpp:requests_deferred 2
+llamacpp:predicted_tokens_seconds 75
+llamacpp:prompt_tokens_seconds 230
+llamacpp:kv_cache_usage_ratio 0.1
+gufo_prefix_cache_hits_total 850
+gufo_prefix_cache_queries_total 1000
+gufo_time_to_first_token_seconds_count 10
+gufo_time_to_first_token_seconds_sum 5
+gufo_request_queue_seconds_count 10
+gufo_request_queue_seconds_sum 0.1
+"""
+        elif self.path == "/props":
+            body = b'{"total_slots":3,"default_generation_settings":{"n_ctx":262144}}'
+        else:
+            return super().do_GET()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         if self.path == "/engine/chat":
             return App.do_POST(self)
@@ -88,7 +110,7 @@ def main():
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"
             stage.mkdir(parents=True)
-            digest = bundle(stage, {"a": a, "b": b}, configure, extra=operations)
+            digest = bundle(stage, {"a": a, "b": b}, configure, extra=operations, app_id="gufo")
             stage.rename(stage.with_name(digest))
             run_browser(args, admin, data, op, digest)
             state = call(admin, CONSOLE, op)
@@ -102,6 +124,8 @@ def main():
                     "key.issue", "key.revoke", "deployment.settings",
                     "deployment.settings", "config.activate", "key.issue", "key.revoke",
                     "key.issue", "key.revoke", "key.issue", "key.revoke"]
+            assert "gufo" not in state["nodes"][1]
+            assert state["nodes"][0]["gufo"]["lanes"] == 3
             assert len(a.calls) == 4 and len(b.calls) == 1
             assert a.calls[1][2]["store"] is False
             assert a.calls[2][2]["input"] == "limit"

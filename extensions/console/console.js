@@ -10,7 +10,7 @@ const state = (text,tone='') => {
   return '<span class="state ui-badge badge-pill '+variant+' '+tone+'">'+(glyph?icon(glyph):'')+esc(text)+'</span>';
 };
 const admin = '/admin/v1/';
-const titles = {overview:'Обзор шлюза',nodes:'Узлы',models:'Модели',keys:'Ключи доступа',requests:'Журнал запросов'};
+const titles = {analytics:'Статистика',overview:'Обзор шлюза',nodes:'Узлы',models:'Модели',keys:'Ключи доступа',requests:'Журнал запросов'};
 const states = {ready:'Готов',cold:'Холодный',unavailable:'Недоступен',unknown:'Неизвестно',draining:'Выводится'};
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
 const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;
@@ -83,6 +83,7 @@ function showLogin(message) {
   document.body.classList.add('locked');
   placeTools();
   selectedKey=selectedModel=filter=query='';
+  resetAnalytics();
   lastLimit=undefined;
   $('modal').close();
   $('view').replaceChildren(); $('detail').replaceChildren();
@@ -123,7 +124,7 @@ async function refresh(force=false) {
     $('login').hidden=true;
     $('test').disabled=!chatKeys().length||!chatModels().length;
     notice();
-    if(force||changed) render();
+    if(force||changed||page==='analytics') render();
   } catch(e) {
     if(version!==generation) return;
     if(!snapshot)return showLogin('Шлюз не отвечает. Обновите страницу для повторного входа.');
@@ -182,7 +183,7 @@ function table(section,limit) {
   let records=snapshot[section].map((item,i)=>({item,i}));
   if(section==='requests' && page==='requests'){
     records=records.filter(({item:r})=>(!filter||r.node===filter) &&
-      [r.id,r.model,r.resolved,r.node,r.code,r.outcome].join(' ').toLowerCase().includes(query.toLowerCase()));
+      [r.id,r.model,r.resolved,r.node,r.code,r.outcome,r.key_id,r.tenant].join(' ').toLowerCase().includes(query.toLowerCase()));
   }
   if(!records.length) {
     const text=section==='requests' ? (snapshot.requests.length?'Совпадений нет':
@@ -207,28 +208,35 @@ function options(items,selected) {
 }
 function render() {
   if(!snapshot)return;
+  $('statsLink').hidden=!!snapshot.stand;
+  if(snapshot.stand&&page==='analytics')page='overview';
   configureActions();
   const sub={
     overview:snapshot.stand?'Тестовый шлюз работает локально. Ответы моделей имитируются.':'Состояние узлов и активной конфигурации',
     models:'Опубликованные модели и их псевдонимы',
     keys:snapshot.more_keys?'Последние 100 активных ключей':'Активные ключи данных и их ограничения',
     nodes:'Состояние приложений и текущая нагрузка',
+    analytics:'Запросы через ZATO за выбранный период',
     requests:'Последние 50 завершённых вызовов. Содержимое запросов не хранится.'
   };
   document.querySelectorAll('nav a').forEach(el=>{
     el.classList.toggle('nav-active',el.hash==='#'+page);
-    if(el.hash==='#'+page) el.setAttribute('aria-current','page');
+    if(el.hash==='#'+page){
+      if(compact.matches&&!el.hasAttribute('aria-current'))el.scrollIntoView({block:'nearest',inline:'center'});
+      el.setAttribute('aria-current','page');
+    }
     else el.removeAttribute('aria-current');
   });
   $('pageTitle').textContent=titles[page]; $('subtitle').textContent=sub[page];
   document.title='ZATO · '+titles[page];
+  if(page==='analytics') return renderAnalytics();
   if(page==='overview') {
     const registry=(section,n)=>'<section class="registry">'+titleLink(section)+table(section,n)+'</section>';
     $('view').innerHTML=summary()+registry('nodes',5)+registry('requests',6);
   } else if(page==='requests'){
     if(!$('search')){
       $('view').innerHTML='<section class="registry"><div class="filter"><label>'+icon('find')+
-        '<input class="ui-control" type="search" id="search" aria-label="Поиск по запросам" placeholder="Модель, ID или статус"></label>'+
+        '<input class="ui-control" type="search" id="search" aria-label="Поиск по запросам" placeholder="Клиент, ключ, модель, ID или статус"></label>'+
         '<select class="ui-control" id="filter" aria-label="Фильтр по узлу"></select></div><div id="results"></div></section>';
       $('search').value=query;
       $('search').oninput=e=>{query=e.target.value.trim();render()};
@@ -276,15 +284,23 @@ function inspect(section,v) {
       ['Частная сеть',p.private_only?'Обязательна':'По выбору'],['Параллельных',p.max_inflight],
       ['Резервный узел',p.allow_fallbacks?'Разрешён':'Запрещён']]);
   }else{
-    details('Запрос · '+time(v.at),[['ID',v.id],['Операция',v.operation],['Модель',v.model],['Версия',v.resolved],
+    details('Запрос · '+time(v.at),[['ID',v.id],['Клиент',v.tenant],['ID ключа',v.key_id],['Операция',v.operation],['Модель',v.model],['Версия',v.resolved],
       ['Узел',v.node],['HTTP',v.code],['Результат',v.outcome],['Попыток',v.attempts],
-      ['Задержка',v.ms+' мс'],['Входные токены',v.usage.prompt_tokens],
-      ['Выходные токены',v.usage.completion_tokens],['Конфигурация','r'+v.revision]]);
+      ['Задержка',ms(v.ms)],['Заголовки',ms(v.headers_ms)],['Первый байт',ms(v.ttfb_ms)],
+      ['Первый токен SSE',ms(v.ttft_ms)],['Входные токены',v.usage.prompt_tokens],
+      ['Из кеша',v.usage.input_cache_read],['Запись в кеш',v.usage.input_cache_write],
+      ['Выходные токены',v.usage.completion_tokens],['Рассуждение',v.usage.output_reasoning],
+      ['Источник',v.usage_source],['Конфигурация','r'+v.revision]]);
+    if(v.usage.gufo)$('detail').insertAdjacentHTML('beforeend',metricDetails('Метрики Gufo',v.usage.gufo));
   }
-  if(!snapshot.stand)detailActions(section,v);
+  if(!snapshot.stand){
+    detailActions(section,v);
+    if(section==='nodes'||section==='keys')analyticsAction(section,v);
+  }
 }
 
 function navigate() {
+  $('toast').hidden=true;
   const hash=location.hash.slice(1);
   page=Object.hasOwn(titles,hash)?hash:'overview';
   if(!$('dismiss').disabled)$('modal').close();

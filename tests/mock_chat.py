@@ -128,13 +128,13 @@ def backend(tls=None, handler=App):
             thread.join()
 
 
-def bundle(root, servers, configure=None, *, extra=None):
+def bundle(root, servers, configure=None, *, extra=None, app_id="test"):
     (root / "apps").mkdir()
     (root / "certificates").mkdir()
     binding = {"profile": PROFILE, "method": "POST", "request": "json",
                "response": "json-or-sse"}
     app = {"api_version": "zato.app/v1alpha1", "kind": "AppManifest",
-           "id": "test", "version": "test-only",
+           "id": app_id, "version": "test-only",
            "management": {"mode": "external", "health_path": "/health"},
            "operations": [dict(binding, id="llm.chat", path="/engine/chat")]}
     routes = {"api_version": "zato.routes/v1alpha1", "routes": [
@@ -161,7 +161,7 @@ def bundle(root, servers, configure=None, *, extra=None):
             "limits": {"max_input_bytes": 4096, "max_inflight": 2}, "approved": True,
         }
         registry["deployments"].append({
-            "id": name + "-01", "provider": name, "app": "test",
+            "id": name + "-01", "provider": name, "app": app_id,
             "base_url": f"http://127.0.0.1:{server.server_port}",
             "auth": {"mode": "none", "ref": None}, "enabled": True,
             "capacity_group": "shared", "offerings": [offer],
@@ -170,7 +170,7 @@ def bundle(root, servers, configure=None, *, extra=None):
         extra(registry, routes["routes"], app["operations"])
     if configure:
         configure(registry)
-    for name, doc in [("registry", registry), ("routes", routes), ("apps/test.app", app)]:
+    for name, doc in [("registry", registry), ("routes", routes), (f"apps/{app_id}.app", app)]:
         (root / (name + ".yaml")).write_text(json.dumps(doc))
     digest = json.loads(subprocess.check_output([BIN, "validate", root]))["digest"]
     for offer in (o for d in registry["deployments"] for o in d["offerings"]):
