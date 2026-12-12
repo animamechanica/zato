@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 use zato::{
     auth::Grant,
-    registry::CHAT,
     selection::{self, Preview},
 };
 
@@ -59,7 +58,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                     };
                     offers.push(
                         json!({"id":o.id,"node":d.id,"provider":d.provider,"tokens":tokens,
-                    "features":o.features,"limit":o.limits.max_inflight}),
+                    "operation":o.operation,"features":o.features,"limit":o.limits.max_inflight}),
                     );
                 }
             }
@@ -250,7 +249,11 @@ async fn issue(
 ) -> Result<Json<Value>, Fault> {
     let (grant, _) = read_json::<Grant>(req, 65536).await?;
     let registry = &s.bundle.registry;
-    if grant.policy.operations.iter().any(|op| op != CHAT)
+    if grant
+        .policy
+        .operations
+        .iter()
+        .any(|op| !s.bundle.routes.iter().any(|r| r.operation == *op))
         || grant
             .policy
             .models

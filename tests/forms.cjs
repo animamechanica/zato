@@ -141,7 +141,23 @@ async function run(page) {
     await page.setViewportSize({width,height:780});
     await shot('issue-'+width);
   }
-  await page.keyboard.press('Escape');
+  await page.fill('#tenant','audio-client');
+  await page.uncheck('[name=operations][value="llm.chat"]');
+  await page.check('[name=operations][value="audio.transcribe"]');
+  await click('submit');
+  await shown('#feedback');
+  await page.uncheck('[name=models][value="demo/chat@r1"]');
+  await page.check('[name=models][value="demo/stt@r1"]');
+  await click('submit');
+  await shown('#secret');
+  assert(!await page.locator('#tryKey').isVisible());
+  await click('finish');
+  await page.locator('tbody .more').first().click();
+  assert.match(await page.innerText('#detail'),/audio\.transcribe/);
+  await click('manage');
+  await page.fill('#reason','Тест доступа к аудио');
+  await click('submit');
+  await shown('#view .empty');
   await click('logout');
   await shown('#login');
   assert.equal(await page.inputValue('#token'),'');
@@ -153,7 +169,7 @@ async function run(page) {
   await page.click('#login .primary');
   await shown('#workspace');
   assert.deepEqual(errors,[]);
-  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, preview, revoke, drain, resume, stage, 2 themes, 8 widths, logout');
+  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, preview, revoke, drain, resume, stage, scoped audio key, 2 themes, 8 widths, logout');
 }
 
 (async()=>{

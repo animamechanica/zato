@@ -8,6 +8,7 @@ mod proxy;
 mod server;
 mod stream;
 mod transport;
+mod upload;
 
 use axum::{
     Router,

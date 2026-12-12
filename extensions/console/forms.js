@@ -78,16 +78,17 @@ function configureActions() {
   button.hidden=!!snapshot.stand;
   if(snapshot.stand)return;
   $('test').className='ui-button secondary';
-  $('test').hidden=!snapshot.keys.length||!snapshot.models.length;
+  $('test').hidden=!chatKeys().length||!chatModels().length;
   const action=page==='nodes'||!snapshot.models.length
     ?['plus','Подключить узел',()=>packageForm()]
-    :page==='keys'||!snapshot.keys.length
+    :page==='keys'||!chatKeys().length||!chatModels().length
       ?['plus','Выдать ключ',issueKey]
       :['chat','Открыть чат',()=>openChat()];
   button.innerHTML=icon(action[0])+action[1];
   button.onclick=action[2];
 }
 function detailActions(section,item) {
+  if(section==='models'&&!item.offers.some(isChat))return;
   const actions={
     models:['chat','Открыть чат',()=>openChat('',item.id)],
     keys:['stop','Отозвать ключ',()=>withdraw(item,true)],
@@ -180,6 +181,7 @@ function choices(title,name,items) {
 }
 function issueKey() {
   const models=snapshot.models;
+  const operations=[...new Set(models.flatMap(m=>m.offers.map(o=>o.operation)))];
   const providers=[...new Set(models.flatMap(m=>m.offers.map(o=>o.provider)))];
   const nodes=p=>[...new Set(models.flatMap(m=>m.offers.filter(o=>o.provider===p).map(o=>o.node)))];
   form('Выдать ключ','key',
@@ -189,24 +191,31 @@ function issueKey() {
     options([['1','24 часа'],['7','7 дней'],['30','30 дней'],['90','90 дней'],['0','Бессрочно']],'30')+'</select></label>'+
     stepper('parallel','Параллельность',1,65535)+'</div>'+
     choices('Модели','models',models.map(m=>[m.id,m.aliases.join(', ')]))+
+    (operations.length>1?choices('Операции','operations',operations.map(op=>
+      [op,models.filter(m=>m.offers.some(o=>o.operation===op)).map(m=>m.id).join(', ')])):'')+
     choices('Провайдеры','providers',providers.map(p=>[p,nodes(p).join(', ')]))+
     '<label class="switchRow"><input type="checkbox" role="switch" id="fallback">'+
     '<span>Резервный маршрут<small>Разрешить клиенту другой узел при сбое.</small></span></label>',
     'Выдать ключ',async()=>{
       const values=new FormData($('edit'));
       const ids=values.getAll('models'), allowed=values.getAll('providers');
+      const ops=operations.length>1?values.getAll('operations'):operations;
+      if(!ops.length)return feedback('Выберите операцию.');
       if(!ids.length||!allowed.length)return feedback('Выберите модель и провайдера.');
-      if(models.some(m=>ids.includes(m.id)&&!m.offers.some(o=>allowed.includes(o.provider))))
-        return feedback('Для каждой модели выберите хотя бы одного подходящего провайдера.');
+      const chosen=models.filter(m=>ids.includes(m.id));
+      const eligible=o=>allowed.includes(o.provider)&&ops.includes(o.operation);
+      if(chosen.some(m=>!m.offers.some(eligible))||
+        ops.some(op=>!chosen.some(m=>m.offers.some(o=>o.operation===op&&eligible(o)))))
+        return feedback('Проверьте сочетание моделей, операций и провайдеров.');
       const days=Number($('expiry').value);
       const tenant=$('tenant').value;
       const key=await api(admin+'keys',{tenant_id:tenant,expires_at:days?Math.floor(Date.now()/1000)+days*86400:null,
-        policy:{operations:['llm.chat'],models:ids,providers:allowed,private_only:true,
+        policy:{operations:ops,models:ids,providers:allowed,private_only:true,
           allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber}});
       selectedKey=key.key_id;
-      savedKey(tenant,key,ids[0]);
+      savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>isChat(o)&&eligible(o)))?.id);
       refresh(true);
-    },{note:'Chat · Только частная сеть'});
+    },{note:(operations.length===1?operations[0]+' · ':'')+'Только частная сеть'});
 }
 function savedKey(tenant,key,model) {
   show('Ключ выдан','<p>Сохраните ключ для '+code(tenant)+'. После закрытия окна увидеть его снова нельзя.</p>'+
@@ -234,6 +243,7 @@ function savedKey(tenant,key,model) {
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };
   $('finish').onclick=()=>$('modal').close();
+  $('tryKey').hidden=!model;
   $('tryKey').onclick=()=>openChat(key.secret,model);
 }
 function withdraw(item,isKey) {
@@ -323,7 +333,7 @@ function reviewPackage(revision,digest,next) {
     });
 }
 function openChat(key='',model='',limit,expectedKey='') {
-  const models=snapshot.models.flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
+  const models=chatModels().flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
   const endpoint='http://127.0.0.1:'+Number(snapshot.data_port)+'/v1';
   form('Чат с моделью','chat',
     '<label for="dataKey">Ключ доступа<span class="password">'+icon('key')+
@@ -403,7 +413,7 @@ function openChat(key='',model='',limit,expectedKey='') {
   cancel.insertAdjacentHTML('beforebegin','<button type="button" class="secondary bad" hidden id="abortChat">Остановить</button>');
   function settings(force) {
     const id=$('chatModel').value;
-    const offers=snapshot.models.find(m=>m.id===id||m.aliases.includes(id))?.offers||[];
+    const offers=snapshot.models.find(m=>m.id===id||m.aliases.includes(id))?.offers.filter(isChat)||[];
     if(force){
       const ids=[...new Set(offers.map(o=>o.node))];
       $('deployment').innerHTML=options([['','Автоматически'],...ids.map(n=>[n,n])]);

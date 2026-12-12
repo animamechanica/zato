@@ -83,18 +83,30 @@ pub fn relay(
     upstream: reqwest::Response,
     mut trace: Trace,
     permits: (OwnedSemaphorePermit, Permit, Permit),
+    mime: &'static str,
 ) -> Response {
     trace.status = Some(200);
-    let initial = Some((upstream, trace, permits, Observer::default()));
+    let initial = Some((
+        upstream,
+        trace,
+        permits,
+        (mime == "text/event-stream").then(Observer::default),
+    ));
     let stream = unfold(initial, |state| async move {
         let (mut upstream, mut trace, permits, mut observer) = state?;
-        match upstream.chunk().await {
-            Ok(Some(chunk)) => {
+        match tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
                 trace.record(chunk.len());
-                observer.observe(&chunk, &mut trace.usage);
+                if let Some(obs) = &mut observer {
+                    obs.observe(&chunk, &mut trace.usage);
+                }
                 Some((Ok(chunk), Some((upstream, trace, permits, observer))))
             }
-            Ok(None) if observer.done && !observer.error => {
+            Ok(Ok(None))
+                if observer
+                    .as_ref()
+                    .map_or(trace.bytes > 0, |obs| obs.done && !obs.error) =>
+            {
                 trace.finish(200, "ok");
                 None
             }
@@ -105,10 +117,7 @@ pub fn relay(
         }
     });
     (
-        [
-            ("content-type", "text/event-stream"),
-            ("x-accel-buffering", "no"),
-        ],
+        [("content-type", mime), ("x-accel-buffering", "no")],
         Body::from_stream(stream),
     )
         .into_response()

@@ -17,7 +17,7 @@ use std::{
 use tokio::{net::TcpListener, sync::Semaphore};
 use zato::{
     auth::{Identity, Store},
-    registry::{Bundle, CHAT, CHAT_PROFILE},
+    registry::Bundle,
     selection::{self, Candidate, Observations, Policy, Request},
     usage::Recent,
 };
@@ -233,16 +233,7 @@ fn prepare(root: &Path, expected: Option<&str>) -> Result<Prepared, String> {
         return Err("package digest mismatch".into());
     }
     bundle.check_reports(&path)?;
-    let [route] = bundle.routes.as_slice() else {
-        return Err("expected one Chat route".into());
-    };
-    if route.operation != CHAT
-        || route.profile != CHAT_PROFILE
-        || route.method != "POST"
-        || route.path != "/v1/chat/completions"
-        || route.request != "json"
-        || route.response != "json-or-sse"
-    {
+    if bundle.routes.is_empty() || bundle.routes.iter().any(|r| !http::supported(r)) {
         return Err("unsupported route".into());
     }
     let upstreams = Origins::load()?.compile(&bundle)?;

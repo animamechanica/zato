@@ -110,8 +110,8 @@ class App(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def backend(tls=None):
-    with ThreadingHTTPServer(("127.0.0.1", 0), App) as server:
+def backend(tls=None, handler=App):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.calls = []
@@ -128,7 +128,7 @@ def backend(tls=None):
             thread.join()
 
 
-def bundle(root, servers, configure=None):
+def bundle(root, servers, configure=None, *, extra=None):
     (root / "apps").mkdir()
     (root / "certificates").mkdir()
     binding = {"profile": PROFILE, "method": "POST", "request": "json",
@@ -166,16 +166,18 @@ def bundle(root, servers, configure=None):
             "auth": {"mode": "none", "ref": None}, "enabled": True,
             "capacity_group": "shared", "offerings": [offer],
         })
+    if extra:
+        extra(registry, routes["routes"], app["operations"])
     if configure:
         configure(registry)
     for name, doc in [("registry", registry), ("routes", routes), ("apps/test.app", app)]:
         (root / (name + ".yaml")).write_text(json.dumps(doc))
     digest = json.loads(subprocess.check_output([BIN, "validate", root]))["digest"]
-    for name in servers:
-        report = {"offering": name + ".chat", "model_revision": "test-r1",
-                  "profile": PROFILE, "runtime": "mock", "sdk": "mock",
+    for offer in (o for d in registry["deployments"] for o in d["offerings"]):
+        report = {"offering": offer["id"], "model_revision": "test-r1",
+                  "profile": offer["profile"], "runtime": "mock", "sdk": "mock",
                   "suite": "synthetic-only", "checked_at": "2026-09-26T12:00:00Z",
                   "environment": "local-test", "contract_sha256": digest,
                   "tests_passed": True}
-        (root / "certificates" / (name + ".chat.json")).write_text(json.dumps(report))
+        (root / "certificates" / (offer["id"] + ".json")).write_text(json.dumps(report))
     return digest

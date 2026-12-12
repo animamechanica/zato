@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from core import ADMIN, CONSOLE, backend, call, gateway
+from media import audio
 from mock_chat import bundle
 
 
@@ -58,7 +59,7 @@ def main():
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"
             stage.mkdir(parents=True)
-            digest = bundle(stage, {"a": a, "b": b})
+            digest = bundle(stage, {"a": a, "b": b}, extra=audio)
             stage.rename(stage.with_name(digest))
             run_browser(args, admin, data, op, digest)
             state = call(admin, CONSOLE, op)
@@ -70,7 +71,7 @@ def main():
                                      "ORDER BY event_id", (initial["revision"],))
                 assert [row[0] for row in actions] == [
                     "key.issue", "key.revoke", "deployment.drain",
-                    "config.activate", "config.activate"]
+                    "config.activate", "config.activate", "key.issue", "key.revoke"]
             assert len(a.calls) == 1 and not b.calls
             assert op not in path.read_text() and "browser-fixture" not in path.read_text()
 

@@ -105,15 +105,15 @@ def check_publication(root, servers):
 
 
 @contextmanager
-def gateway(root, servers):
-    digest = bundle(root, servers)
+def gateway(root, servers, *, extra=None, **options):
+    digest = bundle(root, servers, extra=extra)
     env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
     db = root / "control.db"
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
     path = root / "events.log"
     with path.open("w") as log:
         proc = subprocess.Popen([BIN, "serve", root, db, "0", "0"], env=env,
-                                stdout=subprocess.PIPE, stderr=log)
+                                stdout=subprocess.PIPE, stderr=log, **options)
         try:
             line = proc.stdout.readline()
             assert line, path.read_text()

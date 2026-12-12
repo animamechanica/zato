@@ -17,6 +17,9 @@ const total = u => u.complete ? u.prompt_tokens + u.completion_tokens : null;
 const keyName = k => snapshot.stand ? (k.id==='lab'?'Только lab':'Все узлы') : k.tenant+' · '+short(k.id);
 const nodeState = n => state(states[n.state]||'Неизвестно',n.state==='ready'?'ok':'warn');
 const outcome = r => state(r.code ?? 'Обрыв',r.outcome==='ok'?'ok':r.code===200?'warn':'bad');
+const isChat = offer => offer.operation==='llm.chat';
+const chatModels = () => snapshot.models.filter(m=>m.offers.some(isChat));
+const chatKeys = () => snapshot.keys.filter(k=>k.policy.operations.includes('llm.chat'));
 const keyCount = () => snapshot.keys.length+(snapshot.more_keys?'+':'');
 let snapshot, token='', refreshing=false, page='overview', generation=0, planSequence=0;
 let query='', filter='', selectedModel='', selectedKey='', lastLimit;
@@ -89,7 +92,7 @@ async function refresh(force=false) {
     document.querySelector('.config').hidden=$('workspace').hidden=false;
     $('logout').hidden=!!next.stand;
     $('login').hidden=true;
-    $('test').disabled=!next.keys.length||!next.models.length;
+    $('test').disabled=!chatKeys().length||!chatModels().length;
     notice();
     if(force||changed) render();
   } catch(e) {
@@ -153,7 +156,7 @@ function table(section,limit) {
   }
   if(!records.length) {
     const text=section==='requests' ? (snapshot.requests.length?'Совпадений нет':
-      'Здесь появятся завершённые запросы Chat с момента запуска шлюза.') :
+      'Здесь появятся завершённые запросы с момента запуска шлюза.') :
       section==='keys'?'Действующих ключей пока нет.':'Нет опубликованных данных.';
     return '<div class="empty sheet">'+icon('list')+'<p>'+text+'</p></div>';
   }
@@ -175,10 +178,10 @@ function render() {
   configureActions();
   const sub={
     overview:snapshot.stand?'Тестовый шлюз работает локально. Ответы моделей имитируются.':'Состояние узлов и активной конфигурации',
-    models:'Опубликованные модели Chat и их псевдонимы',
+    models:'Опубликованные модели и их псевдонимы',
     keys:snapshot.more_keys?'Последние 100 активных ключей':'Активные ключи данных и их ограничения',
     nodes:'Состояние приложений и текущая нагрузка',
-    requests:'Последние 50 завершённых вызовов Chat. Содержимое сообщений не хранится.'
+    requests:'Последние 50 завершённых вызовов. Содержимое запросов не хранится.'
   };
   document.querySelectorAll('nav a').forEach(el=>{
     el.classList.toggle('nav-active',el.hash==='#'+page);
@@ -230,7 +233,7 @@ function inspect(section,v) {
       ['В работе',v.inflight],['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
-      ...v.offers.map(o=>[o.node,o.features.includes('sse')?'JSON и SSE':'JSON'])]);
+      ...v.offers.map(o=>[o.node,isChat(o)?(o.features.includes('sse')?'JSON и SSE':'JSON'):o.operation])]);
   }else if(section==='keys'){
     const p=v.policy;
     details(keyName(v),[['ID',v.id],['Клиент',v.tenant],['Модели',p.models.join(', ')],
@@ -238,7 +241,7 @@ function inspect(section,v) {
       ['Частная сеть',p.private_only?'Обязательна':'По выбору'],['Параллельных',p.max_inflight],
       ['Резервный узел',p.allow_fallbacks?'Разрешён':'Запрещён']]);
   }else{
-    details('Запрос · '+time(v.at),[['ID',v.id],['Модель',v.model],['Версия',v.resolved],
+    details('Запрос · '+time(v.at),[['ID',v.id],['Операция',v.operation],['Модель',v.model],['Версия',v.resolved],
       ['Узел',v.node],['HTTP',v.code],['Результат',v.outcome],['Попыток',v.attempts],
       ['Задержка',v.ms+' мс'],['Входные токены',v.usage.prompt_tokens],
       ['Выходные токены',v.usage.completion_tokens],['Конфигурация','r'+v.revision]]);
@@ -290,9 +293,9 @@ setInterval(()=>{
 },10000);
 
 function testRoute() {
-  const keys=snapshot.keys.map(k=>[k.id,keyName(k)]);
-  const models=snapshot.models.flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
-  lastLimit??=Math.min(96,snapshot.models[0].offers[0]?.tokens?.[1]||16);
+  const keys=chatKeys().map(k=>[k.id,keyName(k)]);
+  const models=chatModels().flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
+  lastLimit??=Math.min(96,chatModels()[0].offers.find(isChat)?.tokens?.[1]||16);
   show('Проверка маршрута',
     '<label>Модель<select id="model">'+options(models,selectedModel)+'</select></label>'+
     '<div class="fields"><label>Ключ доступа<select id="grant">'+options(keys,selectedKey)+'</select></label>'+
@@ -326,7 +329,7 @@ function testRoute() {
       const reasons={provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',
         capacity:'Нет мест',parameter_value:'Лимит вне диапазона',parameters:'Параметр не поддержан',
         privacy_chain:'Ограничение приватности',input_size:'Слишком большой запрос'};
-      const rows=model.offers.map(o=>{
+      const rows=model.offers.filter(isChat).map(o=>{
         const reject=data.rejected.find(item=>item.offering===o.id);
         const description=reject?state(reasons[reject.reason]||reject.reason,'warn'):
           data.selected===o.id?state('Выбран','ok'):state('Доступен');

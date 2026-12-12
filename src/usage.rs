@@ -79,7 +79,7 @@ impl Recent {
     fn record(&self, event: &Value) {
         let row = json!({
             "id":event["request_id"], "at":event["timestamp_ms"],
-            "model":event["requested_model"], "resolved":event["model"],
+            "operation":event["operation"], "model":event["requested_model"], "resolved":event["model"],
             "node":event["deployment"], "code":event["http_status"],
             "outcome":event["outcome"], "ms":event["duration_ms"],
             "attempts":event["attempts"], "usage":event["usage"],
@@ -107,7 +107,12 @@ pub struct Trace {
 }
 
 impl Trace {
-    pub fn start(id: Uuid, revision: i64, recent: Recent) -> Self {
+    pub fn start(
+        id: Uuid,
+        revision: i64,
+        recent: Recent,
+        route: &crate::registry::Binding,
+    ) -> Self {
         let trace = Self {
             recent,
             id,
@@ -119,8 +124,8 @@ impl Trace {
             bytes: 0,
             usage: Usage::default(),
             meta: json!({
-              "service":"zato","operation":"llm.chat","profile":"openai.chat.v1",
-              "route":"/v1/chat/completions","request_id":id.to_string(),"config_revision":revision
+              "service":"zato","operation":route.operation,"profile":route.profile,
+              "route":route.path,"request_id":id.to_string(),"config_revision":revision
             }),
         };
         trace.emit("request_started", "started");

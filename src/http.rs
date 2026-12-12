@@ -1,4 +1,4 @@
-//! OpenAI-compatible text Chat and key-scoped model discovery.
+//! Public wire contracts and key-scoped model discovery.
 use crate::{dispatch, server::Shared};
 use axum::{
     Json, Router,
@@ -15,15 +15,52 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use zato::{
     auth,
-    registry::{CHAT, CHAT_PROFILE},
+    registry::{Binding, CHAT, CHAT_PROFILE},
     selection::{self, Controls},
     usage::Trace,
 };
 
+pub fn supported(b: &Binding) -> bool {
+    matches!(
+        (
+            b.method.as_str(),
+            b.path.as_str(),
+            b.operation.as_str(),
+            b.profile.as_str(),
+            b.request.as_str(),
+            b.response.as_str()
+        ),
+        (
+            "POST",
+            "/v1/chat/completions",
+            CHAT,
+            CHAT_PROFILE,
+            "json",
+            "json-or-sse"
+        ) | (
+            "POST",
+            "/v1/audio/transcriptions",
+            "audio.transcribe",
+            "openai.transcription.v1",
+            "multipart",
+            "json"
+        ) | (
+            "POST",
+            "/v1/audio/speech",
+            "audio.speak",
+            "openai.speech.v1",
+            "json",
+            "binary"
+        )
+    )
+}
+
 pub fn router(s: crate::server::Runtime, origin: String) -> Router {
     Router::new()
         .route("/v1/models", get(models))
-        .route("/v1/chat/completions", post(chat))
+        .route("/v1/chat/completions", post(inference))
+        .route("/v1/audio/transcriptions", post(inference))
+        .route("/v1/audio/speech", post(inference))
         .layer(axum::middleware::from_fn_with_state(origin, console_origin))
         .with_state(s)
 }
@@ -150,13 +187,15 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
         let r = &s.bundle.registry;
         let mut visible = BTreeSet::new();
         // Catalog membership is independent of transient load and health.
-        if p.operations.iter().any(|op| op == CHAT) {
-            for d in &r.deployments {
-                if d.enabled && p.providers.contains(&d.provider) {
-                    for o in &d.offerings {
-                        if o.approved && p.models.contains(&o.model) {
-                            visible.insert(&o.model);
-                        }
+
+        for d in &r.deployments {
+            if d.enabled && p.providers.contains(&d.provider) {
+                for o in &d.offerings {
+                    if o.approved
+                        && p.models.contains(&o.model)
+                        && p.operations.contains(&o.operation)
+                    {
+                        visible.insert(&o.model);
                     }
                 }
             }
@@ -176,7 +215,9 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
     reply(Uuid::new_v4(), result)
 }
 
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }
 
@@ -224,8 +265,47 @@ struct Message {
     content: String,
 }
 
+pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request, Fault> {
+    if h.keys().any(|k| {
+        k.as_str().starts_with("x-zato-")
+            && !(route.request == "multipart" && k.as_str() == "x-zato-model")
+            && !matches!(
+                k.as_str(),
+                "x-zato-provider" | "x-zato-deployment" | "x-zato-policy"
+            )
+    }) {
+        return Err(INVALID);
+    }
+    let pin = |name| -> Result<Option<String>, Fault> {
+        let value = single(h, name)?;
+        if value.is_some_and(|v| {
+            v.is_empty()
+                || v.len() > 80
+                || !v
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        }) {
+            return Err(INVALID);
+        }
+        Ok(value.map(str::to_owned))
+    };
+
+    Ok(selection::Request {
+        operation: route.operation.clone(),
+        profile: route.profile.clone(),
+        provider_pin: pin("x-zato-provider")?,
+        deployment_pin: pin("x-zato-deployment")?,
+        private_only: match single(h, "x-zato-policy")? {
+            None => false,
+            Some("private-only") => true,
+            _ => return Err(INVALID),
+        },
+        ..Default::default()
+    })
+}
+
 impl Chat {
-    fn requirements(&mut self, h: &HeaderMap, bytes: usize) -> Result<selection::Request, Fault> {
+    fn validate(&mut self, q: &mut selection::Request) -> Result<(), Fault> {
         if self.model.is_empty()
             || self.model.len() > 256
             || self.messages.is_empty()
@@ -238,44 +318,11 @@ impl Chat {
             || self.max_tokens == Some(0)
             || self.temperature.is_some_and(|t| !(0.0..=2.0).contains(&t))
             || self.stream_options.is_some() && self.stream != Some(true)
-            || h.keys().any(|k| {
-                k.as_str().starts_with("x-zato-")
-                    && !matches!(
-                        k.as_str(),
-                        "x-zato-provider" | "x-zato-deployment" | "x-zato-policy"
-                    )
-            })
         {
             return Err(INVALID);
         }
-        let pin = |name| -> Result<Option<String>, Fault> {
-            let value = single(h, name)?;
-            if value.is_some_and(|v| {
-                v.is_empty()
-                    || v.len() > 80
-                    || !v.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)
-                    })
-            }) {
-                return Err(INVALID);
-            }
-            Ok(value.map(str::to_owned))
-        };
-        let mut q = selection::Request {
-            model: self.model.clone(),
-            operation: CHAT.into(),
-            profile: CHAT_PROFILE.into(),
-            provider_pin: pin("x-zato-provider")?,
-            deployment_pin: pin("x-zato-deployment")?,
-            private_only: match single(h, "x-zato-policy")? {
-                None => false,
-                Some("private-only") => true,
-                _ => return Err(INVALID),
-            },
-            input_bytes: bytes as i64,
-            controls: std::mem::take(&mut self.provider),
-            ..Default::default()
-        };
+        q.model.clone_from(&self.model);
+        q.controls = std::mem::take(&mut self.provider);
         q.parameters.insert("messages".into());
         if let Some(n) = self.max_tokens {
             q.values.insert("max_tokens".into(), json!(n));
@@ -293,13 +340,16 @@ impl Chat {
             q.parameters.insert("stream_options".into());
         }
         q.parameters.extend(q.values.keys().cloned());
-        Ok(q)
+        Ok(())
     }
 }
 
-async fn chat(State(s): State<Shared>, req: Request) -> Response {
+async fn inference(State(s): State<Shared>, req: Request) -> Response {
+    let Some(route) = s.bundle.routes.iter().find(|r| r.path == req.uri().path()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let id = Uuid::new_v4();
-    let mut trace = Trace::start(id, s.revision, s.recent.clone());
+    let mut trace = Trace::start(id, s.revision, s.recent.clone(), route);
     let result = async {
         let global = s
             .global
@@ -310,10 +360,19 @@ async fn chat(State(s): State<Shared>, req: Request) -> Response {
         let identity = s.store.authenticate(token.clone()).await?;
         trace.identify(&identity.tenant_id, &identity.key_id);
         let key = s.admit(&identity)?;
-        let headers = req.headers().clone();
-        let (mut chat, n) = read_json::<Chat>(req, 1024 * 1024).await?;
-        let q = chat.requirements(&headers, n)?;
-        let response = dispatch::send(&s, &q, &mut chat, &identity, &token, &mut trace).await?;
+        if !identity.policy.operations.contains(&route.operation) {
+            return Err(policy_error("operation_forbidden"));
+        }
+        let mut q = requirements(req.headers(), route)?;
+        let mut payload = if route.operation == CHAT {
+            let (mut chat, n) = read_json::<Chat>(req, 1024 * 1024).await?;
+            q.input_bytes = n as i64;
+            chat.validate(&mut q)?;
+            dispatch::Payload::Chat(chat)
+        } else {
+            crate::upload::parse(req, &mut q).await?
+        };
+        let response = dispatch::send(&s, &q, &mut payload, &identity, &token, &mut trace).await?;
         Ok((response, global, key))
     }
     .await;
@@ -322,9 +381,9 @@ async fn chat(State(s): State<Shared>, req: Request) -> Response {
             trace.finish(200, "ok");
             Ok(Json(value).into_response())
         }
-        Ok((dispatch::Reply::Stream(upstream, offer), global, key)) => {
-            Ok(crate::stream::relay(upstream, trace, (global, key, offer)))
-        }
+        Ok((dispatch::Reply::Stream(upstream, offer, mime), global, key)) => Ok(
+            crate::stream::relay(upstream, trace, (global, key, offer), mime),
+        ),
         Err(e) => {
             let e: Fault = e;
             trace.finish(e.0, e.1);

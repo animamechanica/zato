@@ -1,0 +1,242 @@
+//! Select only after the last multipart field. No user paths or named spool files.
+use crate::{
+    dispatch::Payload,
+    http::{Fault, INVALID, TOO_LARGE, present, read_json, single},
+};
+use axum::extract::Request;
+use futures_util::{StreamExt, TryStreamExt};
+use reqwest::multipart::{Form, Part};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{
+    env, io,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    time::Duration,
+};
+use tokio::{
+    fs::File,
+    io::{AsyncSeekExt, AsyncWriteExt},
+    sync::Semaphore,
+    time::timeout,
+};
+use tokio_util::io::{ReaderStream, StreamReader};
+use zato::selection::{self, Controls};
+
+const MAX_REQUEST: usize = 256 * 1024 * 1024;
+const MAX_FIELD: usize = 16 * 1024;
+const IDLE: Duration = Duration::from_secs(30);
+const SLOW: Fault = Fault(408, "upload_timeout");
+const FULL: Fault = Fault(507, "scratch_unavailable");
+// Reserve a whole upload before reading, even if the transfer is chunked.
+// Shared by all revisions, released with the file, including on cancellation.
+static SCRATCH: Semaphore = Semaphore::const_new(2 * 1024 * 1024 * 1024 / MAX_REQUEST);
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Speech {
+    pub model: String,
+    input: String,
+    voice: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    response_format: Option<String>,
+    #[serde(default, skip_serializing)]
+    provider: Controls,
+}
+
+pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+    if q.operation == "audio.transcribe" {
+        return timeout(Duration::from_secs(300), spool(req, q))
+            .await
+            .map_err(|_| SLOW)?;
+    }
+    let (mut speech, n) = read_json::<Speech>(req, 1024 * 1024).await?;
+    if speech.model.is_empty()
+        || speech.model.len() > 256
+        || speech.input.is_empty()
+        || speech.voice.is_empty()
+        || speech.voice.len() > 256
+    {
+        return Err(INVALID);
+    }
+    q.model.clone_from(&speech.model);
+    q.input_bytes = n as i64;
+    q.controls = std::mem::take(&mut speech.provider);
+    q.parameters.insert("input".into());
+    q.values.insert("voice".into(), json!(speech.voice));
+    if let Some(fmt) = &speech.response_format {
+        if !matches!(
+            fmt.as_str(),
+            "wav" | "mp3" | "pcm" | "opus" | "flac" | "aac"
+        ) {
+            return Err(INVALID);
+        }
+        q.values.insert("response_format".into(), json!(fmt));
+        q.features.insert(fmt.clone());
+    }
+    q.parameters.extend(q.values.keys().cloned());
+    Ok(Payload::Speech(speech))
+}
+
+async fn scratch() -> Result<File, Fault> {
+    let file = tokio::task::spawn_blocking(|| match env::var_os("ZATO_SCRATCH_DIR") {
+        Some(dir) => tempfile::tempfile_in(dir),
+        None => tempfile::tempfile(),
+    })
+    .await
+    .map_err(|_| FULL)?
+    .map_err(|_| FULL)?;
+    Ok(File::from_std(file))
+}
+
+async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+    let h = req.headers();
+    if req.uri().query().is_some() || h.contains_key("content-encoding") {
+        return Err(INVALID);
+    }
+    if let Some(len) = single(h, "content-length")?
+        && len.parse::<u64>().map_err(|_| INVALID)? > MAX_REQUEST as u64
+    {
+        return Err(TOO_LARGE);
+    }
+    let hint = single(h, "x-zato-model")?.map(String::from);
+    let boundary =
+        multer::parse_boundary(single(h, "content-type")?.ok_or(INVALID)?).map_err(|_| INVALID)?;
+    if boundary.is_empty() || boundary.len() > 70 {
+        return Err(INVALID);
+    }
+    let slot = SCRATCH.try_acquire().map_err(|_| FULL)?;
+    let mut file = scratch().await?;
+    let read = AtomicUsize::new(0);
+    let written = AtomicUsize::new(0);
+    // Limit framing bytes too, so a missing boundary or unterminated part
+    // header cannot make the parser buffer a file's worth of data in RAM.
+    let exceeded = || {
+        read.load(Relaxed) > MAX_REQUEST || read.load(Relaxed) - written.load(Relaxed) > 256 * 1024
+    };
+    let body = StreamReader::new(req.into_body().into_data_stream().map_err(io::Error::other));
+    let input = ReaderStream::with_capacity(body, 64 * 1024).then(|data| async {
+        tokio::task::yield_now().await;
+        let bytes = data?;
+        read.fetch_add(bytes.len(), Relaxed);
+        if exceeded() {
+            return Err(io::Error::other("multipart limit"));
+        }
+        Ok(bytes)
+    });
+    let bad = |_| if exceeded() { TOO_LARGE } else { INVALID };
+    let mut parts = multer::Multipart::new(input, boundary);
+    let mut name = None;
+    let mut mime = "application/octet-stream".to_owned();
+    let mut form = Form::new();
+    let mut count = 0;
+    while let Some(mut field) = timeout(IDLE, parts.next_field())
+        .await
+        .map_err(|_| SLOW)?
+        .map_err(bad)?
+    {
+        count += 1;
+        if count > 8 {
+            return Err(TOO_LARGE);
+        }
+        let key = field.name().ok_or(INVALID)?.to_owned();
+        if key == "file" {
+            if name.is_some() {
+                return Err(INVALID);
+            }
+            let filename = field.file_name().filter(|n| !n.is_empty()).ok_or(INVALID)?;
+            let ext = filename
+                .rsplit_once('.')
+                .map(|(_, x)| x)
+                .filter(|x| {
+                    !x.is_empty() && x.len() <= 8 && x.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+                .unwrap_or("bin");
+            name = Some(format!("audio.{ext}"));
+            if let Some(ty) = field.content_type()
+                && matches!(ty.type_().as_str(), "audio" | "video")
+            {
+                mime = ty.essence_str().to_owned();
+            }
+            while let Some(chunk) = timeout(IDLE, field.chunk())
+                .await
+                .map_err(|_| SLOW)?
+                .map_err(bad)?
+            {
+                file.write_all(&chunk).await.map_err(|_| FULL)?;
+                written.fetch_add(chunk.len(), Relaxed);
+            }
+            q.parameters.insert(key);
+            continue;
+        }
+        if field.file_name().is_some()
+            || !matches!(
+                key.as_str(),
+                "model" | "language" | "prompt" | "response_format" | "temperature"
+            )
+        {
+            return Err(INVALID);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = timeout(IDLE, field.chunk())
+            .await
+            .map_err(|_| SLOW)?
+            .map_err(bad)?
+        {
+            if bytes.len() + chunk.len() > MAX_FIELD {
+                return Err(TOO_LARGE);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let value = String::from_utf8(bytes).map_err(|_| INVALID)?;
+        if value.is_empty() {
+            return Err(INVALID);
+        }
+        if key == "model" {
+            if !q.model.is_empty()
+                || value.len() > 256
+                || hint.as_ref().is_some_and(|id| *id != value)
+            {
+                return Err(INVALID);
+            }
+            q.model = value;
+            continue;
+        }
+        if !q.parameters.insert(key.clone()) {
+            return Err(INVALID);
+        }
+        let parsed = match key.as_str() {
+            "response_format" if !matches!(value.as_str(), "json" | "verbose_json") => {
+                return Err(INVALID);
+            }
+            "temperature" => json!(
+                value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| (0.0..=1.0).contains(v))
+                    .ok_or(INVALID)?
+            ),
+            _ => json!(value),
+        };
+        q.values.insert(key.clone(), parsed);
+        form = form.text(key, value);
+    }
+    let size = written.load(Relaxed) as u64;
+    if size == 0 || q.model.is_empty() {
+        return Err(INVALID);
+    }
+    q.input_bytes = read.load(Relaxed) as i64;
+    file.flush().await.map_err(|_| FULL)?;
+    file.rewind().await.map_err(|_| FULL)?;
+    let contents = ReaderStream::with_capacity(file, 64 * 1024).inspect(move |_| {
+        let _ = &slot;
+    });
+    let part = Part::stream_with_length(reqwest::Body::wrap_stream(contents), size)
+        .file_name(name.ok_or(INVALID)?)
+        .mime_str(&mime)
+        .map_err(|_| INVALID)?;
+    Ok(Payload::Transcribe(Some(form.part("file", part))))
+}
