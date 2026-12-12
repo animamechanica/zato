@@ -1,7 +1,7 @@
 {
-  "id": "job_zato_example",
+  "id": "job_0123456789abcdef0123456789abcdef",
   "status": "queued",
   "model": "demo/music@r1",
-  "status_url": "/api/v1/jobs/job_zato_example",
+  "status_url": "/api/v1/jobs/job_0123456789abcdef0123456789abcdef",
   "result_url": null
 }
