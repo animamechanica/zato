@@ -29,6 +29,89 @@ fn run(operation: &str, src: &Path, dest: &Path) -> process::Output {
         .unwrap()
 }
 
+#[test]
+fn fresh_control_never_inherits_history_or_abandoned_journals() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("control.db");
+    let snapshot = temp.path().join("backup.db");
+    let control = store(&source);
+    control.operator_key(false).unwrap();
+    control.snapshot(&snapshot).unwrap();
+    for (i, suffix) in [
+        ".history.db",
+        ".history.db-wal",
+        ".history.db-shm",
+        ".history.db-journal",
+        "-wal",
+        "-shm",
+        "-journal",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let destination = temp.path().join(format!("target-{i}.db"));
+        let stale = temp.path().join(format!("target-{i}.db{suffix}"));
+        fs::write(&stale, b"preserve").unwrap();
+        assert_eq!(
+            store(&destination).operator_key(false),
+            Err(Error::StaleSidecars)
+        );
+        for (command, db) in [("backup", &source), ("restore", &snapshot)] {
+            let result = run(command, db, &destination);
+            assert!(!result.status.success() && result.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("choose a new path"));
+        }
+        assert!(!destination.exists());
+        assert_eq!(fs::read(stale).unwrap(), b"preserve");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn refuse_sidecar_links_and_unsafe_serve_locks() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("control.db");
+    let lock = temp.path().join("control.db.serve.lock");
+    let alias = temp.path().join("alias.db");
+    let control = store(&path);
+    control.operator_key(false).unwrap();
+
+    symlink(temp.path().join("missing"), store(&alias).history_path()).unwrap();
+    assert_eq!(store(&alias).operator_key(false), Err(Error::StaleSidecars));
+    assert!(control.snapshot(&alias).is_err());
+    assert!(!alias.exists());
+
+    // A different basename must not evade the target's stale history check.
+    let linked = temp.path().join("linked.db");
+    fs::write(&alias, []).unwrap();
+    symlink(&alias, &linked).unwrap();
+    assert!(store(&linked).operator_key(false).is_err());
+    fs::remove_file(&linked).unwrap();
+    fs::hard_link(&alias, &linked).unwrap();
+    assert!(store(&linked).operator_key(false).is_err());
+    assert_eq!(alias.metadata().unwrap().len(), 0);
+    fs::remove_file(&alias).unwrap();
+
+    symlink(&path, &alias).unwrap();
+    assert!(store(&alias).lock_server().is_err());
+    fs::remove_file(&alias).unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+    assert!(store(&alias).lock_server().is_err());
+    fs::remove_file(&alias).unwrap();
+
+    symlink(&path, &lock).unwrap();
+    assert!(control.lock_server().is_err());
+    fs::remove_file(&lock).unwrap();
+    drop(control.lock_server().unwrap());
+    assert_eq!(lock.metadata().unwrap().mode() & 0o777, 0o600);
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(control.lock_server().is_err());
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&lock, &alias).unwrap();
+    assert!(control.lock_server().is_err());
+}
+
 #[tokio::test]
 async fn recover_commit_from_wal() {
     let candidate = Bundle::load(Path::new("tests/fixtures/empty"), false).unwrap();

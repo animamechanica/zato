@@ -448,6 +448,7 @@ pub async fn serve(
     data_port: u16,
     admin_port: u16,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let _serve_lock = store.lock_server()?;
     let proxies = crate::forwarded::TrustedProxies::load()?;
     let committed = store.committed_state()?;
     if committed

@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -27,6 +29,7 @@ pub enum Error {
     Denied,
     Unavailable,
     AlreadyInitialized,
+    StaleSidecars,
 }
 type Result<T> = std::result::Result<T, Error>;
 impl From<rusqlite::Error> for Error {
@@ -44,6 +47,7 @@ impl std::fmt::Display for Error {
             Self::Denied => "invalid credential",
             Self::Unavailable => "control store unavailable or master key mismatch",
             Self::AlreadyInitialized => "operator already exists",
+            Self::StaleSidecars => "choose a new path without existing history or journals",
         })
     }
 }
@@ -137,9 +141,88 @@ fn audit(db: &Connection, actor: &str, action: &str, id: &str, details: Value) -
     Ok(db.last_insert_rowid())
 }
 
+// Do not follow dangling links or treat inaccessible paths as empty.
+fn sqlite_files_present(path: &Path) -> io::Result<bool> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::symlink_metadata(name) {
+            Ok(_) => return Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
 impl Store {
     pub fn history_path(&self) -> PathBuf {
         self.path.with_added_extension("history.db")
+    }
+
+    // Alternative names for the control file would bypass both siblings.
+    fn check_control_path(&self) -> io::Result<()> {
+        let control = self.path.symlink_metadata()?;
+        if !control.is_file() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "expected a regular control database",
+            ));
+        }
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::nlink(&control) != 1 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "control database has hard links",
+            ));
+        }
+        Ok(())
+    }
+
+    // Keep this file in place between runs. Unlinking a locked inode can let
+    // another process acquire a new lock under the same name.
+    pub fn lock_server(&self) -> std::result::Result<File, Box<dyn std::error::Error>> {
+        #[cfg(unix)]
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+        self.check_control_path()?;
+        let path = self.path.with_added_extension("serve.lock");
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = match options.open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                if !path.symlink_metadata()?.is_file() {
+                    return Err("unsafe serve lock file".into());
+                }
+                options.create_new(false).open(&path)?
+            }
+            Err(e) => return Err(e.into()),
+        };
+        match file.try_lock() {
+            Ok(()) => (),
+            Err(TryLockError::WouldBlock) => {
+                return Err("another zato serve process owns this control database".into());
+            }
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || meta.len() != 0 {
+            return Err("unsafe serve lock file".into());
+        }
+        #[cfg(unix)]
+        {
+            let opened = file.metadata()?;
+            if meta.mode() & 0o077 != 0
+                || meta.nlink() != 1
+                || (meta.dev(), meta.ino()) != (opened.dev(), opened.ino())
+            {
+                return Err("unsafe serve lock file".into());
+            }
+        }
+        Ok(file)
     }
 
     pub fn new(path: PathBuf, master: String) -> std::result::Result<Self, &'static str> {
@@ -204,6 +287,17 @@ impl Store {
 
     // Only the local CLI can bootstrap or rotate the operator.
     pub fn operator_key(&self, rotate: bool) -> Result<Value> {
+        if !rotate {
+            let missing = match self.check_control_path() {
+                Ok(()) => false,
+                Err(e) if e.kind() == ErrorKind::NotFound => true,
+                Err(_) => return Err(Error::Unavailable),
+            };
+            let present = |path: &Path| sqlite_files_present(path).map_err(|_| Error::Unavailable);
+            if present(&self.history_path())? || (missing && present(&self.path)?) {
+                return Err(Error::StaleSidecars);
+            }
+        }
         let mut db = self.open(!rotate)?;
         let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         if mode != "wal" {

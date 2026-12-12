@@ -1,6 +1,6 @@
 //! Both backup and restore publish a checked snapshot under a fresh name.
 //! No overwrite of running databases or reuse of abandoned SQLite sidecars.
-use super::Store;
+use super::{Store, sqlite_files_present};
 use rusqlite::{
     Connection,
     backup::{Backup, StepResult},
@@ -59,13 +59,15 @@ fn verify(db: &Connection) -> Result<Value> {
 impl Store {
     pub fn snapshot(&self, destination: &Path) -> Result<Value> {
         let source = self.open(false)?;
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut path = destination.as_os_str().to_owned();
-            path.push(suffix);
-            if Path::new(&path).try_exists()? || Path::new(&path).is_symlink() {
-                return Err("choose a new path without existing files or journals".into());
+        let check_destination = || -> Result<()> {
+            if sqlite_files_present(destination)?
+                || sqlite_files_present(&destination.with_added_extension("history.db"))?
+            {
+                return Err("choose a new path without existing files, history or journals".into());
             }
-        }
+            Ok(())
+        };
+        check_destination()?;
         let tmp = destination.with_file_name(format!(".zato-{}.tmp", uuid::Uuid::new_v4()));
         let mut create = OpenOptions::new();
         create.create_new(true).write(true);
@@ -81,6 +83,7 @@ impl Store {
             db.close().map_err(|(_, e)| e)?;
             file.sync_all()?;
             // Atomic create-if-absent in the same directory.
+            check_destination()?;
             fs::hard_link(&tmp, destination)?;
             Ok(report)
         })();
