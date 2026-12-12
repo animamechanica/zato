@@ -76,7 +76,8 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                     offers.push(json!({
                         "id":o.id, "node":d.id, "provider":d.provider, "tokens":tokens,
                         "external":external, "operation":o.operation, "profile":o.profile,
-                        "dimensions":o.dimensions(),
+                        "dimensions":o.dimensions(), "parameters":o.parameters,
+                        "domains":o.domains, "max_input_bytes":o.limits.max_input_bytes,
                         "features":o.features, "limit":o.limits.max_inflight
                     }));
                 }

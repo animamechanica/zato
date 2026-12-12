@@ -8,7 +8,14 @@ const number=n=>Number.isFinite(n)?fmt.format(n):'—';
 const ms=n=>Number.isFinite(n)?number(n)+' мс':'—';
 const pct=n=>Number.isFinite(n)?number(n*100)+'%':'—';
 const labelFor=(field,value)=>!value?'Без привязки':field==='key_id'?short(value):field==='node'?nodeLabel(value):value;
+const serviceMetrics={
+  questions:'Вопросы',options:'Варианты ответа',state_tokens:'Токены контекста',
+  units_charged:'Единицы Decisions',state_truncated:'Контекст усечён',
+  tts_characters:'Символы синтеза',audio_seconds:'Длительность записи, с',
+  tts_qwen:'Синтез Qwen',tts_espeech:'Синтез ESpeech'
+};
 const metricNames={
+  ...Object.fromEntries(Object.entries(serviceMetrics).map(([k,v])=>['service.'+k,v])),
   ms:'Общее время, мс',headers_ms:'До заголовков, мс',ttfb_ms:'До первого байта, мс',
   ttft_ms:'До первого токена SSE, мс',input_bytes:'Вход, байт',output_bytes:'Выход, байт',
   attempts:'Попытки',prompt_tokens:'Токены на входе',completion_tokens:'Токены на выходе',

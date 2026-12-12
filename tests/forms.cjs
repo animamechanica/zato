@@ -251,8 +251,11 @@ async function run(page) {
   await page.check('[name=models][value="demo/stt@r1"]');
   await click('submit');
   await shown('#secret');
-  assert(!await page.locator('#tryKey').isVisible());
-  await click('finish');
+  await shown('#tryKey');
+  await click('tryKey');
+  await shown('#pickAudio');
+  assert.equal(await page.inputValue('#deployment'),'a-01');
+  await click('cancel');
   await page.locator('tbody .more').first().click();
   assert.match(await page.innerText('#detail'),/audio\.transcribe/);
   await click('manage');

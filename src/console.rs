@@ -117,7 +117,7 @@ fn asset(mime: &'static str, text: &'static [u8]) -> impl IntoResponse {
             ("x-content-type-options", "nosniff"),
             (
                 "content-security-policy",
-                "default-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+                "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
             ),
         ],
         text,

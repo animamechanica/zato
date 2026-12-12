@@ -118,7 +118,7 @@ impl Offer {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum Domain {
     Range { min: i64, max: i64 },

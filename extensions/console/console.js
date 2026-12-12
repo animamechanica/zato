@@ -319,6 +319,7 @@ function inspect(section,v) {
       ['Из кеша',v.usage.input_cache_read],['Запись в кеш',v.usage.input_cache_write],
       ['Выходные токены',v.usage.completion_tokens],['Рассуждение',v.usage.output_reasoning],
       ['Источник',v.usage_source],['Конфигурация','r'+v.revision]]);
+    if(v.usage.service)$('detail').insertAdjacentHTML('beforeend',metricDetails('Метрики приложения',v.usage.service,serviceMetrics));
     if(v.usage.gufo)$('detail').insertAdjacentHTML('beforeend',metricDetails('Метрики Gufo',v.usage.gufo));
   }
   if(!snapshot.stand){

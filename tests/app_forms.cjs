@@ -7,12 +7,17 @@ async function run(page){
   page.setDefaultTimeout(10000);
   const errors=[];
   page.on('pageerror',()=>errors.push('page error'));
+
   page.on('request',req=>{
     const url=new URL(req.url());
     if(!['http:','https:'].includes(url.protocol))return;
     if(![admin,data].includes(url.origin)||[key,op].some(t=>url.href.includes(t)))errors.push('unexpected URL');
     const auth=req.headers().authorization;
     if(auth&&auth!=='Bearer '+(url.origin===admin?op:key))errors.push('wrong bearer');
+    if(url.pathname.startsWith('/v1/audio/')&&req.method()==='POST'){
+      if(req.headers()['x-zato-deployment']!=='b-01')errors.push('wrong speech deployment');
+      if(req.postDataBuffer()?.includes('private-upload'))errors.push('exposed audio filename');
+    }
   });
   const shown=selector=>page.locator(selector).waitFor();
   const click=id=>page.locator('#'+id).click();
@@ -89,6 +94,46 @@ async function run(page){
   assert(wav.length===4140&&wav.toString('ascii',0,4)==='RIFF'&&wav.toString('ascii',8,12)==='WAVE');
   await close();
 
+  await open('tts');
+  await page.selectOption('#deployment','b-01');
+  assert.equal(await page.inputValue('#voice'),'serena');
+  await page.selectOption('#audioLanguage','Russian');
+  await page.fill('#prompt','browser-speech');
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/внешнюю обработку/);
+  await page.check('#sendOutside');
+  await click('submit');
+  await shown('#appResult audio');
+  assert(await page.locator('#appResult audio').evaluate(a=>a.paused&&!a.autoplay&&a.src.startsWith('blob:')));
+  const [speech]=await Promise.all([page.waitForEvent('download'),page.locator('#appResult a').click()]);
+  assert.deepEqual(fs.readFileSync(await speech.path()),wav);
+  await layout('speech');
+  await close();
+
+  await open('stt');
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/аудиофайл/);
+  await page.selectOption('#deployment','b-01');
+  await page.selectOption('#audioLanguage','ru');
+  await page.check('#sendOutside');
+  await page.setInputFiles('#audioFile',{name:'private-upload.wav',mimeType:'audio/wav',buffer:wav});
+  assert(!await page.isChecked('#sendOutside'));
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/внешнюю обработку/);
+  await page.focus('#sendOutside');
+  await page.keyboard.press('Space');
+  const [asr]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/audio/transcriptions')&&r.request().method()==='POST'),click('submit')]);
+  if(asr.status()!==200)throw Error('ASR '+asr.status()+' '+(await asr.json()).error.code+' '+asr.request().headers()['content-type']);
+  await shown('#appResult .reply, #feedback:not([hidden])');
+  assert(await page.locator('#appResult .reply').isVisible(),await page.textContent('#feedback'));
+  assert.equal(await page.innerText('#appResult .reply'),'Речь <b>здесь</b>');
+  assert(!await page.locator('#appResult b').count());
+  await layout('transcribe');
+  await close();
+
   await open('image');
   await page.fill('#prompt','browser-image');
   await page.selectOption('#imageSize','256x256');
@@ -101,10 +146,11 @@ async function run(page){
   await layout('image');
   await close();
 
-  for(const kind of ['choice','noul','score']){
+  for(const mode of ['choice','noul','score','provider']){
+    const external=mode==='provider',kind=external?'choice':mode;
     const choice=kind==='choice';
     await open('decision');
-    await page.selectOption('#decisionProfile',choice?'zato.decisions.v1':'typesafe.evaluate.v1');
+    await page.selectOption('#decisionProfile',external?'neuraldeep.decisions.v1':choice?'zato.decisions.v1':'typesafe.evaluate.v1');
     await page.selectOption('#decisionType',kind);
     await page.fill('#prompt','browser-state');
     await page.fill('#question','browser-instructions');
@@ -113,17 +159,18 @@ async function run(page){
     await click('submit');
     await page.waitForFunction(kind=>{
       const text=document.getElementById('appResult')?.innerText||'';
+      if(kind==='provider')return text.includes('часть контекста')&&text.includes('сообщает модель')&&/76\s*%/.test(text);
       if(kind==='score')return text.includes('Blocking')&&/40\s*%/.test(text);
       return kind==='choice'?text.includes('billing')&&/70\s*%/.test(text):/88\s*%/.test(text);
-    },kind);
-    await layout('decision-'+kind);
+    },mode);
+    await layout('decision-'+mode);
     await close();
   }
   await click('logout');
   await shown('#login');
   assert(await page.evaluate(()=>!localStorage.length&&!sessionStorage.length));
   assert.deepEqual(errors,[]);
-  console.log('PASS '+engine+' model forms, jobs, cancellation, WAV, PNG, decisions, 390/1366 px, storage');
+  console.log('PASS '+engine+' model forms, jobs, cancellation, ASR, TTS, consent, WAV, PNG, decisions, 390/1366 px, storage');
 }
 
 (async()=>{

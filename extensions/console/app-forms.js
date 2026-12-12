@@ -3,14 +3,17 @@
 const appTypes={
   'music.generate':{label:'Создать музыку',glyph:'pulse',feature:'durable_jobs'},
   'image.generate':{label:'Создать изображение',glyph:'box',feature:'base64'},
+  'audio.transcribe':{label:'Распознать речь',glyph:'chat',profile:'openai.transcription.v1'},
+  'audio.speak':{label:'Озвучить текст',glyph:'pulse',profile:'openai.speech.v1',feature:'wav'},
   'decision.evaluate':{label:'Проверить решение',glyph:'chart'}
 };
-const decisionPaths={'typesafe.evaluate.v1':'/v1/systemone','zato.decisions.v1':'/api/v1/decisions'};
+const decisionPaths={'typesafe.evaluate.v1':'/v1/systemone','zato.decisions.v1':'/api/v1/decisions',
+  'neuraldeep.decisions.v1':'/v1/decisions'};
 const decisionLabels=[['choice','Выбор'],['noul','Да или нет'],['score','Шкала']];
 function isApp(o){
   if(!Object.hasOwn(appTypes,o.operation))return false;
-  const feature=appTypes[o.operation].feature;
-  if(feature)return o.features.includes(feature);
+  const {feature,profile}=appTypes[o.operation];
+  if(profile||feature)return (!profile||profile===o.profile)&&(!feature||o.features.includes(feature));
   return Object.hasOwn(decisionPaths,o.profile)&&decisionLabels.some(([k])=>o.features.includes(k))&&
     (o.profile!=='zato.decisions.v1'||o.features.includes('native_scores'));
 }
@@ -34,13 +37,62 @@ function decisionQuestion(){
 function decisionResult(answer){
   if(answer.type==='noul')return '<div class="row"><strong>Вероятность «да»</strong>'+state(pct(answer.noul),'ok')+'</div>';
   const choice=answer.type==='choice';
+  const provider=$('decisionProfile').value==='neuraldeep.decisions.v1';
   return '<div class="row"><strong>'+(choice?esc(answer.choice):'Оценка '+number(answer.score))+'</strong>'+
     state('Уверенность '+pct(answer.confidence),'ok')+'</div>'+
     Object.entries(answer.probabilities).map(([k,p])=>'<div class="distribution">'+
       '<span>'+esc(choice?k:answer.legend[k])+'</span><meter min="0" max="1" value="'+p+'"></meter>'+
       '<strong>'+pct(p)+'</strong></div>').join('')+
-    '<small class="help">'+(choice?'Уверенность учитывает число вариантов. Полосы показывают вероятность каждого.':
+    '<small class="help">'+(provider?'Уверенность сообщает модель. Полосы показывают вероятности вариантов.':
+      choice?'Уверенность учитывает число вариантов. Полосы показывают вероятность каждого.':
       'Оценка — средний балл по шкале от 0 до '+(Object.keys(answer.legend).length-1)+'.')+'</small>';
+}
+const audioFormats=['wav','mp3','m4a','mp4','ogg','opus','aac','flac','webm'];
+function speechFields(transcribe){
+  return transcribe?'<fieldset><legend>Аудиозапись</legend><div class="inset">'+
+      '<div class="detailAction"><button class="secondary" type="button" id="pickAudio">'+icon('file')+
+      'Выбрать файл</button><code id="audioSummary" aria-live="polite"></code></div>'+
+      '<input hidden type="file" id="audioFile" accept=".'+audioFormats.join(',.')+'">'+
+      '<small id="audioHint" class="help"></small></div></fieldset>':
+      '<label>Голос<select id="voice"></select></label>'+
+      '<label>Текст для озвучки<textarea required rows="4" id="prompt" maxlength="5000" placeholder="Введите текст"></textarea>'+
+      '<small>До 5 000 символов. Результат можно прослушать и скачать в WAV.</small></label>';
+}
+function speechSettings(o,transcribe){
+  const language=$('audioLanguage');
+  const names={ru:'Русский',en:'Английский',Auto:'Авто',Russian:'Русский',English:'Английский',
+    German:'Немецкий',French:'Французский',Spanish:'Испанский',Italian:'Итальянский',
+    Chinese:'Китайский',Japanese:'Японский',Korean:'Корейский',Portuguese:'Португальский'};
+  const langs=o.domains.language||(transcribe?['ru','en']:['Auto','Russian','English']);
+  const choices=langs.map(k=>[k,names[k]||k]);
+  if(transcribe)choices.unshift(['','Авто']);
+  language.innerHTML=options(choices,language.value);
+  $('languageRow').hidden=language.disabled=!o.parameters.includes('language');
+  if(transcribe){
+    $('audioHint').textContent='WAV, MP3, M4A и другие форматы · до '+number(o.max_input_bytes/1048576)+' МиБ. Имя файла не отправляется.';
+  }else{
+    const voices=o.domains.voice||['serena'];
+    const title=k=>k.split('_').map(s=>s.charAt(0).toUpperCase()+s.slice(1)).join(' ');
+    $('voice').innerHTML=options(voices.map(k=>[k,title(k)]),$('voice').value||'serena');
+  }
+}
+function audioUpload(model,offer){
+  const file=$('audioFile').files[0];
+  if(!file?.size)return feedback('Выберите непустой аудиофайл.',$('pickAudio'));
+  if(file.size>=offer.max_input_bytes)return feedback('Файл слишком большой для выбранного узла.',$('pickAudio'));
+  const ext=file.name.split('.').pop().toLowerCase();
+  if(!audioFormats.includes(ext))return feedback('Выберите файл в формате '+audioFormats.join(', ')+'.',$('pickAudio'));
+  const body=new FormData();
+  body.append('model',model);
+  if(!$('audioLanguage').disabled&&$('audioLanguage').value)body.append('language',$('audioLanguage').value);
+  body.append('file',file,'audio.'+ext);
+  return body;
+}
+function speechResult(result,blob){
+  result.innerHTML='<div class="detailAction"><strong>Озвучка</strong><a class="ui-button secondary" download="zato.wav">'+
+    icon('file')+'Скачать WAV</a></div><audio aria-label="Озвученный текст" controls preload="metadata"></audio>';
+  const audio=result.querySelector('audio');
+  audio.src=result.querySelector('a').href=URL.createObjectURL(blob);
 }
 const jobPattern=/^job_[a-f0-9]{32}$/;
 function jobCard(job){
@@ -70,6 +122,8 @@ function openAppForm(model,operation,key=''){
   const offers=model.offers.filter(o=>o.operation===operation&&isApp(o));
   const {label,glyph}=appTypes[operation];
   const music=operation==='music.generate', decision=operation==='decision.evaluate';
+  const transcribe=operation==='audio.transcribe', speak=operation==='audio.speak';
+  const speech=transcribe||speak;
   const base='http://127.0.0.1:'+Number(snapshot.data_port);
   let current,previous,nonce,lookup=false;
   form(label,glyph,
@@ -80,12 +134,14 @@ function openAppForm(model,operation,key=''){
     '<fieldset class="formGroup" id="appInput">'+
     (decision?decisionFields(offers):'')+
     '<div class="fields"><label>Узел<select id="deployment"></select></label>'+
-    (music?stepper('duration','Длительность, с',30,3600):
+    (speech?'<label id="languageRow">Язык<select id="audioLanguage"></select></label>':
+      music?stepper('duration','Длительность, с',30,3600):
       decision?'<label>Тип ответа<select id="decisionType"></select></label>':
       '<label>Размер, пикс.<select id="imageSize">'+options(['256x256','512x512','1024x1024','1024x1536','1536x1024']
         .map(size=>[size,size.replace('x',' × ')]),'1024x1024')+'</select></label>')+'</div>'+
-    '<label>'+(decision?'Контекст':'Описание')+'<textarea id="prompt" required rows="3" placeholder="'+
-    (music?'Жанр, настроение, инструменты':decision?'Текст, который нужно оценить':'Сюжет, композиция, стиль')+'"></textarea></label>'+
+    (speech?speechFields(transcribe):
+      '<label>'+(decision?'Контекст':'Описание')+'<textarea id="prompt" required rows="3" placeholder="'+
+      (music?'Жанр, настроение, инструменты':decision?'Текст, который нужно оценить':'Сюжет, композиция, стиль')+'"></textarea></label>')+
     (music?'<label>Текст песни<textarea id="lyrics" rows="3" placeholder="Необязательно"></textarea></label>':'')+
     (decision?'<label>Вопрос<input id="question" required placeholder="Какой отдел обработает обращение?"></label>'+
       '<label id="criteriaRow"><span id="criteriaTitle"></span><textarea rows="3" id="criteria"></textarea>'+
@@ -93,7 +149,7 @@ function openAppForm(model,operation,key=''){
     '<label id="outsideRow" class="switchRow" hidden><input type="checkbox" role="switch" id="sendOutside">'+
       '<span>Внешняя обработка<small id="destination"></small></span></label>'+
     '<section class="inset" aria-live="polite" id="appResult" hidden></section>',
-    music?'Создать':decision?'Проверить':'Создать',submit);
+    transcribe?'Распознать':speak?'Озвучить':decision?'Проверить':'Создать',submit);
   setupDataKey(key);
   $('cancel').insertAdjacentHTML('beforebegin','<button type="button" class="ui-button secondary" id="abortChat" hidden>Не ждать</button>');
   const stop=$('abortChat');
@@ -109,7 +165,8 @@ function openAppForm(model,operation,key=''){
     outside.checked=false;
     $('outsideRow').hidden=lookup?!offers.some(o=>o.external):!offer().external;
     $('destination').textContent=lookup?'Разрешить обращение к внешнему владельцу задания с передачей IP.':
-      'Узел '+nodeLabel(node.value)+' получит содержимое запроса и ваш IP.';
+      'Узел '+nodeLabel(node.value)+' получит '+(transcribe?'аудиозапись':speak?'текст':'содержимое запроса')+' и ваш IP.';
+    if(speech)speechSettings(offer(),transcribe);
     if(decision){
       $('decisionType').innerHTML=options(decisionLabels.filter(([k])=>offer().features.includes(k)),$('decisionType').value);
       criteria();
@@ -122,6 +179,15 @@ function openAppForm(model,operation,key=''){
   }
   deployments();
   node.onchange=destination;
+  if(transcribe){
+    $('pickAudio').onclick=()=>$('audioFile').click();
+    $('audioFile').onchange=e=>{
+      outside.checked=false;
+      const file=e.target.files[0];
+      $('pickAudio').removeAttribute('aria-invalid');
+      $('audioSummary').textContent=file?number(Math.ceil(file.size/1024))+' КиБ':'';
+    };
+  }
   if(decision){
     $('decisionProfile').onchange=deployments;
     $('decisionType').onchange=criteria;
@@ -136,7 +202,18 @@ function openAppForm(model,operation,key=''){
     destination();
     $(lookup?'jobLookup':'prompt').focus();
   };
-  $('edit').addEventListener('input',()=>{if(!current)result.hidden=true});
+  function releaseAudio(){
+    const audio=result.querySelector('audio');
+    if(!audio)return;
+    audio.pause();
+    URL.revokeObjectURL(audio.src);
+    result.replaceChildren();
+  }
+  if(speak)$('modal').addEventListener('close',releaseAudio,{once:true});
+  $('edit').addEventListener('input',()=>{
+    if(!current)result.hidden=true;
+    if(speak)releaseAudio();
+  });
   async function submit(button){
     const token=secretFrom($('dataKey').value);
     if(!/^zk_[0-9a-f]{32}\.[0-9a-f]{64}$/.test(token))
@@ -154,12 +231,23 @@ function openAppForm(model,operation,key=''){
         path+='/cancel';
         body='{}';
       }else if(button?.id==='jobDownload')path+='/result';
+    }else if(transcribe){
+      body=audioUpload(model.id,offer());
+      if(!body)return;
+      path='/v1/audio/transcriptions';
+      headers['X-Zato-Deployment']=node.value;
     }else{
       const prompt=$('prompt').value;
       if(!prompt.trim())return feedback('Заполните поле.',$('prompt'));
       headers['X-Zato-Deployment']=node.value;
       const data={model:model.id};
-      if(decision){
+      if(speak){
+        path='/v1/audio/speech';
+        Object.assign(data,{input:prompt,voice:$('voice').value,response_format:'wav'});
+        if(!$('audioLanguage').disabled)data.language=$('audioLanguage').value;
+        releaseAudio();
+        result.hidden=true;
+      }else if(decision){
         const answer=decisionQuestion();
         if(!answer)return;
         path=decisionPaths[$('decisionProfile').value];
@@ -179,7 +267,7 @@ function openAppForm(model,operation,key=''){
       }
       body=JSON.stringify(data);
     }
-    if(body)headers['Content-Type']='application/json';
+    if(typeof body==='string')headers['Content-Type']='application/json';
     const controller=new AbortController();
     stop.hidden=false;
     stop.onclick=()=>controller.abort();
@@ -191,10 +279,11 @@ function openAppForm(model,operation,key=''){
       if(!response.ok&&!pending)return feedback(({
         400:'Проверьте параметры запроса.',401:'Проверьте ключ и срок действия.',403:'Ключ не даёт доступа к операции.',
         404:'Модель или задание недоступны для этого ключа.',409:'Проверьте статус задания и параметры запроса.',
-        429:'Слишком много запросов. Повторите позже.',502:'Приложение вернуло некорректный ответ.'
+        413:'Слишком большой запрос для выбранного узла.',429:'Слишком много запросов. Повторите позже.',
+        502:'Приложение вернуло некорректный ответ.'
       })[response.status]||'Узел недоступен. Повторите позже.');
       if(button?.id==='jobDownload')return saveAudio(await response.blob(),current.id);
-      const data=pending?{id:pending[1],status:'indeterminate'}:await response.json();
+      const data=pending?{id:pending[1],status:'indeterminate'}:speak?await response.blob():await response.json();
       if(!result.isConnected)return;
       if(music){
         if(!jobPattern.test(data.id))return feedback('Не удалось получить ID задания.');
@@ -208,10 +297,17 @@ function openAppForm(model,operation,key=''){
         if($('jobCancel'))$('jobCancel').onclick=()=>{
           $('jobCancel').outerHTML='<button type="submit" id="confirmCancel" class="ui-button danger">Подтвердить отмену</button>';
         };
+      }else if(speak){
+        if(!data.size||!['audio/wav','audio/x-wav'].includes(data.type.split(';')[0]))
+          return feedback('Приложение не вернуло WAV.');
+        speechResult(result,data);
+      }else if(transcribe){
+        result.innerHTML='<strong>Расшифровка</strong><div class="reply" tabindex="0">'+esc(data.text||'Речь не обнаружена.')+'</div>';
       }else if(decision){
         if(response.headers.get('X-Zato-Output-Fingerprint')!==model.output_fingerprint)
           return feedback('Не совпадает отпечаток модели.');
-        result.innerHTML=decisionResult(data.answers.answer);
+        result.innerHTML=(data.usage?.state_truncated?'<p class="warn">Модель обработала только часть контекста.</p>':'')+
+          decisionResult(data.answers.answer);
       }else{
         const img=new Image();
         img.alt='Созданное изображение';
@@ -236,5 +332,5 @@ function openAppForm(model,operation,key=''){
       stop.onclick=null;
     }
   }
-  $(key?'prompt':'dataKey').focus();
+  $(key?(transcribe?'pickAudio':'prompt'):'dataKey').focus();
 }
