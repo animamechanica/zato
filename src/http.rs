@@ -63,7 +63,7 @@ pub fn supported(b: &Binding) -> bool {
             "json"
         ) | (
             "POST",
-            "/api/v1/audio/embeddings",
+            "/v1/audio/embeddings" | "/api/v1/audio/embeddings",
             SPEAKER,
             "zato.speaker-embeddings.v1",
             "multipart",
@@ -137,6 +137,7 @@ pub fn router(s: crate::server::Runtime, origin: String) -> Router {
         .route("/v1/systemone", post(inference))
         .route("/v1/responses", post(inference))
         .route("/v1/audio/transcriptions", post(inference))
+        .route("/v1/audio/embeddings", post(inference))
         .route("/api/v1/audio/embeddings", post(inference))
         .route("/v1/audio/speech", post(inference))
         .layer(axum::middleware::from_fn_with_state(origin, console_origin))
