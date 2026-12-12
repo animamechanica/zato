@@ -27,7 +27,11 @@ pub enum Payload {
 
 pub enum Reply {
     Switch(Box<crate::websocket::Upgrade>),
-    Json(Value, Option<axum::http::HeaderValue>),
+    Json {
+        body: Value,
+        fingerprint: Option<axum::http::HeaderValue>,
+        outcome: &'static str,
+    },
     Stream(reqwest::Response, Permit, Kind),
 }
 
@@ -167,6 +171,7 @@ pub async fn send(
         }
         let body = read_response(upstream, trace).await?;
         let mut fingerprint = None;
+        let mut outcome = "ok";
         trace.usage = match payload {
             Payload::Embeddings(e) if e.valid_output(&body, o.dimensions().ok_or(UPSTREAM)?) => {
                 let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
@@ -179,7 +184,8 @@ pub async fn send(
                 fingerprint = Some(fp.parse().map_err(|_| UPSTREAM)?);
                 Usage::from_embeddings(&body["usage"])
             }
-            Payload::Responses(r) if text::completed(&body, &r.model) => {
+            Payload::Responses(r) => {
+                outcome = text::terminal(&body, &r.model).ok_or(UPSTREAM)?.outcome();
                 Usage::from_responses(&body["usage"])
             }
             Payload::Transcribe(_) if body["text"].is_string() && body.get("error").is_none() => {
@@ -194,7 +200,11 @@ pub async fn send(
             }
             _ => return Err(UPSTREAM),
         };
-        return Ok(Reply::Json(body, fingerprint));
+        return Ok(Reply::Json {
+            body,
+            fingerprint,
+            outcome,
+        });
     }
     Err(UPSTREAM)
 }

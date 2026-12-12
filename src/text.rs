@@ -185,18 +185,54 @@ impl Embeddings {
     }
 }
 
-pub fn completed(body: &Value, model: &str) -> bool {
-    body["object"] == "response"
-        && body["status"] == "completed"
-        && body["model"] == model
-        && body["id"].as_str().is_some_and(|id| !id.is_empty())
-        && body["error"].is_null()
-        && body["previous_response_id"].is_null()
-        && body["conversation"].is_null()
-        && (body["store"].is_null() || body["store"] == false)
-        && (body["background"].is_null() || body["background"] == false)
-        && body["output"].as_array().is_some_and(|items| {
-            items.iter().any(|item| {
+/// A limit is a legitimate terminal response, even without any text yet.
+/// Report it separately from both success and a truncated connection.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Terminal {
+    Completed,
+    Incomplete,
+}
+
+impl Terminal {
+    pub fn outcome(self) -> &'static str {
+        match self {
+            Self::Completed => "ok",
+            Self::Incomplete => "incomplete",
+        }
+    }
+
+    pub fn event(self) -> &'static str {
+        match self {
+            Self::Completed => "response.completed",
+            Self::Incomplete => "response.incomplete",
+        }
+    }
+}
+
+pub fn terminal(body: &Value, model: &str) -> Option<Terminal> {
+    if body["object"] != "response"
+        || body["model"] != model
+        || body["id"].as_str().is_none_or(str::is_empty)
+        || !body["error"].is_null()
+        || !body["previous_response_id"].is_null()
+        || !body["conversation"].is_null()
+        || !matches!(body["store"], Value::Null | Value::Bool(false))
+        || !matches!(body["background"], Value::Null | Value::Bool(false))
+    {
+        return None;
+    }
+    let output = body["output"].as_array()?;
+    match body["status"].as_str()? {
+        "incomplete"
+            if matches!(
+                body["incomplete_details"]["reason"].as_str(),
+                Some("max_output_tokens" | "content_filter")
+            ) =>
+        {
+            Some(Terminal::Incomplete)
+        }
+        "completed"
+            if output.iter().any(|item| {
                 item["type"] == "message"
                     && item["role"] == "assistant"
                     && item["content"].as_array().is_some_and(|parts| {
@@ -205,6 +241,10 @@ pub fn completed(body: &Value, model: &str) -> bool {
                                 || (part["type"] == "refusal" && part["refusal"].is_string())
                         })
                     })
-            })
-        })
+            }) =>
+        {
+            Some(Terminal::Completed)
+        }
+        _ => None,
+    }
 }

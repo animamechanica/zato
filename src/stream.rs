@@ -22,7 +22,7 @@ const MAX_OBSERVED: usize = 64 * 1024;
 #[derive(Default)]
 struct Observer {
     response_model: Option<String>,
-    completed: bool,
+    terminal: Option<crate::text::Terminal>,
     line: Vec<u8>,
     data: Vec<u8>,
     oversized: bool,
@@ -32,10 +32,10 @@ struct Observer {
 }
 
 impl Observer {
-    fn success(&self) -> bool {
+    fn finished(&self) -> bool {
         !self.error
             && if self.response_model.is_some() {
-                self.completed && !self.parse_failed
+                self.terminal.is_some() && !self.parse_failed
             } else {
                 self.done
             }
@@ -87,7 +87,7 @@ impl Observer {
             self.done = true;
             return;
         }
-        if self.completed {
+        if self.terminal.is_some() {
             self.error = true;
             return;
         }
@@ -96,20 +96,19 @@ impl Observer {
             Ok(v) if self.response_model.is_some() => {
                 let response = &v["response"];
                 match v["type"].as_str() {
-                    Some("response.completed") => {
-                        self.completed = crate::text::completed(
+                    Some(kind @ ("response.completed" | "response.incomplete")) => {
+                        self.terminal = crate::text::terminal(
                             response,
                             self.response_model.as_deref().unwrap(),
-                        );
-                        if self.completed {
+                        )
+                        .filter(|t| t.event() == kind);
+                        if self.terminal.is_some() {
                             *usage = Usage::from_responses(&response["usage"]);
                         } else {
                             self.error = true;
                         }
                     }
-                    Some("response.failed" | "response.incomplete" | "error") | None => {
-                        self.error = true
-                    }
+                    Some("response.failed" | "error") | None => self.error = true,
                     Some(_) => (),
                 }
             }
@@ -149,8 +148,15 @@ pub fn relay(
                 }
                 Some((Ok(chunk), Some((upstream, trace, permits, observer))))
             }
-            Ok(Ok(None)) if observer.as_ref().map_or(trace.bytes > 0, Observer::success) => {
-                trace.finish(200, "ok");
+            Ok(Ok(None))
+                if observer
+                    .as_ref()
+                    .map_or(trace.bytes > 0, Observer::finished) =>
+            {
+                let outcome = observer
+                    .and_then(|obs| obs.terminal)
+                    .map_or("ok", |t| t.outcome());
+                trace.finish(200, outcome);
                 None
             }
             _ => {

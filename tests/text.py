@@ -75,10 +75,12 @@ class Text(App):
                 answer.update(model="other")
             if value == "empty":
                 answer.update(output=[])
+            if value == "limit":
+                answer.update(status="incomplete", output=[], incomplete_details={"reason": "max_output_tokens"})
             if body.get("stream"):
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                event = dict(type="response.completed", response=answer)
+                event = dict(type="response."+answer["status"], response=answer)
                 if value in ("failed", "incomplete"):
                     event["type"] = "response." + value
                 if value != "lost":
@@ -139,6 +141,12 @@ def exercise(root, app):
         assert app.calls[-1][2] == dict(model="respond-internal", input=MARKER, store=False)
         call(data, RESPONSES, token, dict(REPLY, input=[dict(role="user", content=MARKER)],
              instructions="ok", store=False, max_output_tokens=32))
+        limited = call(data, RESPONSES, token, dict(REPLY, input="limit"))
+        assert limited["status"] == "incomplete" and last()["outcome"] == "incomplete"
+        c, r = request(data, RESPONSES, token, dict(REPLY, input="limit", stream=True))
+        assert b"response.incomplete" in r.read()
+        c.close()
+        assert last()["outcome"] == "incomplete" and last()["usage"]["complete"]
         for bad in ("stored", "wrong", "empty"):
             call(data, RESPONSES, token, dict(REPLY, input=bad), 502)
         for value in ("bare", "ok", "lost", "failed", "incomplete", "wrong", "stored"):

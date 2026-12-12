@@ -439,9 +439,17 @@ async fn inference(
         Ok((dispatch::Reply::Switch(upgrade), global, key)) => {
             Ok(upgrade.launch(trace, global, key))
         }
-        Ok((dispatch::Reply::Json(value, fingerprint), _global, _key)) => {
-            trace.finish(200, "ok");
-            let mut response = Json(value).into_response();
+        Ok((
+            dispatch::Reply::Json {
+                body,
+                fingerprint,
+                outcome,
+            },
+            _global,
+            _key,
+        )) => {
+            trace.finish(200, outcome);
+            let mut response = Json(body).into_response();
             if let Some(fp) = fingerprint {
                 response
                     .headers_mut()
