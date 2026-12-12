@@ -1,6 +1,8 @@
 //! Local SQLite control state. One short transaction per check or mutation.
 //! Callers never hold a connection during network I/O. There is no positive
 //! credential cache: an unavailable store fails closed immediately.
+mod backup;
+
 use crate::{hex, registry::Bundle, selection::Policy};
 use hmac_sha256::HMAC;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};

@@ -103,13 +103,27 @@ def test(root, a, b):
     with serve(root, db, env) as (admin, data):
         assert call(admin, CONFIG, op) == swapped
         assert len(call(admin, CONSOLE, op)["nodes"]) == 1
+        snapshot = root / "backup.db"
+        report = json.loads(subprocess.check_output([BIN, "backup", db, snapshot], env=env))
+        assert report == dict(swapped, revoked=0)
         restored = change(admin, op, swapped["revision"], CONFIG+"/activate", {"digest": digest})
         assert restored["revision"] > swapped["revision"] > rev > old
         change(admin, op, old, DRAIN, {"reason": "stale"}, 412)
         drained = change(admin, op, restored["revision"], DRAIN, {"reason": "keep offline"})
         obsolete = issue(admin, op)
         call(admin, KEYS + "/" + obsolete["key_id"] + "/revoke", op, {"reason": "test"})
+        latest = root / "latest.db"
+        latest_report = json.loads(subprocess.check_output([BIN, "backup", db, latest], env=env))
+        assert latest_report == dict(drained, revoked=1)
     with serve(root, db, env) as (admin, data):
+        assert call(admin, CONFIG, op) == drained
+        assert call(admin, CONSOLE, op)["nodes"][0]["state"] == "draining"
+        call(data, "/v1/models", obsolete["secret"], status=401)
+        call(data, "/v1/models", token)
+    restored_db = root / "restored.db"
+    restored = subprocess.check_output([BIN, "restore", latest, restored_db], env=env)
+    assert json.loads(restored) == latest_report
+    with serve(root, restored_db, env) as (admin, data):
         assert call(admin, CONFIG, op) == drained
         assert call(admin, CONSOLE, op)["nodes"][0]["state"] == "draining"
         call(data, "/v1/models", obsolete["secret"], status=401)

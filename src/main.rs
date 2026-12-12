@@ -26,6 +26,13 @@ struct Gateway {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [cmd, source, destination] = args.as_slice()
+        && matches!(cmd.as_str(), "backup" | "restore")
+    {
+        let store = zato::auth::Store::new(source.into(), env::var("ZATO_MASTER_KEY")?)?;
+        println!("{}", store.snapshot(destination.as_ref())?);
+        return Ok(());
+    }
     if let [cmd, root, db, ports @ ..] = args.as_slice()
         && cmd == "serve"
     {
