@@ -79,18 +79,20 @@ function configureActions() {
   if(snapshot.stand)return;
   $('test').className='ui-button secondary';
   $('test').hidden=!chatKeys().length||!chatModels().length;
+  const modes=Object.keys(textOperations).filter(op=>snapshot.keys.some(k=>k.policy.operations.includes(op))&&
+    snapshot.models.some(m=>m.offers.some(o=>o.operation===op)));
   const action=page==='nodes'||!snapshot.models.length
     ?['plus','Подключить узел',()=>packageForm()]
-    :page==='keys'||!chatKeys().length||!chatModels().length
+    :page==='keys'||!modes.length
       ?['plus','Выдать ключ',issueKey]
-      :['chat','Открыть чат',()=>openChat()];
+      :['chat',modes.length===1&&modes[0]==='llm.chat'?'Открыть чат':'Запрос к модели',()=>openChat('','',undefined,'',modes)];
   button.innerHTML=icon(action[0])+action[1];
   button.onclick=action[2];
 }
 function detailActions(section,item) {
-  if(section==='models'&&!item.offers.some(isChat))return;
+  if(section==='models'&&!item.offers.some(isText))return;
   const actions={
-    models:['chat','Открыть чат',()=>openChat('',item.id)],
+    models:['chat',item.offers?.every(isChat)?'Открыть чат':'Запрос к модели',()=>openChat('',item.id)],
     keys:['stop','Отозвать ключ',()=>withdraw(item,true)],
     nodes:item.state==='draining'
       ?['pulse','Вернуть в работу',()=>packageForm(snapshot.config.digest)]
@@ -158,6 +160,7 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
     } catch(error) {
       if(!edit.isConnected)return;
       if(error.message==='401')return logout('Ключ оператора недействителен.');
+      if(error.message==='409')return feedback('Изменилось пространство векторов. Используйте новое имя модели и псевдоним.');
       if(error.message==='412')return complete('Конфигурация изменилась. Проверьте её заново.');
       feedback(({400:'Проверьте значения полей и доступные модели.',404:'Объект больше недоступен. Обновите список.'})[error.message]||
         'Шлюз не подтвердил операцию. Обновите данные перед повтором.');
@@ -196,7 +199,7 @@ function issueKey() {
       [op,models.filter(m=>m.offers.some(o=>o.operation===op)).map(m=>m.id).join(', ')])):'')+
     choices('Провайдеры','providers',providers.map(p=>[p,(external.has(p)?'Внешний · ':'')+nodes(p).join(', ')]))+
     (external.size?'<label class="switchRow" id="externalRow" hidden><input type="checkbox" role="switch" id="externalAccess">'+
-      '<span>Внешняя обработка<small>Выбранные внешние провайдеры смогут получать содержимое запросов.</small></span></label>':'')+
+      '<span>Внешняя обработка<small>Выбранные внешние провайдеры смогут получать содержимое запросов и IP клиента.</small></span></label>':'')+
     '<label class="switchRow"><input type="checkbox" role="switch" id="fallback">'+
     '<span>Резервный маршрут<small>Разрешить клиенту другой узел при сбое.</small></span></label>',
     'Выдать ключ',async()=>{
@@ -218,7 +221,7 @@ function issueKey() {
         policy:{operations:ops,models:ids,providers:allowed,private_only:!outside,
           allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber}});
       selectedKey=key.key_id;
-      savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>isChat(o)&&eligible(o)))?.id);
+      savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>isText(o)&&eligible(o)))?.id,ops);
       refresh(true);
     },{note:external.size?'По умолчанию только частная сеть':(operations.length===1?operations[0]+' · ':'')+'Только частная сеть'});
   if(external.size){
@@ -230,7 +233,7 @@ function issueKey() {
     changed();
   }
 }
-function savedKey(tenant,key,model) {
+function savedKey(tenant,key,model,ops) {
   show('Ключ выдан','<p>Сохраните ключ для '+code(tenant)+'. После закрытия окна увидеть его снова нельзя.</p>'+
     '<label>Ключ доступа<textarea id="secret" readonly spellcheck="false"></textarea></label>'+
     '<div class="detailAction"><button class="secondary" id="copyKey">'+icon('copy')+'Скопировать</button>'+
@@ -257,7 +260,8 @@ function savedKey(tenant,key,model) {
   };
   $('finish').onclick=()=>$('modal').close();
   $('tryKey').hidden=!model;
-  $('tryKey').onclick=()=>openChat(key.secret,model);
+  if(model&&!ops.includes('llm.chat'))$('tryKey').innerHTML=icon('chat')+'Проверить ключ';
+  $('tryKey').onclick=()=>openChat(key.secret,model,undefined,'',ops);
 }
 function withdraw(item,isKey) {
   const rev=snapshot.config.revision;
@@ -291,6 +295,8 @@ function packageForm(initial='') {
       const digest=$('digest').value.trim().toLowerCase();
       if(!/^[a-f0-9]{64}$/.test(digest))return feedback('Введите 64 шестнадцатеричных символа.',$('digest'));
       const validation=await api(admin+'config/validate',{digest});
+      if(validation.errors?.includes('embedding_space_conflict'))
+        return feedback('Изменилось пространство векторов. Используйте новое имя модели и псевдоним.',$('digest'));
       if(!validation.valid)return feedback('Пакет не найден или не прошёл проверку. Проверьте каталог staged, сертификаты и разрешённые адреса.',$('digest'));
       const next=await api(admin+'console/inspect',{digest});
       reviewPackage(revision,digest,next);
@@ -346,19 +352,26 @@ function reviewPackage(revision,digest,next) {
       await complete('Активна конфигурация r'+result.revision);
     });
 }
-function openChat(key='',model='',limit,expectedKey='') {
-  const models=chatModels().flatMap(m=>[...m.aliases,m.id]).map(id=>[id,id]);
+function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textOperations)) {
+  const catalog=snapshot.models.filter(m=>m.offers.some(isText));
+  const find=id=>catalog.find(m=>m.id===id||m.aliases.includes(id));
+  const modes=Object.keys(textOperations).filter(op=>allowed.includes(op)&&catalog.some(m=>m.offers.some(o=>o.operation===op)));
+  const startMode=modes.find(op=>find(model)?.offers.some(o=>o.operation===op))||modes[0];
+  const title=modes.length>1?'Запрос к модели':startMode==='llm.chat'?'Чат с моделью':textOperations[startMode][0];
   const endpoint='http://127.0.0.1:'+Number(snapshot.data_port)+'/v1';
-  form('Чат с моделью','chat',
+  form(title,'chat',
     '<label for="dataKey">Ключ доступа<span class="password">'+icon('key')+
     '<input required id="dataKey" type="password" placeholder="zk_…" autocomplete="off">'+
     '<button class="square" id="pickData" type="button" aria-label="Выбрать файл ключа">'+icon('file')+'</button></span>'+
     '<small>'+(expectedKey?'Используйте ключ из проверки маршрута · '+esc(short(expectedKey)):
       'Нужен ключ клиента. Ключ оператора не подходит.')+'</small></label>'+
     '<input id="dataFile" type="file" hidden accept=".key,.json">'+
-    '<label>Модель<select id="chatModel">'+options(models,model)+'</select></label>'+
+    '<label'+(modes.length===1?' hidden':'')+'>Тип запроса<select id="apiMode">'+
+      options(modes.map(op=>[op,textOperations[op][0]]),startMode)+'</select></label>'+
+    '<label>Модель<select id="chatModel"></select><small id="modelHint" hidden></small></label>'+
     '<div class="fields"><label>Узел<select id="deployment"></select></label>'+
-    stepper('tokens','Лимит токенов',limit||96,1000000)+'</div>'+
+    stepper('tokens','Лимит токенов',limit||96,1000000)+
+    '<label id="dimensionRow" hidden>Размерность<input id="dimension" readonly></label></div>'+
     '<label id="chatExternal" class="switchRow" hidden><input type="checkbox" role="switch" id="sendOutside">'+
       '<span>Внешняя обработка<small id="chatDestination"></small></span></label>'+
     '<label>Сообщение<textarea id="prompt" rows="3" placeholder="Введите сообщение для модели…" required></textarea></label>'+
@@ -372,8 +385,11 @@ function openChat(key='',model='',limit,expectedKey='') {
       if($('sendOutside').required&&!$('sendOutside').checked)return feedback('Подтвердите отправку внешнему провайдеру.');
       if(!$('sendOutside').checked)headers['X-Zato-Policy']='private-only';
       if($('deployment').value)headers['X-Zato-Deployment']=$('deployment').value;
-      const body={model:$('chatModel').value,max_tokens:$('tokens').valueAsNumber,
-        messages:[{role:'user',content:$('prompt').value}]};
+      const op=$('apiMode').value, input=$('prompt').value, model=$('chatModel').value;
+      const max=$('tokens').valueAsNumber;
+      const body=op==='llm.chat'?{model,max_tokens:max,messages:[{role:'user',content:input}]}:
+        op==='llm.responses'?{model,input,max_output_tokens:max,store:false}:{model,input};
+      if(op==='text.embed')headers['X-Zato-Output-Fingerprint']=find(model).output_fingerprint;
       $('response').hidden=false;
       $('answerState').textContent='Ожидаем ответ…';
       $('answer').textContent=$('usage').textContent='';
@@ -385,7 +401,7 @@ function openChat(key='',model='',limit,expectedKey='') {
       stop.onclick=()=>controller.abort();
       const timer=setTimeout(()=>controller.abort(),60000);
       try {
-        const res=await fetch(endpoint+'/chat/completions',{method:'POST',headers,body:JSON.stringify(body),
+        const res=await fetch(endpoint+textOperations[op][1],{method:'POST',headers,body:JSON.stringify(body),
           credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
         if(!res.ok){
           const errors={400:'Проверьте модель и лимит токенов.',401:'Ключ недействителен или отозван.',
@@ -399,10 +415,23 @@ function openChat(key='',model='',limit,expectedKey='') {
         const data=await res.json();
         const choice=data.choices?.[0], usage=data.usage;
         $('answerState').textContent='Ответ · '+Math.round(performance.now()-start)+' мс';
-        $('answer').textContent=choice?.message?.content||
-          (choice?.finish_reason==='length'?'Лимит исчерпан. Увеличьте число токенов.':'Нет текста ответа.');
-        $('usage').textContent=(usage?'Вход '+usage.prompt_tokens+' · Выход '+usage.completion_tokens+' · ':'')+
-          (res.headers.get('X-Request-ID')||'');
+        if(op==='text.embed'){
+          const vector=data.data[0].embedding;
+          if(res.headers.get('X-Zato-Output-Fingerprint')!==find(model).output_fingerprint)
+            throw new Error('fingerprint');
+          $('answer').textContent='Размерность '+vector.length+' · Норма '+Math.hypot(...vector).toFixed(4);
+        }else if(op==='llm.responses'){
+          if(data.status==='incomplete')$('answerState').textContent=data.incomplete_details?.reason==='max_output_tokens'?
+            'Увеличьте лимит токенов для полного ответа.':'Модель прервала ответ.';
+          $('answer').textContent=data.output.filter(i=>i.type==='message')
+            .flatMap(i=>i.content).map(p=>p.text||p.refusal).join('');
+        }else{
+          $('answer').textContent=choice?.message?.content||
+            (choice?.finish_reason==='length'?'Лимит исчерпан. Увеличьте число токенов.':'Нет текста ответа.');
+        }
+        const countIn=usage?.prompt_tokens??usage?.input_tokens, countOut=usage?.completion_tokens??usage?.output_tokens;
+        const counts=[countIn!=null?'Вход '+countIn:'',countOut!=null?'Выход '+countOut:''].filter(Boolean);
+        $('usage').textContent=[counts.join(' · '),res.headers.get('X-Request-ID')].filter(Boolean).join('\n');
         $('response').scrollIntoView({block:'nearest'});
       }catch{
         $('response').hidden=true;
@@ -431,7 +460,17 @@ function openChat(key='',model='',limit,expectedKey='') {
   cancel.insertAdjacentHTML('beforebegin','<button type="button" class="secondary bad" hidden id="abortChat">Остановить</button>');
   function settings(force) {
     const id=$('chatModel').value;
-    const offers=snapshot.models.find(m=>m.id===id||m.aliases.includes(id))?.offers.filter(isChat)||[];
+    const op=$('apiMode').value, embed=op==='text.embed', selected=find(id);
+    const offers=selected.offers.filter(o=>o.operation===op);
+    $('response').hidden=true;
+    $('answer').textContent=$('usage').textContent='';
+    $('modelHint').hidden=op==='llm.chat';
+    $('modelHint').textContent=embed?'Отпечаток · '+short(selected.output_fingerprint):
+      'Без истории. Шлюз передаёт store=false.';
+    $('tokens').closest('.numeric').hidden=$('tokens').disabled=embed;
+    $('dimensionRow').hidden=!embed;
+    $('dimension').value=embed?offers[0].dimensions:'';
+    $('prompt').placeholder=embed?'Введите текст для векторизации…':'Введите сообщение для модели…';
     if(force){
       const ids=[...new Set(offers.map(o=>o.node))];
       $('deployment').innerHTML=options([['','Автоматически'],...ids.map(n=>[n,n])]);
@@ -441,16 +480,23 @@ function openChat(key='',model='',limit,expectedKey='') {
     $('chatExternal').hidden=!external.length;
     $('sendOutside').required=external.length>0&&available.every(o=>o.external);
     $('sendOutside').checked=false;
-    $('chatDestination').textContent='Сообщение может получить '+external.join(', ')+'.';
+    $('chatDestination').textContent='Текст и IP клиента могут получить '+external.join(', ')+'.';
     const ranges=available.map(o=>o.tokens).filter(Boolean);
     const input=$('tokens');
     input.min=ranges.length?Math.min(...ranges.map(r=>r[0])):1;
     input.max=ranges.length?Math.max(...ranges.map(r=>r[1])):1000000;
     input.value=Math.max(Number(input.min),Math.min(Number(input.max),input.valueAsNumber||96));
   }
+  function chooseMode(id){
+    const choices=catalog.filter(m=>m.offers.some(o=>o.operation===$('apiMode').value))
+      .flatMap(m=>[...m.aliases,m.id]).map(name=>[name,name]);
+    $('chatModel').innerHTML=options(choices,id);
+    settings(true);
+  }
+  $('apiMode').onchange=()=>chooseMode($('chatModel').value);
   $('chatModel').onchange=()=>settings(true);
   $('deployment').onchange=()=>settings(false);
-  settings(true);
+  chooseMode(model);
   $(key?'prompt':'dataKey').focus();
 }
 

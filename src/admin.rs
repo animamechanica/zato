@@ -52,15 +52,23 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
             let mut offers = Vec::new();
             for d in r.deployments.iter().filter(|d| d.enabled) {
                 for o in d.offerings.iter().filter(|o| o.approved && o.model == m.id) {
-                    let tokens = match o.domains.get("max_tokens") {
+                    let limit = if o.operation == zato::registry::RESPONSES {
+                        "max_output_tokens"
+                    } else {
+                        "max_tokens"
+                    };
+                    let tokens = match o.domains.get(limit) {
                         Some(zato::registry::Domain::Range { min, max }) => Some([min, max]),
                         _ => None,
                     };
-                    offers.push(
-                        json!({"id":o.id,"node":d.id,"provider":d.provider,"tokens":tokens,
-                    "external":r.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
-                    "operation":o.operation,"dimensions":o.dimensions(),"features":o.features,"limit":o.limits.max_inflight}),
-                    );
+                    let external = r
+                        .provider(&d.provider)
+                        .is_some_and(|p| p.data_policy == "external");
+                    offers.push(json!({
+                        "id":o.id, "node":d.id, "provider":d.provider, "tokens":tokens,
+                        "external":external, "operation":o.operation, "dimensions":o.dimensions(),
+                        "features":o.features, "limit":o.limits.max_inflight
+                    }));
                 }
             }
             let aliases: Vec<_> = r
@@ -69,8 +77,12 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                 .filter(|(_, id)| **id == m.id)
                 .map(|(alias, _)| alias)
                 .collect();
-            (!offers.is_empty())
-                .then(|| json!({"id":m.id,"revision":m.revision,"aliases":aliases,"output_fingerprint":m.output_fingerprint,"offers":offers}))
+            (!offers.is_empty()).then(|| {
+                json!({
+                    "id":m.id, "revision":m.revision, "aliases":aliases,
+                    "output_fingerprint":m.output_fingerprint, "offers":offers
+                })
+            })
         })
         .collect();
     let Json(mut nodes) = deployments(State(s.clone())).await;

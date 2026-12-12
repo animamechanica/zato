@@ -13,10 +13,16 @@ const admin = '/admin/v1/';
 const titles = {overview:'Обзор шлюза',nodes:'Узлы',models:'Модели',keys:'Ключи доступа',requests:'Журнал запросов'};
 const states = {ready:'Готов',cold:'Холодный',unavailable:'Недоступен',unknown:'Неизвестно',draining:'Выводится'};
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
-const total = u => u.complete ? u.prompt_tokens + u.completion_tokens : null;
+const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;
 const keyName = k => snapshot.stand ? (k.id==='lab'?'Только lab':'Все узлы') : k.tenant+' · '+short(k.id);
 const nodeState = n => state(states[n.state]||'Неизвестно',n.state==='ready'?'ok':'warn');
 const outcome = r => state(r.code ?? 'Обрыв',r.outcome==='ok'?'ok':r.code===200?'warn':'bad');
+const textOperations = {
+  'llm.chat':['Chat','/chat/completions'],
+  'llm.responses':['Responses','/responses'],
+  'text.embed':['Embeddings','/embeddings']
+};
+const isText = offer => Object.hasOwn(textOperations,offer.operation);
 const isChat = offer => offer.operation==='llm.chat';
 const chatModels = () => snapshot.models.filter(m=>m.offers.some(isChat));
 const chatKeys = () => snapshot.keys.filter(k=>k.policy.operations.includes('llm.chat'));
@@ -233,7 +239,10 @@ function inspect(section,v) {
       ['В работе',v.inflight],['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
-      ...v.offers.map(o=>[o.node+(o.external?' · внешний':''),isChat(o)?(o.features.includes('sse')?'JSON и SSE':'JSON'):o.operation])]);
+      ...(v.output_fingerprint?[['Отпечаток',v.output_fingerprint]]:[]),
+      ...v.offers.map(o=>[o.node+(o.external?' · внешний':''),!isText(o)?o.operation:
+        textOperations[o.operation][0]+' · '+(o.dimensions?o.dimensions+'D · '+o.features.join(', '):
+          o.features.includes('sse')?'JSON и SSE':'JSON')])]);
   }else if(section==='keys'){
     const p=v.policy;
     details(keyName(v),[['ID',v.id],['Клиент',v.tenant],['Модели',p.models.join(', ')],
@@ -346,7 +355,7 @@ function testRoute() {
     }
   }
   for(const control of controls)control.oninput=preview;
-  if($('toChat'))$('toChat').onclick=()=>openChat('',selectedModel,lastLimit,selectedKey);
+  if($('toChat'))$('toChat').onclick=()=>openChat('',selectedModel,lastLimit,selectedKey,['llm.chat']);
   if(run)run.onclick=async()=>{
     run.disabled=true;
     controls.forEach(el=>el.disabled=true);

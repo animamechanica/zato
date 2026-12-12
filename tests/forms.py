@@ -14,7 +14,20 @@ import tempfile
 
 from core import ADMIN, CONSOLE, backend, call, gateway
 from media import audio
-from mock_chat import bundle
+from mock_chat import App, bundle
+from text import FINGERPRINT, HEADER, Text, text
+
+
+class ConsoleApp(Text):
+    def do_POST(self):
+        if self.path == "/engine/chat":
+            return App.do_POST(self)
+        return super().do_POST()
+
+
+def operations(registry, routes, bindings):
+    audio(registry, routes, bindings)
+    text(registry, routes, bindings)
 
 
 def run_browser(args, admin, data, op, digest):
@@ -56,7 +69,7 @@ def main():
     parser.add_argument("--remote", metavar="SSH_HOST")
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as temp, backend() as a, backend(tls(Path(temp))) as b:
+    with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
         origin = f"https://local-app.invalid:{b.server_port}"
         secret = root / "synthetic"
@@ -75,7 +88,7 @@ def main():
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"
             stage.mkdir(parents=True)
-            digest = bundle(stage, {"a": a, "b": b}, configure, extra=audio)
+            digest = bundle(stage, {"a": a, "b": b}, configure, extra=operations)
             stage.rename(stage.with_name(digest))
             run_browser(args, admin, data, op, digest)
             state = call(admin, CONSOLE, op)
@@ -88,8 +101,13 @@ def main():
                 assert [row[0] for row in actions] == [
                     "key.issue", "key.revoke", "deployment.drain",
                     "config.activate", "config.activate", "key.issue", "key.revoke",
-                    "key.issue", "key.revoke"]
-            assert len(a.calls) == len(b.calls) == 1
+                    "key.issue", "key.revoke", "key.issue", "key.revoke"]
+            assert len(a.calls) == 4 and len(b.calls) == 1
+            assert a.calls[1][2]["store"] is False
+            assert a.calls[2][2]["input"] == "limit"
+            assert a.calls[1][2]["input"] == a.calls[3][2]["input"] == "browser-fixture"
+            assert HEADER not in a.calls[3][1]
+            assert state["models"][-1]["output_fingerprint"] == FINGERPRINT
             assert b.calls[0][1]["Authorization"] == "Bearer " + secret.read_text()
             assert op not in path.read_text() and "browser-fixture" not in path.read_text()
 
