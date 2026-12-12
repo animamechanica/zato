@@ -32,7 +32,7 @@ def tls(root):
     return ctx
 
 
-def scenario(root, app, name, trust, mismatch=False, external=False):
+def scenario(root, app, name, trust, mismatch=False, external=False, portable=False):
     root.mkdir()
     token = secrets.token_hex(32)
     key = root / "app.key"
@@ -50,7 +50,8 @@ def scenario(root, app, name, trust, mismatch=False, external=False):
         if external:
             registry["providers"][0].update(data_policy="external", processing_chain_private=False)
         registry["deployments"][0].update(
-            base_url=origin, auth={"mode": "file", "ref": "file:" + ("/run/secrets/" + key.name if external else str(key))})
+            base_url=origin, auth={"mode": "file", "ref": "file:" + (
+                "/run/secrets/" + key.name if external or portable else str(key))})
 
     bundle(root, {"a": app}, configure)
     db = root / "db"
@@ -218,6 +219,7 @@ if __name__ == "__main__":
         forwarded(root / "proxy", "127.0.0.1/32,10.1.1.0/24")
         with backend(tls(root)) as server:
             scenario(root / "trusted", server, "local-app", True)
+            scenario(root / "portable", server, "local-app", True, portable=True)
             scenario(root / "wrong-name", server, "wrong", True, True)
             scenario(root / "untrusted", server, "local-app", False)
             scenario(root / "external", server, "local-app", True, external=True)

@@ -266,7 +266,9 @@ impl Upstream {
                         .and_then(|s| s.strip_prefix("file:"))
                         .is_some_and(|id| {
                             path.to_str() == Some(id)
-                                || external
+                                // A loopback TLS app with an operator-pinned CA
+                                // can use the same portable file reference.
+                                || (external || ip.is_loopback() && pin.is_some_and(|p| p.ca_file.is_some()))
                                     && id.strip_prefix("/run/secrets/").is_some_and(|name| {
                                         path.file_name().and_then(|n| n.to_str()) == Some(name)
                                     })
