@@ -1,0 +1,28 @@
+{
+  "alias": "chat/default",
+  "model": "local-chat",
+  "policy": {
+    "operations": [
+      "llm.chat"
+    ],
+    "models": [
+      "local-chat"
+    ],
+    "providers": [
+      "local"
+    ],
+    "private_only": true,
+    "allow_fallbacks": false,
+    "max_inflight": 2
+  },
+  "targets": [
+    {
+      "provider": "local",
+      "deployment": "local-01",
+      "address": "127.0.0.1:8081",
+      "upstream_model": "local-chat",
+      "max_tokens": 32,
+      "processing_chain_private": true
+    }
+  ]
+}
