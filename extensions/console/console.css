@@ -248,6 +248,19 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .footer,#detail>.actions {position:sticky;bottom:0;z-index:1;justify-content:flex-end;flex-wrap:wrap;
   padding:16px 22px 18px;margin:2px -22px -22px;border-top:1px solid var(--border-subtle);background:var(--surface-1)}
 .footer p,.actions p {flex:1;font-size:13px}
+.appModel {flex-wrap:wrap}
+.appModel code,#jobId {overflow-wrap:anywhere;user-select:all}
+#appResult {grid-template-columns:minmax(0,1fr)}
+#appResult img {max-width:100%;max-height:38dvh;justify-self:center;border-radius:var(--radius-sm)}
+#appResult a {justify-self:center;font-weight:720;color:var(--foreground)}
+#appResult .row,#appResult .detailAction {flex-wrap:wrap}
+#appResult .detailAction:empty {display:none}
+.distribution {display:grid;grid-template-columns:minmax(0,1fr) 35% 54px;gap:8px;align-items:center}
+.distribution meter {width:100%;height:10px;border:0;border-radius:var(--radius-pill);background:var(--surface-3)}
+.distribution meter::-webkit-meter-bar {background:var(--surface-3);border:0;height:10px}
+.distribution meter::-webkit-meter-optimum-value {background:var(--foreground);border-radius:var(--radius-pill)}
+.distribution meter::-moz-meter-bar {background:var(--foreground);border-radius:var(--radius-pill)}
+.distribution strong {text-align:right;font-variant-numeric:tabular-nums}
 .feedback,#error {font-size:14px;color:var(--danger);overflow-wrap:anywhere}
 .feedback:not([hidden]),#error:not([hidden]) {padding:10px 12px;border:2px solid var(--danger);
   border-radius:var(--radius-sm);background:var(--danger-muted)}

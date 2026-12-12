@@ -36,6 +36,13 @@ pub fn pages() -> Router<Runtime> {
             ),
         )
         .route(
+            "/app-forms.js",
+            file!(
+                "text/javascript; charset=utf-8",
+                "extensions/console/app-forms.js"
+            ),
+        )
+        .route(
             "/console.css",
             file!("text/css; charset=utf-8", "extensions/console/console.css"),
         )
@@ -110,7 +117,7 @@ fn asset(mime: &'static str, text: &'static [u8]) -> impl IntoResponse {
             ("x-content-type-options", "nosniff"),
             (
                 "content-security-policy",
-                "default-src 'self'; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+                "default-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
             ),
         ],
         text,

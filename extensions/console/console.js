@@ -302,7 +302,7 @@ function inspect(section,v) {
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
       ...(pinned.length?[['С провайдером',pinned.join(', ')]]:[]),
       ...(v.output_fingerprint?[['Отпечаток',v.output_fingerprint]]:[]),
-      ...v.offers.map(o=>[o.node+(o.external?' · внешний':''),!isText(o)?o.operation:
+      ...v.offers.map(o=>[o.node+(o.external?' · внешний':''),!isText(o)?(isApp(o)?appTypes[o.operation].label+' · '+o.profile:o.operation):
         textOperations[o.operation][0]+' · '+(o.dimensions?o.dimensions+'D · '+o.features.join(', '):
           o.features.includes('sse')?'JSON и SSE':'JSON')])]);
   }else if(section==='keys'){

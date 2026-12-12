@@ -53,8 +53,8 @@ def operations(registry, routes, bindings):
     text(registry, routes, bindings)
 
 
-def run_browser(args, admin, data, op, digest):
-    source = Path(__file__).with_suffix(".cjs")
+def run_browser(args, admin, data, op, digest, source=None):
+    source = source or Path(__file__).with_suffix(".cjs")
     command = ["node", source]
     shots = os.environ.get("ZATO_SHOTS")
     if args.remote:

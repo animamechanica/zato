@@ -123,7 +123,19 @@ function loggingForm() {
     },{note:'Без текстов, файлов, IP и секретов.'});
 }
 function detailActions(section,item) {
-  if(section==='models'&&!item.offers.some(isText))return;
+  if(section==='models'){
+    const ops=new Set(item.offers.filter(isApp).map(o=>o.operation));
+    for(const op of ops){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='ui-button secondary';
+      if(!item.offers.some(isText)&&!$('manage'))button.id='manage';
+      button.innerHTML=icon(appTypes[op].glyph)+appTypes[op].label;
+      button.onclick=()=>openAppForm(item,op);
+      $('detail').append(button);
+    }
+    if(!item.offers.some(isText))return;
+  }
   const actions={
     models:['chat',item.offers?.every(isChat)?'Открыть чат':'Запрос к модели',()=>openChat('',item.id)],
     keys:['stop','Отозвать ключ',()=>revoke(item)],
@@ -185,7 +197,7 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
     $('dismiss').disabled=true;
     feedback('');
     try {
-      const result=handler();
+      const result=handler(e.submitter);
       active.forEach(el=>el.disabled=true);
       await result;
     } catch(error) {
@@ -251,7 +263,7 @@ function issueKey() {
         policy:{operations:ops,models:ids,providers:allowed,private_only:!outside,
           allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber}});
       selectedKey=key.key_id;
-      savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>isText(o)&&eligible(o)))?.id,ops);
+      savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>(isText(o)||isApp(o))&&eligible(o)))?.id,ops,allowed);
       refresh(true);
     },{note:external.size?'По умолчанию только частная сеть':(operations.length===1?operations[0]+' · ':'')+'Только частная сеть'});
   if(external.size){
@@ -263,7 +275,7 @@ function issueKey() {
     changed();
   }
 }
-function savedKey(tenant,key,model,ops) {
+function savedKey(tenant,key,model,ops,providers) {
   show('Ключ выдан','<p>Сохраните ключ для '+code(tenant)+'. После закрытия окна увидеть его снова нельзя.</p>'+
     '<label>Ключ доступа<textarea id="secret" readonly spellcheck="false"></textarea></label>'+
     '<div class="detailAction"><button class="secondary" id="copyKey">'+icon('copy')+'Скопировать</button>'+
@@ -291,7 +303,12 @@ function savedKey(tenant,key,model,ops) {
   $('finish').onclick=()=>$('modal').close();
   $('tryKey').hidden=!model;
   if(model&&!ops.includes('llm.chat'))$('tryKey').innerHTML=icon('chat')+'Проверить ключ';
-  $('tryKey').onclick=()=>openChat(key.secret,model,undefined,'',ops);
+  $('tryKey').onclick=()=>{
+    const item=snapshot.models.find(m=>m.id===model);
+    const offers=item.offers.filter(o=>ops.includes(o.operation)&&providers.includes(o.provider));
+    if(offers.some(isText))openChat(key.secret,model,undefined,'',ops);
+    else openAppForm({...item,offers},offers.find(isApp).operation,key.secret);
+  };
 }
 function reasonField(placeholder) {
   return '<label>Причина изменения<input id="reason" required maxlength="512" placeholder="'+placeholder+'">'+
@@ -440,6 +457,30 @@ function reviewPackage(revision,digest,next) {
       await complete('Активна конфигурация r'+result.revision);
     });
 }
+function dataKeyField(expectedKey='') {
+  return '<label for="dataKey">Ключ доступа<span class="password">'+icon('key')+
+    '<input required id="dataKey" type="password" placeholder="zk_…" autocomplete="off">'+
+    '<button class="square" id="pickData" type="button" aria-label="Выбрать файл ключа">'+icon('file')+'</button></span>'+
+    '<small>'+(expectedKey?'Используйте ключ из проверки маршрута · '+esc(short(expectedKey)):
+      'Нужен ключ клиента. Ключ оператора не подходит.')+'</small></label>'+
+    '<input id="dataFile" type="file" hidden accept=".key,.json">';
+}
+function setupDataKey(key) {
+  $('dataKey').value=key;
+  $('pickData').onclick=()=>$('dataFile').click();
+  $('dataFile').onchange=async e=>{
+    const file=e.target.files[0], input=$('dataKey');
+    e.target.value='';
+    if(!file)return;
+    try {
+      if(file.size>4096)throw new Error();
+      const secret=secretFrom(await file.text());
+      if(!secret.startsWith('zk_'))throw new Error();
+      input.value=secret;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    }catch{if(input.isConnected)feedback('Выберите файл ключа клиента.',input)}
+  };
+}
 function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textOperations)) {
   const catalog=snapshot.models.filter(m=>m.offers.some(isText));
   const routes=routesFor();
@@ -449,12 +490,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
   const title=modes.length>1?'Запрос к модели':startMode==='llm.chat'?'Чат с моделью':textOperations[startMode][0];
   const endpoint='http://127.0.0.1:'+Number(snapshot.data_port)+'/v1';
   form(title,'chat',
-    '<label for="dataKey">Ключ доступа<span class="password">'+icon('key')+
-    '<input required id="dataKey" type="password" placeholder="zk_…" autocomplete="off">'+
-    '<button class="square" id="pickData" type="button" aria-label="Выбрать файл ключа">'+icon('file')+'</button></span>'+
-    '<small>'+(expectedKey?'Используйте ключ из проверки маршрута · '+esc(short(expectedKey)):
-      'Нужен ключ клиента. Ключ оператора не подходит.')+'</small></label>'+
-    '<input id="dataFile" type="file" hidden accept=".key,.json">'+
+    dataKeyField(expectedKey)+
     '<label'+(modes.length===1?' hidden':'')+'>Тип запроса<select id="apiMode">'+
       options(modes.map(op=>[op,textOperations[op][0]]),startMode)+'</select></label>'+
     '<label>Модель<select id="chatModel"></select><small id="modelHint" hidden></small></label>'+
@@ -531,20 +567,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
         refresh(true);
       }
     });
-  $('dataKey').value=key;
-  $('pickData').onclick=()=>$('dataFile').click();
-  $('dataFile').onchange=async e=>{
-    const file=e.target.files[0], input=$('dataKey');
-    e.target.value='';
-    if(!file)return;
-    try {
-      if(file.size>4096)throw new Error();
-      const secret=secretFrom(await file.text());
-      if(!secret.startsWith('zk_'))throw new Error();
-      input.value=secret;
-      input.dispatchEvent(new Event('input',{bubbles:true}));
-    }catch{if(input.isConnected)feedback('Выберите файл ключа клиента.',input)}
-  };
+  setupDataKey(key);
   const cancel=$('cancel');
   cancel.insertAdjacentHTML('beforebegin','<button type="button" class="secondary bad" hidden id="abortChat">Остановить</button>');
   function settings(force) {
