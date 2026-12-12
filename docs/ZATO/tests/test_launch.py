@@ -41,7 +41,7 @@ class LaunchTests(unittest.TestCase):
         schema = json.loads((ROOT / 'schemas/key-policy.schema.json').read_text())
         policy = json.loads((ROOT / 'examples/api/key-policy.json').read_text())
         api = yaml.safe_load((ROOT / 'examples/api/admin.openapi.yaml').read_text())
-        self.assertEqual(len(api['paths']), 10)
+        self.assertEqual(len(api['paths']), 11)
         self.assertTrue(all(path.startswith('/admin/v1/') for path in api['paths']))
         schema.pop('$schema')
         self.assertEqual(api['components']['schemas']['KeyPolicy'], schema)
@@ -50,6 +50,42 @@ class LaunchTests(unittest.TestCase):
                          {'admin': True}, {'max_inflight': 0}]:
             with self.assertRaises(jsonschema.ValidationError):
                 jsonschema.validate(policy | override, schema)
+
+    def test_analytics(self):
+        api = yaml.safe_load((ROOT / 'examples/api/admin.openapi.yaml').read_text())
+        path = api['paths']['/admin/v1/analytics']
+        self.assertEqual(list(path), ['post'])
+        post = path['post']
+        self.assertEqual(post.get('security', api['security']), [{'Operator': []}])
+        self.assertTrue({'200', '400', '401', '413', '429', '503'}
+                        <= post['responses'].keys())
+        self.assertTrue(post['requestBody']['required'])
+        payload = post['requestBody']['content']['application/json']
+        query = payload['schema'] | {'components': api['components']}
+        example = payload['example']
+        jsonschema.validate(example, query)
+        for hours in (1, 6, 24, 168, 720):
+            for group in ('tenant', 'key_id', 'node', 'model'):
+                jsonschema.validate(dict(hours=hours, group=group), query)
+        for invalid in [dict(hours=12), dict(group='provider'), dict(limit=5),
+                        dict(filters={'node': ''}), dict(filters={'secret': 'x'})]:
+            with self.subTest(invalid=invalid), self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate(example | invalid, query)
+
+        payload = post['responses']['200']['content']['application/json']
+        schema = payload['schema'] | {'components': api['components']}
+        report = payload['example']
+        jsonschema.validate(report, schema)
+        self.assertEqual(report['end'] - report['start'], report['step'] * 30)
+        total = report['total']
+        self.assertEqual(total['hit_rate'], total['cached'] / total['cache_input'])
+        self.assertEqual(sum(r['requests'] for r in report['series']), total['requests'])
+        for invalid in [dict(series=report['series'][:-1]),
+                        dict(total=total | {'hit_rate': 1.1}),
+                        dict(metrics={'gufo.cache_hit': [0, 0]}),
+                        dict(metrics={'raw': [1, 2]}), dict(events=[])]:
+            with self.subTest(invalid=invalid), self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate(report | invalid, schema)
 
     def test_deployment_settings(self):
         api = yaml.safe_load((ROOT / 'examples/api/admin.openapi.yaml').read_text())

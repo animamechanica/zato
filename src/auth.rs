@@ -138,6 +138,10 @@ fn audit(db: &Connection, actor: &str, action: &str, id: &str, details: Value) -
 }
 
 impl Store {
+    pub fn history_path(&self) -> PathBuf {
+        self.path.with_added_extension("history.db")
+    }
+
     pub fn new(path: PathBuf, master: String) -> std::result::Result<Self, &'static str> {
         if master.len() != 64 || !master.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("ZATO_MASTER_KEY must be 32 random bytes in hex");

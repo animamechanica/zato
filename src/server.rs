@@ -1,7 +1,7 @@
 //! The router captures one immutable revision per request. Old streams keep
 //! their permits through hot swaps, including permits for a shared GPU.
 use crate::{
-    admin,
+    admin, gufo,
     health::Probe,
     http::{self, Fault, INVALID, UNAVAILABLE},
     transport::{Origins, Upstream},
@@ -62,6 +62,7 @@ struct Live {
     nodes: HashMap<String, usize>,
     groups: HashMap<String, usize>,
     probes: HashMap<String, Probe>,
+    gufo: HashMap<String, gufo::Sample>,
 }
 
 enum Scope {
@@ -121,6 +122,14 @@ impl Server {
 
     pub fn probe_age(&self, id: &str) -> Option<u64> {
         self.live.lock().unwrap().probes.get(id)?.age()
+    }
+
+    pub fn gufo(&self, id: &str) -> Option<serde_json::Value> {
+        let live = self.live.lock().unwrap();
+        if self.revision != live.revision {
+            return None;
+        }
+        live.gufo.get(id)?.view()
     }
 
     pub fn ready(&self, id: &str) -> bool {
@@ -200,8 +209,31 @@ impl Server {
         for (index, d) in self.bundle.registry.deployments.iter().enumerate() {
             if self.upstreams.contains_key(&d.id) {
                 tokio::spawn(monitor(Arc::downgrade(self), index));
+                let provider = self.bundle.registry.provider(&d.provider);
+                if gufo::enabled(&d.app, provider) {
+                    tokio::spawn(monitor_gufo(Arc::downgrade(self), index));
+                }
             }
         }
+    }
+}
+
+// Never delay readiness or change admission when telemetry is unavailable.
+async fn monitor_gufo(server: Weak<Server>, index: usize) {
+    while let Some(s) = server.upgrade() {
+        if s.live.lock().unwrap().revision != s.revision {
+            return;
+        }
+        let id = &s.bundle.registry.deployments[index].id;
+        if let Some(sample) = gufo::collect(&s.upstreams[id]).await {
+            let mut live = s.live.lock().unwrap();
+            if live.revision != s.revision {
+                return;
+            }
+            live.gufo.insert(id.clone(), sample);
+        }
+        drop(s);
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 
@@ -358,6 +390,7 @@ impl Runtime {
                 live.revision = revision;
                 if !Arc::ptr_eq(&s.upstreams, &old.upstreams) {
                     live.probes.clear();
+                    live.gufo.clear();
                 }
                 *holder = s.clone();
             }
@@ -421,10 +454,10 @@ pub async fn serve(
     };
     let server = Arc::new(Server {
         revision,
+        recent: Recent::with_history(zato::history::History::open(store.history_path())),
         store,
         bundle: prepared.bundle,
         upstreams: prepared.upstreams,
-        recent: Default::default(),
         global: Arc::new(Semaphore::new(64)),
         activation,
         data_port: data.local_addr()?.port(),

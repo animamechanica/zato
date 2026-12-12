@@ -203,6 +203,123 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Preview'
+  /admin/v1/analytics:
+    post:
+      operationId: analytics
+      summary: Aggregate completed requests for the operator
+      description: |
+        Read the local SQLite history of sanitized request summaries. The
+        gateway retains up to 100000 events for up to 30 days. Writes run
+        asynchronously, so the latest requests may still be queued. This
+        read uses no upstream calls and returns no individual request logs.
+
+        Send an operator bearer token and up to 4096 bytes of JSON. Omit
+        query parameters and Content-Encoding. The body timeout is 10 seconds.
+        No If-Match is needed. At most two reports run concurrently.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalyticsQuery'
+            example:
+              hours: 1
+              group: node
+              filters: {tenant: demo}
+      responses:
+        '200':
+          description: Snapshot of the requested window
+          headers:
+            Cache-Control:
+              required: true
+              schema: {const: no-store}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsReport'
+              example:
+                start: 1797033600000
+                end: 1797037200000
+                step: 120000
+                dropped: 0
+                total: &summary
+                  requests: 2
+                  errors: 0
+                  complete: 2
+                  input: 100
+                  output: 34
+                  cache_samples: 2
+                  cache_input: 100
+                  cached: 20
+                  hit_rate: 0.2
+                  p50_ms: 120
+                  p95_ms: 180
+                  ttfb_ms: 14
+                  ttft_ms: 22
+                  ttft_samples: 2
+                series: [
+                  &empty {requests: 0, errors: 0, complete: 0, input: null,
+                    output: null, cache_samples: 0, cache_input: 0, cached: 0,
+                    hit_rate: null, p50_ms: null, p95_ms: null, ttfb_ms: null,
+                    ttft_ms: null, ttft_samples: 0},
+                  *empty, *empty, *empty, *empty, *empty, *empty, *empty,
+                  *empty, *empty, *empty, *empty, *empty, *empty, *empty,
+                  *empty, *empty, *empty, *empty, *empty, *empty, *empty,
+                  *empty, *empty, *empty, *empty, *empty, *empty, *empty,
+                  *summary]
+                groups:
+                - label: worker
+                  stats: *summary
+                group_count: 1
+                filters:
+                  tenant: [demo]
+                  key_id: [key_demo]
+                  node: [worker]
+                  model: [chat/default]
+                filters_truncated: false
+                metrics:
+                  attempts: [2, 2]
+                  ms: [300, 2]
+                  headers_ms: [31, 2]
+                  input_bytes: [452, 2]
+                  output_bytes: [1351, 2]
+                  ttfb_ms: [34, 2]
+                  ttft_ms: [49, 2]
+                  prompt_tokens: [100, 2]
+                  completion_tokens: [34, 2]
+                  input_cache_read: [20, 2]
+                  input_uncached: [80, 2]
+                  gufo.cache_hit: [1, 2]
+        '400':
+          description: Invalid JSON, filters, window, headers or query
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid operator token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Request exceeds 4096 bytes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Both analytics readers are busy (analytics_busy)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: analytics_unavailable or control_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /admin/v1/deployments:
     get:
       operationId: deployments
@@ -540,6 +657,174 @@ components:
       required:
       - revision
       - digest
+    AnalyticsDimension:
+      type: string
+      enum: [tenant, key_id, node, model]
+      description: |
+        Tenant ID, public key ID, deployment ID or requested model name.
+        Model aliases retain the name sent by the caller.
+    AnalyticsQuery:
+      type: object
+      additionalProperties: false
+      required: [hours, group]
+      properties:
+        hours:
+          type: integer
+          enum: [1, 6, 24, 168, 720]
+          description: Rolling window ending at report time.
+        group:
+          $ref: '#/components/schemas/AnalyticsDimension'
+        filters:
+          type: object
+          default: {}
+          description: All supplied values must match exactly.
+          propertyNames:
+            $ref: '#/components/schemas/AnalyticsDimension'
+          additionalProperties:
+            type: string
+            minLength: 1
+    AnalyticsTotals:
+      type: object
+      additionalProperties: false
+      description: |
+        Counts include failed requests. The gateway sums known input and
+        output token counts independently, ignoring values above 4294967295.
+        Provider usage takes priority. Gufo Chat timings can supply missing
+        counts but do not count as complete usage. Missing sums and timings
+        are null. Duration percentiles use nearest ranks among observed
+        samples only.
+      required: [requests, errors, complete, input, output, cache_samples,
+        cache_input, cached, hit_rate, p50_ms, p95_ms, ttfb_ms, ttft_ms,
+        ttft_samples]
+      properties:
+        requests: {type: integer, minimum: 0}
+        errors:
+          type: integer
+          minimum: 0
+          description: Requests whose outcome differs from ok.
+        complete:
+          type: integer
+          minimum: 0
+          description: Requests with complete usage accounting.
+        input: {type: [integer, 'null'], minimum: 0}
+        output: {type: [integer, 'null'], minimum: 0}
+        cache_samples:
+          type: integer
+          minimum: 0
+          description: Requests with known input and cache reads within input.
+        cache_input:
+          type: integer
+          minimum: 0
+          description: Prompt tokens across the cache samples only.
+        cached:
+          type: integer
+          minimum: 0
+          description: Prompt tokens read from cache in those samples.
+        hit_rate:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: |
+            Token-weighted ratio cached / cache_input. Null when cache_input
+            is zero. Missing cache reads are excluded from both sums.
+        p50_ms: {type: [integer, 'null'], minimum: 0}
+        p95_ms: {type: [integer, 'null'], minimum: 0}
+        ttfb_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: Median gateway time to first byte in milliseconds.
+        ttft_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: Median time to first streamed token in milliseconds.
+        ttft_samples: {type: integer, minimum: 0}
+    AnalyticsReport:
+      type: object
+      additionalProperties: false
+      required: [start, end, step, dropped, total, series, groups, group_count,
+        filters, filters_truncated, metrics]
+      properties:
+        start:
+          type: integer
+          minimum: 0
+          description: Inclusive window start in Unix milliseconds.
+        end:
+          type: integer
+          minimum: 0
+          description: Inclusive window end in Unix milliseconds.
+        step:
+          type: integer
+          enum: [120000, 720000, 2880000, 20160000, 86400000]
+          description: Bucket width in milliseconds, (end - start) / 30.
+        dropped:
+          type: integer
+          minimum: 0
+          description: |
+            History writes lost since gateway startup, including queue
+            overflow and storage errors. Independent of window and filters.
+        total:
+          $ref: '#/components/schemas/AnalyticsTotals'
+        series:
+          type: array
+          minItems: 30
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/AnalyticsTotals'
+          description: |
+            Oldest bucket first, including empty buckets. Each covers
+            [start + i * step, start + (i + 1) * step). The last includes end.
+        groups:
+          type: array
+          maxItems: 200
+          description: |
+            Highest request counts first after filtering. An empty label
+            represents a missing grouping value.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, stats]
+            properties:
+              label: {type: string}
+              stats:
+                $ref: '#/components/schemas/AnalyticsTotals'
+        group_count:
+          type: integer
+          minimum: 0
+          description: Number of matching groups before the 200-row limit.
+        filters:
+          type: object
+          description: Distinct choices in the window before filtering.
+          propertyNames:
+            $ref: '#/components/schemas/AnalyticsDimension'
+          additionalProperties:
+            type: array
+            maxItems: 1000
+            uniqueItems: true
+            items: {type: string}
+        filters_truncated:
+          type: boolean
+          description: At least one dimension exceeded 1000 distinct choices.
+        metrics:
+          type: object
+          description: |
+            Per-field pairs [sum, sample count] over matching requests.
+            Each metric counts only observed values. Boolean values contribute
+            1 or 0. Gateway bytes, attempts and timings use plain names, as
+            do normalized token counters. Provider metrics use gufo.* names.
+          propertyNames:
+            anyOf:
+            - enum: [headers_ms, input_bytes, output_bytes, ms, attempts,
+                ttfb_ms, ttft_ms, prompt_tokens, completion_tokens,
+                input_cache_read, input_cache_write, input_uncached,
+                output_text, output_reasoning]
+            - pattern: '^gufo\.[a-z_]{1,48}$'
+          additionalProperties:
+            type: array
+            minItems: 2
+            maxItems: 2
+            prefixItems:
+            - {type: number, minimum: 0}
+            - {type: integer, minimum: 1}
     DeploymentName:
       type: string
       maxLength: 80

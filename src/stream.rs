@@ -29,16 +29,20 @@ struct Observer {
     parse_failed: bool,
     done: bool,
     error: bool,
+    token: bool,
 }
 
 impl Observer {
-    fn finished(&self) -> bool {
-        !self.error
-            && if self.response_model.is_some() {
-                self.terminal.is_some() && !self.parse_failed
-            } else {
-                self.done
-            }
+    fn outcome(&self) -> Option<&'static str> {
+        if self.error {
+            None
+        } else if self.response_model.is_some() {
+            self.terminal
+                .filter(|_| !self.parse_failed)
+                .map(|t| t.outcome())
+        } else {
+            self.done.then_some("ok")
+        }
     }
 
     fn observe(&mut self, chunk: &[u8], usage: &mut Usage) {
@@ -91,8 +95,9 @@ impl Observer {
             self.error = true;
             return;
         }
+        let text = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
         match serde_json::from_slice::<Value>(event) {
-            Ok(v) if v.get("error").is_some() => self.error = true,
+            Ok(v) if !v["error"].is_null() => self.error = true,
             Ok(v) if self.response_model.is_some() => {
                 let response = &v["response"];
                 match v["type"].as_str() {
@@ -103,17 +108,38 @@ impl Observer {
                         )
                         .filter(|t| t.event() == kind);
                         if self.terminal.is_some() {
-                            *usage = Usage::from_responses(&response["usage"]);
+                            *usage = Usage::response_body(response);
                         } else {
                             self.error = true;
                         }
+                    }
+                    Some(
+                        "response.output_text.delta"
+                        | "response.reasoning_summary_text.delta"
+                        | "response.reasoning_text.delta"
+                        | "response.refusal.delta",
+                    ) => {
+                        self.token |= text(&v["delta"]);
                     }
                     Some("response.failed" | "error") | None => self.error = true,
                     Some(_) => (),
                 }
             }
-            Ok(v) if !v["usage"].is_null() => *usage = Usage::from_chat(&v["usage"]),
-            Ok(_) => (),
+            Ok(v) => {
+                if !self.token
+                    && let Some(choices) = v["choices"].as_array()
+                {
+                    self.token = choices.iter().any(|choice| {
+                        let d = &choice["delta"];
+                        text(&d["content"])
+                            || text(&d["reasoning_content"])
+                            || text(&d["reasoning"])
+                    });
+                }
+                if !v["usage"].is_null() || v["timings"].is_object() {
+                    usage.observe_chat(&v);
+                }
+            }
             Err(_) => self.parse_failed = true,
         }
     }
@@ -145,17 +171,15 @@ pub fn relay(
                 trace.record(chunk.len());
                 if let Some(obs) = &mut observer {
                     obs.observe(&chunk, &mut trace.usage);
+                    trace.stream_progress(obs.token, obs.outcome());
                 }
                 Some((Ok(chunk), Some((upstream, trace, permits, observer))))
             }
-            Ok(Ok(None))
-                if observer
-                    .as_ref()
-                    .map_or(trace.bytes > 0, Observer::finished) =>
-            {
-                let outcome = observer
-                    .and_then(|obs| obs.terminal)
-                    .map_or("ok", |t| t.outcome());
+            Ok(Ok(None)) if observer.is_none() && trace.bytes > 0 => {
+                trace.finish(200, "ok");
+                None
+            }
+            Ok(Ok(None)) if let Some(outcome) = observer.as_ref().and_then(Observer::outcome) => {
                 trace.finish(200, outcome);
                 None
             }
@@ -202,5 +226,83 @@ mod tests {
         assert!(!observer.done && !usage.complete && usage.prompt_tokens.is_none());
         observer.observe(b"data: [DONE]\n\n", &mut usage);
         assert!(observer.done);
+    }
+
+    #[test]
+    fn client_closing_after_done_retains_usage_and_first_delta() {
+        let route = serde_json::from_value(serde_json::json!({
+            "operation":"llm.chat","profile":"openai.chat.v1","method":"POST",
+            "path":"/v1/chat/completions","request":"json","response":"json-or-sse"
+        }))
+        .unwrap();
+        let recent = zato::usage::Recent::default();
+        for done in [false, true] {
+            let mut trace = Trace::start(uuid::Uuid::new_v4(), 1, recent.clone(), &route);
+            trace.status = Some(200);
+            let mut obs = Observer::default();
+            let mut chunk = |data: &str| {
+                trace.record(data.len());
+                obs.observe(data.as_bytes(), &mut trace.usage);
+                trace.stream_progress(obs.token, obs.outcome());
+                obs.token
+            };
+            assert!(!chunk(
+                ": ping\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"
+            ));
+            if done {
+                assert!(chunk(
+                    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"first\"}}]}\n\n"
+                ));
+                chunk(
+                    "data: {\"timings\":{\"prompt_n\":0,\"cache_n\":5,\"predicted_n\":2,\"component_cache\":{\"selected_tokens\":5}}}\n\n",
+                );
+                chunk(
+                    "data: {\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2,\"cached_tokens\":5}}\n\n",
+                );
+                chunk("data: [DONE]\n\n");
+            }
+            // The body is dropped immediately, before a final poll sees EOF.
+            drop(trace);
+            let row = &recent.snapshot()[0];
+            assert_eq!(row["outcome"], if done { "ok" } else { "incomplete" });
+            assert_eq!(row["ttft_ms"].is_number(), done);
+            assert_eq!(row["usage"]["complete"], done);
+            if done {
+                assert_eq!(row["usage"]["input_cache_read"], 5);
+                assert_eq!(row["usage_source"], "provider");
+            }
+        }
+    }
+
+    #[test]
+    fn responses_terminal_without_done_keeps_usage() {
+        let mut obs = Observer {
+            response_model: Some("test".into()),
+            ..Default::default()
+        };
+        let mut usage = Usage::default();
+        obs.observe(b"data: {\"type\":\"response.created\"}\n\n", &mut usage);
+        assert!(!obs.token && obs.outcome().is_none());
+        obs.observe(
+            b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n",
+            &mut usage,
+        );
+        assert!(obs.token && obs.outcome().is_none());
+        let terminal = serde_json::json!({"type":"response.completed", "response":{
+            "object":"response", "model":"test", "id":"a", "status":"completed",
+            "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],
+            "usage":{"input_tokens":7,"output_tokens":3,
+                "input_tokens_details":{"cached_tokens":2,"cache_write_tokens":5}},
+            "timings":{"predicted_ms":31.5,"component_cache":{"selected_tokens":2}}
+        }});
+        let data = format!("data: {terminal}\n\n");
+        obs.observe(data.as_bytes(), &mut usage);
+        assert_eq!(obs.outcome(), Some("ok"));
+        assert!(usage.complete && !obs.done);
+        assert_eq!(usage.input_cache_read, Some(2));
+        assert_eq!(usage.input_cache_write, Some(5));
+        assert_eq!(usage.gufo["decode_ms"], 31.5);
+        obs.observe(data.as_bytes(), &mut usage);
+        assert!(obs.outcome().is_none());
     }
 }

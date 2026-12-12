@@ -323,8 +323,9 @@ def revoke(data, admin, op, key):
     print("ok  revoke during upload, revoked bearer and preview denied")
 
 
-def logs(path, secrets_to_check):
-    wait_until(lambda: '"outcome":"invalid_key"' in path.read_text())
+def logs(path, secrets_to_check, final_id):
+    wait_until(lambda: any(final_id in line and '"event":"request_finished"' in line
+                           and line.endswith("}") for line in path.read_text().splitlines()))
     raw = path.read_text()
     assert all(s not in raw for s in secrets_to_check + [
         MARKER, "client-cookie", "sensitive-upstream-error", "should-not-escape"])
@@ -372,7 +373,9 @@ def main():
             call(data, ROUTE, restricted, chat(), 503)
             assert len(b.calls) == before + 1
             print("ok  429 opens the circuit without replay")
-            logs(path, [op, token, restricted])
+            final = call(admin, CONSOLE, op)["requests"][0]
+            assert final["code"] == 503
+            logs(path, [op, token, restricted], final["id"])
 
 
 if __name__ == "__main__":

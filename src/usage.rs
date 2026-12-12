@@ -2,7 +2,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io::Write,
     sync::{
         Arc, LazyLock, Mutex,
@@ -32,9 +32,14 @@ pub struct Usage {
     pub completion_tokens: Option<u64>,
     pub input_uncached: Option<u64>,
     pub input_cache_read: Option<u64>,
+    pub input_cache_write: Option<u64>,
     pub output_reasoning: Option<u64>,
     pub output_text: Option<u64>,
     pub complete: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub gufo: BTreeMap<&'static str, Value>,
+    #[serde(skip)]
+    from_timings: bool,
 }
 
 impl Usage {
@@ -79,7 +84,11 @@ impl Usage {
     ) -> Self {
         let input = raw[prompt].as_u64();
         let output = raw[completion].as_u64();
-        let cached = raw[input_details].get("cached_tokens");
+        let cached = raw[input_details]
+            .get("cached_tokens")
+            .or_else(|| raw.get("cached_tokens"));
+        let writes = raw[input_details].get("cache_write_tokens");
+        let input_cache_write = writes.and_then(Value::as_u64);
         let reasoning = raw[output_details].get("reasoning_tokens");
         let split = |count: Option<u64>, detail: Option<&Value>| {
             let part = detail.and_then(Value::as_u64);
@@ -92,26 +101,234 @@ impl Usage {
         let complete = sum.is_some()
             && raw.get("total_tokens").is_none_or(|v| v.as_u64() == sum)
             && (cached.is_none() || input_uncached.is_some())
+            && (writes.is_none()
+                || input_cache_write
+                    .zip(input)
+                    .is_some_and(|(n, total)| n <= total))
             && (reasoning.is_none() || output_text.is_some());
         Self {
             prompt_tokens: input,
             completion_tokens: output,
             input_uncached,
             input_cache_read,
+            input_cache_write,
             output_reasoning,
             output_text,
             complete,
+            ..Default::default()
+        }
+    }
+
+    // Chat streams can deliver timings on finish_reason and usage in a
+    // separate chunk. The explicit provider counters always take precedence.
+    pub fn observe_chat(&mut self, body: &Value) {
+        let raw = &body["usage"];
+        if !raw.is_null() {
+            let gufo = std::mem::take(&mut self.gufo);
+            *self = Self::from_chat(raw);
+            self.gufo = gufo;
+        }
+        let timings = &body["timings"];
+        if timings["component_cache"].is_object() {
+            if raw.is_null() && self.prompt_tokens.is_none() {
+                self.timing_counts(timings);
+            }
+            self.timings(timings);
+        }
+        let gufo = &raw["gufo"];
+        if gufo.is_object() {
+            for name in [
+                "prompt_tokens_per_second",
+                "completion_tokens_per_second",
+                "draft_tokens",
+                "draft_tokens_accepted",
+            ] {
+                self.metric(name, &raw[name]);
+            }
+            for name in [
+                "cache_common_prefix_tokens",
+                "cache_checkpoint_tokens",
+                "cache_restore_bytes",
+                "cache_snapshot_bytes",
+                "cache_disk_queued_bytes",
+                "cache_shared_bytes",
+                "cache_restore_ms",
+                "cache_snapshot_ms",
+                "cache_disk_enqueue_ms",
+                "draft_rounds",
+                "prefill_tokens",
+                "prefill_chunks",
+                "active_decode_prefill_chunks",
+                "max_prefill_chunk_tokens",
+                "max_prefill_layer_groups",
+                "prefill_yield_rounds",
+                "queue_depth_at_submit",
+                "client_queue_depth_at_submit",
+                "resident_requests_at_admission",
+                "requested_logical_concurrency",
+                "physical_execution_width",
+                "queue_ms",
+                "shared_prefix_wait_ms",
+                "prefill_ms",
+                "decode_ms",
+                "ttft_ms",
+                "mean_inter_token_ms",
+                "max_inter_token_ms",
+            ] {
+                self.metric(name, &gufo[name]);
+            }
+            for name in ["cache_hit", "cache_disk_hit"] {
+                if let Some(flag) = gufo[name].as_bool() {
+                    self.gufo.insert(name, flag.into());
+                }
+            }
+            self.cache(&gufo["component_cache"]);
+        }
+    }
+
+    pub fn response_body(body: &Value) -> Self {
+        let mut usage = Self::from_responses(&body["usage"]);
+        if body["timings"]["component_cache"].is_object() {
+            usage.timings(&body["timings"]);
+        }
+        usage
+    }
+
+    // Gufo reports uncached prefill as prompt_n. These are operational
+    // counts only, and do not imply a complete usage report.
+    fn timing_counts(&mut self, timings: &Value) {
+        let (Some(prefill), Some(cached), Some(output)) = (
+            timings["prompt_n"].as_u64(),
+            timings["cache_n"].as_u64(),
+            timings["predicted_n"].as_u64(),
+        ) else {
+            return;
+        };
+        let Some(input) = prefill.checked_add(cached) else {
+            return;
+        };
+        let cache = &timings["component_cache"];
+        if input.checked_add(output).is_none()
+            || cache
+                .get("selected_tokens")
+                .is_some_and(|v| v.as_u64() != Some(cached))
+            || cache
+                .get("prefilled_tokens")
+                .is_some_and(|v| v.as_u64() != Some(prefill))
+        {
+            return;
+        }
+        self.prompt_tokens = Some(input);
+        self.completion_tokens = Some(output);
+        self.input_uncached = Some(prefill);
+        self.input_cache_read = Some(cached);
+        self.from_timings = true;
+    }
+
+    fn timings(&mut self, timings: &Value) {
+        for (key, name) in [
+            ("prompt_n", "prefill_tokens"),
+            ("prompt_ms", "prefill_ms"),
+            ("predicted_ms", "decode_ms"),
+            ("prompt_per_second", "prompt_tokens_per_second"),
+            ("predicted_per_second", "completion_tokens_per_second"),
+            ("draft_n", "draft_tokens"),
+            ("draft_n_accepted", "draft_tokens_accepted"),
+            ("lookup_n", "lookup_tokens"),
+            ("lookup_n_accepted", "lookup_tokens_accepted"),
+        ] {
+            self.metric(name, &timings[key]);
+        }
+        for name in [
+            "prompt_per_token_ms",
+            "predicted_per_token_ms",
+            "draft_rounds",
+            "cache_restore_ms",
+            "cache_snapshot_ms",
+            "cache_disk_enqueue_ms",
+        ] {
+            self.metric(name, &timings[name]);
+        }
+        if let Some(read) = self.input_cache_read {
+            self.gufo.insert("cache_hit", (read > 0).into());
+        }
+        self.cache(&timings["component_cache"]);
+    }
+
+    // component_cache also contains host-wide counters and nested maps.
+    // Only the following request-local scalar fields can enter a trace.
+    fn cache(&mut self, cache: &Value) {
+        for name in [
+            "selection_reason",
+            "deepest_live_tokens",
+            "deepest_ram_tokens",
+            "deepest_disk_tokens",
+            "selected_tokens",
+            "restored_bytes",
+            "remapped_bytes",
+            "prefilled_tokens",
+            "captures",
+            "captured_capacity_bytes",
+            "borrowed_capacity_bytes",
+            "copied_payload_bytes",
+            "shared_payload_bytes",
+        ] {
+            self.metric(name, &cache[name]);
+        }
+    }
+
+    fn metric(&mut self, name: &'static str, value: &Value) {
+        let valid = if name.ends_with("_ms") || name.ends_with("_per_second") {
+            value.as_f64().is_some_and(|x| x.is_finite() && x >= 0.0)
+        } else {
+            value.as_u64().is_some()
+        };
+        if valid {
+            self.gufo.insert(name, value.clone());
+        }
+    }
+
+    pub fn server_timing(&mut self, header: &str) {
+        if self.gufo.is_empty() {
+            return;
+        }
+        for item in header.split(',') {
+            let Some((key, raw)) = item.trim().split_once(";dur=") else {
+                continue;
+            };
+            let name = match key {
+                "ttft" => "ttft_ms",
+                "inter_token" => "mean_inter_token_ms",
+                "max_inter_token" => "max_inter_token_ms",
+                _ => continue,
+            };
+            if let Ok(ms) = raw.parse::<f64>()
+                && ms.is_finite()
+                && ms >= 0.0
+            {
+                self.gufo.entry(name).or_insert_with(|| ms.into());
+            }
         }
     }
 }
 
 /// Bounded, process-local summary for the operator. No payloads or credentials.
 #[derive(Clone, Default)]
-pub struct Recent(Arc<Mutex<VecDeque<Value>>>);
+pub struct Recent {
+    rows: Arc<Mutex<VecDeque<Value>>>,
+    pub history: Option<crate::history::History>,
+}
 
 impl Recent {
     pub fn snapshot(&self) -> Vec<Value> {
-        self.0.lock().unwrap().iter().cloned().collect()
+        self.rows.lock().unwrap().iter().cloned().collect()
+    }
+
+    pub fn with_history(history: crate::history::History) -> Self {
+        Self {
+            history: Some(history),
+            ..Self::default()
+        }
     }
 
     fn record(&self, event: &Value) {
@@ -120,10 +337,17 @@ impl Recent {
             "operation":event["operation"], "model":event["requested_model"], "resolved":event["model"],
             "node":event["deployment"], "code":event["http_status"],
             "outcome":event["outcome"], "ms":event["duration_ms"],
+            "tenant":event["tenant_id"], "key_id":event["key_id"],
+            "headers_ms":event["headers_ms"], "ttfb_ms":event["ttfb_ms"], "ttft_ms":event["ttft_ms"],
+            "provider":event["provider"], "usage_source":event["usage_source"],
+            "input_bytes":event["input_bytes"], "output_bytes":event["output_bytes"],
             "attempts":event["attempts"], "usage":event["usage"],
             "revision":event["config_revision"]
         });
-        let mut rows = self.0.lock().unwrap();
+        if let Some(history) = &self.history {
+            history.record(&row);
+        }
+        let mut rows = self.rows.lock().unwrap();
         if rows.len() == 50 {
             rows.pop_back();
         }
@@ -139,6 +363,7 @@ pub struct Trace {
     attempt: Option<Instant>,
     attempts: usize,
     finished: bool,
+    stream_outcome: Option<&'static str>,
     pub status: Option<u16>,
     pub bytes: usize,
     pub usage: Usage,
@@ -158,6 +383,7 @@ impl Trace {
             attempt: None,
             attempts: 0,
             finished: false,
+            stream_outcome: None,
             status: None,
             bytes: 0,
             usage: Usage::default(),
@@ -202,6 +428,12 @@ impl Trace {
         }
         self.bytes += n;
     }
+    pub fn stream_progress(&mut self, token: bool, terminal: Option<&'static str>) {
+        if token && self.meta.get("ttft_ms").is_none() {
+            self.meta["ttft_ms"] = json!(self.started.elapsed().as_millis());
+        }
+        self.stream_outcome = terminal;
+    }
     pub fn websocket_end(&mut self, input: usize, code: u16, outcome: &str) {
         self.meta["input_bytes"] = json!(input);
         self.meta["close_code"] = json!(code);
@@ -245,9 +477,9 @@ impl Trace {
         v["output_bytes"] = json!(self.bytes);
         v["usage"] = json!(self.usage);
         v["usage_complete"] = json!(self.usage.complete);
-        v["usage_source"] = json!(if self.usage.prompt_tokens.is_some()
-            || self.usage.completion_tokens.is_some()
-        {
+        v["usage_source"] = json!(if self.usage.from_timings {
+            "timings"
+        } else if self.usage.prompt_tokens.is_some() || self.usage.completion_tokens.is_some() {
             "provider"
         } else {
             "unknown"
@@ -265,6 +497,12 @@ impl Trace {
 impl Drop for Trace {
     fn drop(&mut self) {
         if !self.finished {
+            // An SDK may stop polling as soon as it sees the terminal SSE
+            // event. The transport need not have reached EOF at that point.
+            if let Some(outcome) = self.stream_outcome {
+                self.end(outcome);
+                return;
+            }
             self.meta["cancel_requested"] = json!(self.attempt.is_some());
             self.meta["cancel_confirmed"] = Value::Null;
             self.end(if self.status.is_some() {
@@ -280,14 +518,17 @@ impl Drop for Trace {
 mod tests {
     use super::*;
     #[test]
-    fn operator_history_is_bounded_and_excludes_key_metadata() {
+    fn operator_history_is_bounded_and_only_includes_public_identifiers() {
         let recent = Recent::default();
         for i in 1..=51 {
-            recent.record(&json!({"request_id": i,"key_id":"hidden","payload":"hidden"}));
+            recent.record(&json!({"request_id": i, "key_id":"public-id",
+                "tenant_id":"demo", "secret":"hidden", "payload":"hidden"}));
         }
         let rows = recent.snapshot();
         assert_eq!(rows.len(), 50);
         assert_eq!(rows[0]["id"], 51);
+        assert_eq!(rows[0]["key_id"], "public-id");
+        assert_eq!(rows[0]["tenant"], "demo");
         assert_eq!(rows[49]["id"], 2);
         assert!(!json!(rows).to_string().contains("hidden"));
     }
@@ -317,11 +558,96 @@ mod tests {
     fn impossible_counts_are_incomplete() {
         for raw in [
             json!({"prompt_tokens":1,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":3}}),
+            json!({"prompt_tokens":1,"completion_tokens":2,"cached_tokens":3}),
             json!({"prompt_tokens":1,"completion_tokens":2,"total_tokens":4}),
             json!({"prompt_tokens":u64::MAX,"completion_tokens":1}),
             json!({"prompt_tokens":1,"completion_tokens":-1}),
         ] {
             assert!(!Usage::from_chat(&raw).complete);
         }
+    }
+
+    #[test]
+    fn gufo_metrics_only_keep_numeric_request_counters() {
+        let mut usage = Usage::default();
+        usage.observe_chat(&json!({
+            "usage": {
+                "prompt_tokens":10,"completion_tokens":3,"cached_tokens":4,
+                "prompt_tokens_per_second": 123.5, "completion_tokens_per_second":34,
+                "draft_tokens":8, "draft_tokens_accepted":3,
+                "gufo":{"cache_hit":true,"cache_disk_hit":false,"ttft_ms":11.1234,
+                    "queue_ms":2.5,"prefill_ms":-3,"shared_prefix_wait_ms":"hidden",
+                    "decode_ms":{"secret":"hidden"},"prefill_chunks":1.5,
+                    "execution_plan":"hidden","unknown_number":99,
+                    "component_cache":{"selected_tokens":4,"global_ram_bytes":999,
+                        "global_spill":{"idle_bytes":888},"global_categories":{"body":"hidden"}}
+                }
+            },
+            "timings":{"cache_snapshot_ms":2,"component_cache":{"captures":4}}
+        }));
+        usage.server_timing(
+            "ttft;dur=11.123, inter_token;dur=7.8, max_inter_token;dur=NaN, secret;dur=2",
+        );
+        assert!(usage.complete);
+        assert_eq!(usage.input_cache_read, Some(4));
+        assert_eq!(usage.input_uncached, Some(6));
+        assert_eq!(
+            json!(usage.gufo),
+            json!({
+                "prompt_tokens_per_second":123.5,"completion_tokens_per_second":34,
+                "draft_tokens":8,"draft_tokens_accepted":3,"cache_hit":true,"cache_disk_hit":false,
+                "ttft_ms":11.1234,"queue_ms":2.5,"selected_tokens":4,"cache_snapshot_ms":2,
+                "captures":4,"mean_inter_token_ms":7.8
+            })
+        );
+    }
+
+    #[test]
+    fn timing_fallback_is_checked_and_yields_to_explicit_usage() {
+        let mut usage = Usage::default();
+        let mut frame = json!({"timings":{
+            "prompt_n":3,"cache_n":5,"predicted_n":7,
+            "component_cache":{"selected_tokens":5,"prefilled_tokens":3},
+            "draft_n":11,"draft_n_accepted":6,"predicted_per_second":45.7
+        }});
+        for invalid in [json!(-1), json!(4), json!(u64::MAX)] {
+            frame["timings"]["cache_n"] = invalid;
+            usage.observe_chat(&frame);
+            assert!(usage.prompt_tokens.is_none() && !usage.from_timings);
+        }
+        frame["timings"]["cache_n"] = json!(5);
+        usage.observe_chat(&frame);
+        assert!(usage.from_timings && !usage.complete);
+        assert_eq!(usage.prompt_tokens, Some(8));
+        assert_eq!(usage.completion_tokens, Some(7));
+        assert_eq!(usage.input_cache_read, Some(5));
+        assert_eq!(usage.input_uncached, Some(3));
+        assert_eq!(usage.gufo["cache_hit"], true);
+        usage.observe_chat(&json!({"usage":{
+            "prompt_tokens":8,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":5},
+            "completion_tokens_details":{"reasoning_tokens":3}
+        }}));
+        assert!(usage.complete && !usage.from_timings);
+        assert_eq!(usage.completion_tokens, Some(8));
+        assert_eq!(usage.output_text, Some(5));
+        assert_eq!(usage.gufo["draft_tokens_accepted"], 6);
+        assert_eq!(usage.gufo["completion_tokens_per_second"], 45.7);
+    }
+
+    #[test]
+    fn responses_keeps_cache_writes_and_header_timings() {
+        let mut usage = Usage::response_body(&json!({
+            "usage":{"input_tokens":8,"output_tokens":5,
+                "input_tokens_details":{"cached_tokens":0,"cache_write_tokens":8}},
+            "timings":{"prompt_ms":20.1,"predicted_ms":9.2,"component_cache":{"captures":2}}
+        }));
+        usage.server_timing("ttft;dur=21.5, inter_token;dur=1.84, max_inter_token;dur=2.7");
+        assert!(usage.complete);
+        assert_eq!(usage.input_cache_read, Some(0));
+        assert_eq!(usage.input_cache_write, Some(8));
+        assert_eq!(usage.gufo["cache_hit"], false);
+        assert_eq!(usage.gufo["ttft_ms"], 21.5);
+        assert_eq!(usage.gufo["prefill_ms"], 20.1);
+        assert_eq!(usage.gufo["decode_ms"], 9.2);
     }
 }

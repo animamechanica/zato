@@ -172,6 +172,7 @@ pub async fn send(
         if !content_type(upstream.headers(), "application/json") {
             return Err(UPSTREAM);
         }
+        let timing = upstream.headers().get("server-timing").cloned();
         let body = read_response(upstream, trace).await?;
         let mut fingerprint = None;
         let mut outcome = "ok";
@@ -189,7 +190,7 @@ pub async fn send(
             }
             Payload::Responses(r) => {
                 outcome = text::terminal(&body, &r.model).ok_or(UPSTREAM)?.outcome();
-                Usage::from_responses(&body["usage"])
+                Usage::response_body(&body)
             }
             Payload::Transcribe(_) if body["text"].is_string() && body.get("error").is_none() => {
                 Usage::default()
@@ -199,10 +200,15 @@ pub async fn send(
                     && body["choices"][0]["message"].is_object()
                     && body.get("error").is_none() =>
             {
-                Usage::from_chat(&body["usage"])
+                let mut usage = Usage::default();
+                usage.observe_chat(&body);
+                usage
             }
             _ => return Err(UPSTREAM),
         };
+        if let Some(header) = timing.as_ref().and_then(|v| v.to_str().ok()) {
+            trace.usage.server_timing(header);
+        }
         return Ok(Reply::Json {
             body,
             fingerprint,

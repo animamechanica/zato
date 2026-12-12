@@ -1,0 +1,182 @@
+"""Operator analytics over disposable gateways and loopback Chat backends."""
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import subprocess
+import tempfile
+import time
+
+from activation import serve
+from core import ADMIN, CONSOLE, KEYS, MARKER, POLICY, call, chat, connect, request, wait_until
+from mock_chat import ALIAS, BIN, MODEL, ROUTE, App, backend, bundle
+
+REPORT = ADMIN + "/analytics"
+QUERY = dict(hours=1, group="tenant")
+REPLY = "private-reply-marker"
+
+
+class Counters(App):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        prompt = body["messages"][0]["content"]
+        result = dict(object="chat.completion", model=body["model"],
+                      choices=[dict(message=dict(role="assistant", content=REPLY))])
+        if prompt != MARKER:
+            count, output, cached = {
+                "hit": (20, 2, 20), "miss": (80, 4, 0), "unknown": (100, 6, None)
+            }[prompt]
+            usage = dict(prompt_tokens=count, completion_tokens=output,
+                         total_tokens=count + output)
+            if cached is not None:
+                usage["prompt_tokens_details"] = dict(cached_tokens=cached)
+                usage["gufo"] = dict(cache_hit=bool(cached), queue_ms=output,
+                                     private_metric=123, detail=REPLY)
+            result["usage"] = usage
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        # Delay the body separately from headers. Use two slower samples for p95.
+        time.sleep({"hit": 0.1, "miss": 0.05}.get(prompt, 0.005))
+        self.wfile.write(json.dumps(result).encode())
+
+
+def access(admin, data, op, token):
+    conn = connect(admin)
+    try:
+        conn.request("POST", REPORT, json.dumps(QUERY), {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        assert response.status == 401 and json.load(response)["error"]["code"] == "invalid_key"
+    finally:
+        conn.close()
+    call(admin, REPORT, token, QUERY, 401)
+    call(data, REPORT, op, QUERY, 404)
+    call(data, REPORT, token, QUERY, 404)
+    call(admin, REPORT + "?hours=1", op, QUERY, 400)
+    call(admin, REPORT, op, QUERY, 400, {"Content-Type": "text/plain"})
+    call(admin, REPORT, op, dict(QUERY, filters={"tenant": "x"*4096}), 413)
+    for bad in (dict(hours=0), dict(hours=2), dict(hours=-1), dict(hours="1"),
+                dict(group="provider"), dict(detail=True), dict(filters=[]),
+                dict(filters={"node": ""}), dict(filters={"secret": MARKER}),
+                dict(filters={"key_id": 1})):
+        call(admin, REPORT, op, dict(QUERY, **bad), 400)
+    for missing in ("hours", "group"):
+        call(admin, REPORT, op, {k: v for k, v in QUERY.items() if k != missing}, 400)
+    empty = call(admin, REPORT, op, QUERY)
+    assert empty["total"]["requests"] == 0 and not empty["groups"]
+    assert all(empty["total"][k] is None for k in
+               ("hit_rate", "input", "output", "p50_ms", "p95_ms", "ttfb_ms", "ttft_ms"))
+
+
+def traffic(data, grants):
+    one, two, three = [g["secret"] for g in grants]
+    pin_a = {"X-Zato-Deployment": "a-01"}
+    pin_b = {"X-Zato-Deployment": "b-01"}
+    call(data, ROUTE, one, chat("hit"), headers=pin_a)
+    call(data, ROUTE, two, chat("miss", model=MODEL), headers=pin_a)
+    call(data, ROUTE, three, chat("unknown"), headers=pin_a)
+    for _ in range(16):
+        call(data, ROUTE, three, chat(), headers=pin_a)
+    conn, response = request(data, ROUTE, three, chat(stream=True), pin_b)
+    try:
+        assert response.status == 200 and b"[DONE]" in response.read()
+    finally:
+        conn.close()
+    call(data, ROUTE, three, chat("failed"), 502, pin_b)
+
+
+def reports(admin, op, ids, rows):
+    def report(group="tenant", hours=1, **filters):
+        return call(admin, REPORT, op, dict(hours=hours, group=group, filters=filters))
+
+    full = report()
+    total = full["total"]
+    assert full["dropped"] == 0 and not full["filters_truncated"]
+    assert total["requests"] == 21 and total["errors"] == 1 and total["complete"] == 3
+    assert (total["input"], total["output"]) == (200, 12)
+    # 20/20 and 0/80 give 20%. Missing counters never enter the denominator.
+    assert total["cache_samples"] == 2 and total["cache_input"] == 100
+    assert total["cached"] == 20 and total["hit_rate"] == 0.2
+    metrics = full["metrics"]
+    assert metrics["gufo.queue_ms"] == [6, 2] and metrics["gufo.cache_hit"] == [1, 2]
+    assert metrics["input_cache_read"] == [20, 2] and metrics["prompt_tokens"] == [200, 3]
+    assert "gufo.private_metric" not in metrics
+    durations = sorted(r["ms"] for r in rows)
+    first_bytes = sorted(r["ttfb_ms"] for r in rows if r["ttfb_ms"] is not None)
+    first_tokens = [r["ttft_ms"] for r in rows if r["ttft_ms"] is not None]
+    assert len(durations) == 21 and len(first_bytes) == 20 and len(first_tokens) == 1
+    assert total["p50_ms"] == durations[10] and total["p95_ms"] == durations[19] >= 45
+    assert total["ttfb_ms"] == first_bytes[9] and total["ttfb_ms"] >= 4
+    assert total["ttft_samples"] == 1 and total["ttft_ms"] == first_tokens[0]
+    assert metrics["ttfb_ms"] == [sum(first_bytes), len(first_bytes)]
+    assert metrics["ttft_ms"] == [first_tokens[0], 1]
+
+    groups = dict(tenant={"alpha": 2, "beta": 19}, key_id=dict(zip(ids, [1, 1, 19])),
+                  node={"a-01": 19, "b-01": 2}, model={ALIAS: 20, MODEL: 1})
+    for field, counts in groups.items():
+        result = report(field)
+        assert result["total"] == total and result["group_count"] == len(counts)
+        assert {g["label"]: g["stats"]["requests"] for g in result["groups"]} == counts
+        assert result["filters"][field] == sorted(counts)
+        assert result["groups"][0]["stats"]["requests"] == max(counts.values())
+    alpha = report(tenant="alpha")["total"]
+    assert alpha["requests"] == 2 and alpha["hit_rate"] == 0.2 and alpha["ttft_ms"] is None
+    beta = report(tenant="beta")["total"]
+    assert beta["input"] == 100 and beta["cache_samples"] == 0 and beta["hit_rate"] is None
+    assert report(node="b-01")["total"]["errors"] == 1
+    assert report(model=MODEL)["total"]["hit_rate"] == 0
+    hit = report(tenant="alpha", key_id=ids[0], node="a-01", model=ALIAS)
+    assert hit["total"]["requests"] == 1 and hit["total"]["hit_rate"] == 1
+    assert report(key_id=ids[0], tenant="beta")["groups"] == []
+    for hours in (1, 6, 24, 168, 720):
+        period = report(hours=hours)
+        assert period["end"] - period["start"] == hours * 3600000 == period["step"] * 30
+        assert len(period["series"]) == 30
+        for field in ("requests", "errors", "cache_samples", "cache_input", "cached"):
+            assert sum(b[field] for b in period["series"]) == total[field]
+    return full
+
+
+def test(root, a, b):
+    bundle(root, {"a": a, "b": b})
+    db = root / "control.db"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ZATO_")}
+    env["ZATO_MASTER_KEY"] = secrets.token_hex(32)
+    op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
+    with serve(root, db, env) as (admin, data):
+        wait_until(lambda: all(n["state"] == "ready" for n in call(admin, CONSOLE, op)["nodes"]))
+        grants = [call(admin, KEYS, op, dict(tenant_id=t, expires_at=None, policy=POLICY))
+                  for t in ("alpha", "alpha", "beta")]
+        ids = [g["key_id"] for g in grants]
+        access(admin, data, op, grants[0]["secret"])
+        traffic(data, grants)
+        wait_until(lambda: call(admin, REPORT, op, QUERY)["total"]["requests"] == 21)
+        rows = call(admin, CONSOLE, op)["requests"]
+        result = reports(admin, op, ids, rows)
+        call(admin, KEYS+"/"+ids[0]+"/revoke", op, {"reason": "retire test key"})
+
+    history = root / "control.db.history.db"
+    assert history.is_file() and history.stat().st_mode & 0o077 == 0
+    with sqlite3.connect(history) as sql:
+        saved = [json.loads(body) for body, in sql.execute("SELECT body FROM requests")]
+    assert len(saved) == len(rows) and {r["id"]: r for r in saved} == {r["id"]: r for r in rows}
+    private = [MARKER, REPLY, "client-cookie", "sensitive-upstream-error", "private_metric",
+               op, env["ZATO_MASTER_KEY"], *(g["secret"] for g in grants)]
+    raw = json.dumps([result, rows, saved])
+    assert all(value not in raw for value in private)
+    for path in root.glob(history.name+"*"):
+        disk = path.read_bytes()
+        assert all(value.encode() not in disk for value in private)
+    with serve(root, db, env) as (admin, _):
+        assert call(admin, CONSOLE, op)["requests"] == []
+        restored = call(admin, REPORT, op, QUERY)
+        for field in ("total", "groups", "metrics", "filters"):
+            assert restored[field] == result[field]
+        assert ids[0] in restored["filters"]["key_id"]
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp, backend(handler=Counters) as a, backend() as b:
+        test(Path(temp), a, b)
+    print("PASS analytics access, tenants, keys, filters, weighted cache, timings, privacy, restart")

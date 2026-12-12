@@ -33,6 +33,7 @@ pub fn router(s: Runtime) -> Router {
         .route("/admin/v1/console/inspect", post(inspect))
         .route("/admin/v1/console/packages", get(packages))
         .route("/admin/v1/console", get(console))
+        .route("/admin/v1/analytics", post(crate::analytics::report))
         .route("/admin/v1/deployments", get(deployments))
         .route("/admin/v1/keys", post(issue))
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
@@ -93,6 +94,9 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
     for node in &mut nodes {
         let id = node["id"].as_str().unwrap();
         let age = s.probe_age(id);
+        if let Some(metrics) = s.gufo(id) {
+            node["gufo"] = metrics;
+        }
         node["probe_age"] = json!(age);
     }
     Ok(Json(

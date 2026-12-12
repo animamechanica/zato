@@ -9,5 +9,6 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 pub mod auth;
+pub mod history;
 pub mod selection;
 pub mod usage;
