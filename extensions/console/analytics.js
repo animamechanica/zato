@@ -16,6 +16,7 @@ const serviceMetrics={
   overlap_ratio:'Доля речи с наложением голосов',noise_ratio:'Доля шума',
   single_speaker:'Один говорящий (0 или 1)',diarized_segments:'Размеченные реплики',
   diarized_speakers:'Говорящих в записи',
+  api_queue_ms:'Ожидание в очереди API, мс',upstream_ms:'До ответа сервиса по HTTP, мс',
   normalize_ms:'Подготовка аудио, мс',vad_ms:'Поиск участков речи, мс',
   decode_ms:'Распознавание, мс',diarization_ms:'Разделение по голосам, мс',
   embedding_ms:'Вычисление вектора голоса, мс',

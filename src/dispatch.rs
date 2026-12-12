@@ -185,7 +185,12 @@ pub async fn send(
         if !content_type(upstream.headers(), "application/json") {
             return Err(UPSTREAM);
         }
-        let timing = upstream.headers().get("server-timing").cloned();
+        let timings: Vec<_> = upstream
+            .headers()
+            .get_all("server-timing")
+            .iter()
+            .cloned()
+            .collect();
         let decision = matches!(payload, Payload::Decision(_));
         let fingerprint = if decision || embedding(&o.operation) {
             let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
@@ -229,7 +234,7 @@ pub async fn send(
             Payload::Multipart(_) if o.operation == SPEAKER => {
                 let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
                 let clean = text::speaker(&mut body, model, o, fingerprint.ok_or(UPSTREAM)?)?;
-                let usage = Usage::from_speaker(&clean, &body["timings"]);
+                let usage = Usage::from_speaker(&body, &clean["quality"]);
                 body = clean;
                 usage
             }
@@ -251,7 +256,13 @@ pub async fn send(
             }
             _ => return Err(UPSTREAM),
         };
-        if let Some(header) = timing.as_ref().and_then(|v| v.to_str().ok()) {
+        if matches!(o.operation.as_str(), "audio.transcribe" | SPEAKER) {
+            for header in timings.iter().filter_map(|v| v.to_str().ok()) {
+                trace
+                    .usage
+                    .audio_server_timing(header, o.operation == SPEAKER, q.diarized());
+            }
+        } else if let Some(header) = timings.first().and_then(|v| v.to_str().ok()) {
             trace.usage.server_timing(header);
         }
         return Ok(Reply::Json {

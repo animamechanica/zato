@@ -97,27 +97,34 @@ impl Usage {
         }
     }
 
-    fn audio_duration(&mut self, value: &Value) -> Option<f64> {
-        let seconds = value.as_f64().filter(|s| (0.0..=86400.0).contains(s))?;
+    fn audio_duration(&mut self, body: &Value) -> Option<f64> {
+        let usage = &body["usage"];
+        let seconds = [
+            body["duration"].as_f64(),
+            usage["seconds"]
+                .as_f64()
+                .filter(|_| usage["type"] == "duration"),
+            usage["audio_seconds"].as_f64(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|s| (0.0..=86400.0).contains(s))?;
         self.service.insert("audio_seconds", seconds.into());
         Some(seconds)
     }
 
-    fn audio_timing(&mut self, timings: &Value, name: &'static str) {
-        if let Some(ms) = timings[name]
-            .as_f64()
-            .filter(|ms| (0.0..=120_000.0).contains(ms))
-        {
-            self.service.insert(name, ms.into());
+    fn audio_timing(&mut self, name: &'static str, ms: Option<f64>) {
+        if let Some(ms) = ms.filter(|ms| (0.0..=120_000.0).contains(ms)) {
+            self.service.entry(name).or_insert_with(|| ms.into());
         }
     }
 
-    pub fn from_speaker(body: &Value, timings: &Value) -> Self {
+    pub fn from_speaker(body: &Value, quality: &Value) -> Self {
         let mut usage = Self::default();
-        usage.audio_timing(timings, "normalize_ms");
-        usage.audio_timing(timings, "embedding_ms");
-        let duration = usage.audio_duration(&body["usage"]["audio_seconds"]);
-        let quality = &body["quality"];
+        for name in ["normalize_ms", "embedding_ms"] {
+            usage.audio_timing(name, body["timings"][name].as_f64());
+        }
+        let duration = usage.audio_duration(body);
         for name in ["speech_ratio", "overlap_ratio", "noise_ratio"] {
             if let Some(n) = quality[name].as_f64().filter(|n| (0.0..=1.0).contains(n)) {
                 usage.service.insert(name, n.into());
@@ -138,13 +145,13 @@ impl Usage {
 
     pub fn from_transcription(body: &Value, diarized: bool) -> Self {
         let mut usage = Self::default();
-        usage.audio_duration(&body["duration"]);
+        usage.audio_duration(body);
         for name in ["normalize_ms", "vad_ms", "decode_ms"] {
-            usage.audio_timing(&body["timings"], name);
+            usage.audio_timing(name, body["timings"][name].as_f64());
         }
         // Labels are local to a single validated recording. Retain only counts.
         if diarized && let Some(segments) = body["segments"].as_array() {
-            usage.audio_timing(&body["timings"], "diarization_ms");
+            usage.audio_timing("diarization_ms", body["timings"]["diarization_ms"].as_f64());
             let speakers: BTreeSet<_> = segments
                 .iter()
                 .filter_map(|s| s["speaker"].as_str())
@@ -157,6 +164,27 @@ impl Usage {
                 .insert("diarized_speakers", speakers.len().into());
         }
         usage
+    }
+
+    pub fn audio_server_timing(&mut self, header: &str, speaker: bool, diarized: bool) {
+        for item in timing_fields(header, ',') {
+            let mut fields = timing_fields(item, ';');
+            let name = match fields.next().unwrap_or_default().trim() {
+                "normalize" => "normalize_ms",
+                "api_queue" => "api_queue_ms",
+                "upstream" => "upstream_ms",
+                "embedding" if speaker => "embedding_ms",
+                "vad" if !speaker => "vad_ms",
+                "decode" if !speaker => "decode_ms",
+                "diarization" if !speaker && diarized => "diarization_ms",
+                _ => continue,
+            };
+            let ms = fields
+                .filter_map(|field| field.split_once('='))
+                .find(|(key, _)| key.trim().eq_ignore_ascii_case("dur"))
+                .and_then(|(_, value)| value.trim().parse().ok());
+            self.audio_timing(name, ms);
+        }
     }
 
     fn generated(
@@ -394,6 +422,21 @@ impl Usage {
             }
         }
     }
+}
+
+// Commas and semicolons in quoted descriptions cannot start metrics or parameters.
+fn timing_fields(header: &str, separator: char) -> impl Iterator<Item = &str> {
+    let (mut quoted, mut escaped) = (false, false);
+    header.split(move |c| {
+        if escaped {
+            escaped = false;
+        } else if quoted && c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        }
+        !quoted && c == separator
+    })
 }
 
 /// Bounded, process-local summary for the operator. No payloads or credentials.
@@ -666,18 +709,15 @@ mod tests {
         let speaker = Usage::from_speaker(
             &json!({
                 "usage": {"audio_seconds":0.5},
-                "quality": {"speech_ratio":-0.1, "overlap_ratio":1.1, "clean_duration_ms":501,
-                            "single_speaker":1, "noise_ratio":"1", "extra":1}
+                "timings": {"normalize_ms":-1, "embedding_ms":120001, "decode_ms":10}
             }),
-            &json!({"normalize_ms":-1, "embedding_ms":120001, "decode_ms":10}),
+            &json!({"speech_ratio":-0.1, "overlap_ratio":1.1, "clean_duration_ms":501,
+                    "single_speaker":1, "noise_ratio":"1", "extra":1}),
         );
         assert_eq!(json!(speaker.service), json!({"audio_seconds":0.5}));
         let speaker = Usage::from_speaker(
-            &json!({
-                "usage": {"audio_seconds":1e300},
-                "quality": {"noise_ratio":0.0, "single_speaker":true}
-            }),
-            &Value::Null,
+            &json!({"usage": {"audio_seconds":1e300}}),
+            &json!({"noise_ratio":0.0, "single_speaker":true}),
         );
         assert_eq!(
             json!(speaker.service),
@@ -695,6 +735,31 @@ mod tests {
         assert_eq!(
             json!(Usage::from_transcription(&body, false).service),
             json!({"decode_ms":120000.0,"vad_ms":0.0})
+        );
+    }
+
+    #[test]
+    fn speech_timing_is_allowlisted_and_never_overwrites_body_metrics() {
+        let body = json!({"duration":1.4, "usage":{"type":"duration","seconds":2},
+                          "timings":{"decode_ms":0}});
+        let mut usage = Usage::from_transcription(&body, true);
+        usage.audio_server_timing(
+            r#"other;desc="private\", vad;dur=2, x", normalize;desc=";dur=5;";dur=1.1,
+               decode;dur=100, api_queue;dur=-1, upstream;dur=120001, vad;dur=NaN,
+               diarization; dur = 4, embedding;dur=10, ttft;dur=2, audio_seconds;dur=5"#,
+            false,
+            true,
+        );
+        assert_eq!(
+            json!(usage.service),
+            json!({"audio_seconds":1.4,"decode_ms":0.0,"normalize_ms":1.1,"diarization_ms":4.0})
+        );
+        let body = json!({"duration":-1,"usage":{"type":"tokens","seconds":7}});
+        assert!(Usage::from_transcription(&body, false).service.is_empty());
+        let body = json!({"usage":{"type":"duration","seconds":0}});
+        assert_eq!(
+            json!(Usage::from_speaker(&body, &Value::Null).service),
+            json!({"audio_seconds":0.0})
         );
     }
 
