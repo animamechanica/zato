@@ -22,6 +22,7 @@ pub struct Pin {
     bearer_file: Option<PathBuf>,
     external_provider: Option<String>,
     tunnel_port: Option<u16>,
+    unix_socket: Option<PathBuf>,
 }
 
 pub struct Origins(Vec<Pin>);
@@ -49,6 +50,36 @@ fn read_file(path: &Path) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
+#[cfg(unix)]
+fn check_socket(path: &Path, origins: &Path) -> Result<(), &'static str> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    use std::path::Component;
+
+    let bad = "expected private launcher socket";
+    if !path.is_absolute()
+        || path.file_name().is_none()
+        || path.components().any(|c| c == Component::ParentDir)
+        || path.as_os_str().as_encoded_bytes().contains(&0)
+    {
+        return Err(bad);
+    }
+    let owner = origins.symlink_metadata().map_err(|_| bad)?.uid();
+    let dir = path
+        .parent()
+        .ok_or(bad)?
+        .symlink_metadata()
+        .map_err(|_| bad)?;
+    if !dir.is_dir() || dir.mode() & 0o777 != 0o700 || dir.uid() != owner {
+        return Err(bad);
+    }
+    // The launcher may be reconnecting its tunnel while the gateway starts.
+    match path.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_socket() && meta.uid() == owner => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(bad),
+    }
+}
+
 impl Origins {
     pub fn load() -> Result<Self, &'static str> {
         let Some(path) = env::var_os("ZATO_ORIGINS") else {
@@ -57,6 +88,10 @@ impl Origins {
         let pins: Vec<Pin> = serde_json::from_slice(&read_file(Path::new(&path))?)
             .map_err(|_| "invalid ZATO_ORIGINS file")?;
         for (i, pin) in pins.iter().enumerate() {
+            #[cfg(unix)]
+            if let Some(socket) = &pin.unix_socket {
+                check_socket(socket, Path::new(&path))?;
+            }
             if pins[..i]
                 .iter()
                 .any(|other| other.deployment == pin.deployment)
@@ -88,6 +123,7 @@ impl Origins {
             if pin.and_then(|p| p.external_provider.as_deref()) != expected
                 || external == provider.processing_chain_private
                 || external && d.auth.mode != "file"
+                || pin.is_some_and(|p| p.unix_socket.is_some()) && provider.data_policy != "private"
             {
                 return Err("provider network policy mismatch");
             }
@@ -140,6 +176,7 @@ impl Upstream {
             return Err(bad);
         }
         let external = pin.is_some_and(|p| p.external_provider.is_some());
+        let socket = pin.and_then(|p| p.unix_socket.as_deref());
         let mut connect_port = port;
         let ip = match pin {
             Some(p) if p.origin == origin && external && tls && literal.is_none() => {
@@ -173,7 +210,22 @@ impl Upstream {
         if !(tls || ip.is_loopback() || tailnet(ip)) {
             return Err(bad);
         }
-        if !tls && (literal.is_none() || pin.is_some_and(|p| p.ca_file.is_some())) {
+        if socket.is_some() {
+            // The authority is a Host header only. Never resolve it or bind
+            // a durable job owner to a synthetic TCP peer.
+            if tls
+                || external
+                || !ip.is_loopback()
+                || !host.ends_with(".invalid")
+                || host.split('.').any(str::is_empty)
+                || pin.is_some_and(|p| p.ca_file.is_some())
+                || d.offerings
+                    .iter()
+                    .any(|o| o.features.iter().any(|f| f == "durable_jobs"))
+            {
+                return Err(bad);
+            }
+        } else if !tls && (literal.is_none() || pin.is_some_and(|p| p.ca_file.is_some())) {
             return Err(bad);
         }
         let mut client = Client::builder()
@@ -182,8 +234,17 @@ impl Upstream {
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(3))
             .read_timeout(Duration::from_secs(120));
-        if literal.is_none() {
-            client = client.resolve(host, SocketAddr::new(ip, connect_port));
+        match socket {
+            #[cfg(unix)]
+            Some(path) => {
+                client = client.unix_socket(path);
+            }
+            #[cfg(not(unix))]
+            Some(_) => return Err("Unix sockets unsupported on this platform"),
+            None if literal.is_none() => {
+                client = client.resolve(host, SocketAddr::new(ip, connect_port));
+            }
+            None => {}
         }
         if let Some(path) = pin.and_then(|p| p.ca_file.as_ref()) {
             let root = reqwest::Certificate::from_pem(&read_file(path)?)

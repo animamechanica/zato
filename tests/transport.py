@@ -7,10 +7,11 @@ import secrets
 import ssl
 import subprocess
 import tempfile
+import threading
 from unittest.mock import patch
 
 from core import ADMIN, MODELS, call, chat, gateway, issue, wait_until
-from mock_chat import BIN, ROUTE, backend, bundle
+from mock_chat import App, BIN, ROUTE, backend, bundle
 
 
 def tls(root):
@@ -99,6 +100,97 @@ def scenario(root, app, name, trust, mismatch=False, external=False):
         assert check.returncode and not check.stdout and token.encode() not in check.stderr
 
 
+def unix_transport(root, tcp):
+    from socketserver import UnixStreamServer
+    from job_fixture import music
+
+    sock = root / "audio.sock"
+    pins = root / "pins.json"
+    origin = f"http://speech.example.invalid:{tcp.server_port}"
+    pin = dict(deployment="a-01", origin=origin, ip="127.0.0.1", unix_socket=str(sock))
+    env = dict(os.environ, ZATO_ORIGINS=str(pins), ZATO_MASTER_KEY=secrets.token_hex(32),
+               ZATO_TRUSTED_PROXIES="")
+    db = root / "db"
+    op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
+
+    def prepare(name, address=origin, extra=None):
+        source = root / name
+        source.mkdir()
+        bundle(source, {"a": tcp}, lambda r: r["deployments"][0].update(base_url=address),
+               extra=extra)
+        return [BIN, "serve", source, db, "0", "0"]
+
+    args = prepare("chat")
+
+    def rejected(command=args, **changes):
+        pins.write_text(json.dumps([pin | changes]))
+        check = subprocess.run(command, env=env, capture_output=True, timeout=4)
+        assert check.returncode and not check.stdout, (command, changes)
+
+    (root / "link").symlink_to(sock)
+    (root / "alias").symlink_to(root)
+    public = root / "public"
+    public.mkdir()
+    public.chmod(0o755)
+    for path in ("relative", pins, root / "link", root / "alias" / "audio.sock",
+                 public / "audio.sock", str(public) + "/../audio.sock"):
+        rejected(unix_socket=str(path))
+    for changes in (dict(ip="100.96.42.121"), dict(origin=origin + "/other"),
+                    dict(tunnel_port=tcp.server_port), dict(external_provider="a"),
+                    dict(ca_file=str(pins)), dict(bearer_file=str(pins)),
+                    dict(unix_socket=None), dict(deployment="other")):
+        rejected(**changes)
+    for name, address in (("literal", f"http://127.0.0.1:{tcp.server_port}"),
+                          ("tls", "https://speech.example.invalid"),
+                          ("domain", "http://speech.example")):
+        rejected(prepare(name, address), origin=address)
+    rejected(prepare("jobs", extra=music))
+
+    # Even with a real listener at the exact pinned IP and port, an absent
+    # tunnel must leave the deployment unavailable and never contact TCP.
+    pins.write_text(json.dumps([pin]))
+    proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        info = json.loads(proc.stdout.readline())
+        wait_until(lambda: call(info["admin"], ADMIN + "/deployments", op)[0]["state"]
+                   == "unavailable")
+        key = issue(info["admin"], op, providers=["a"])["secret"]
+        call(info["data"], ROUTE, key, chat(), 503)
+    finally:
+        proc.terminate()
+        proc.communicate(timeout=5)
+
+    with UnixStreamServer(str(sock), App) as server:
+        server.calls, server.probes = [], []
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            info = json.loads(proc.stdout.readline())
+            wait_until(lambda: call(info["admin"], ADMIN + "/deployments", op)[0]["state"]
+                       == "ready")
+            call(info["data"], ROUTE, key, chat())
+            path, headers, body = server.calls[0]
+            assert server.probes and path == "/engine/chat" and body["model"] == "a-internal"
+            assert headers["Host"] == origin.split("//")[1]
+            assert headers["X-Forwarded-For"] == "127.0.0.1"
+            assert not headers.get("Authorization") and not headers.get("Cookie")
+            # A vanished tunnel fails closed and can be reconnected in place.
+            moved = sock.with_name("offline.sock")
+            sock.rename(moved)
+            call(info["data"], ROUTE, key, chat(), 502)
+            moved.rename(sock)
+            call(info["data"], ROUTE, key, chat())
+            assert len(server.calls) == 2
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
+            server.shutdown()
+            thread.join()
+    assert not tcp.probes and not tcp.calls
+    print("ok  private Unix socket, no TCP fallback, bearer isolation, jobs blocked")
+
+
 def forwarded(root, trusted):
     root.mkdir()
     with patch.dict(os.environ, ZATO_TRUSTED_PROXIES=trusted), backend() as app, gateway(
@@ -117,6 +209,9 @@ def forwarded(root, trusted):
 
 
 if __name__ == "__main__":
+    if os.name == "posix":
+        with tempfile.TemporaryDirectory(dir="/tmp") as temp, backend() as tcp:
+            unix_transport(Path(temp), tcp)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         forwarded(root / "direct", "")
