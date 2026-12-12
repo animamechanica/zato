@@ -1,0 +1,228 @@
+//! The operator's network allowlist is separate from the file bundle. A config
+//! upload cannot authorize a destination, trust root or credential on its own.
+use reqwest::{Client, Method, RequestBuilder, Url, header::HeaderValue};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    env, fs,
+    io::Read,
+    net::{IpAddr, SocketAddr},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use zato::registry::{Bundle, Deployment};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    deployment: String,
+    origin: String,
+    ip: IpAddr,
+    ca_file: Option<PathBuf>,
+    bearer_file: Option<PathBuf>,
+}
+
+pub struct Origins(Vec<Pin>);
+pub struct Upstream {
+    client: Client,
+    origin: String,
+    bearer: Option<HeaderValue>,
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, &'static str> {
+    let bad = "cannot read trusted transport file";
+    if !path.is_absolute() || !path.symlink_metadata().map_err(|_| bad)?.is_file() {
+        return Err(bad);
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(|_| bad)?
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(|_| bad)?;
+    if bytes.is_empty() || bytes.len() > 65536 {
+        return Err(bad);
+    }
+    Ok(bytes)
+}
+
+impl Origins {
+    pub fn load() -> Result<Self, &'static str> {
+        let Some(path) = env::var_os("ZATO_ORIGINS") else {
+            return Ok(Self(vec![]));
+        };
+        let pins: Vec<Pin> = serde_json::from_slice(&read_file(Path::new(&path))?)
+            .map_err(|_| "invalid ZATO_ORIGINS file")?;
+        for (i, pin) in pins.iter().enumerate() {
+            if pins[..i]
+                .iter()
+                .any(|other| other.deployment == pin.deployment)
+            {
+                return Err("duplicate deployment pin");
+            }
+        }
+        Ok(Self(pins))
+    }
+
+    pub fn compile(&self, bundle: &Bundle) -> Result<HashMap<String, Upstream>, &'static str> {
+        let mut endpoints = HashMap::new();
+        for d in &bundle.registry.deployments {
+            if !d.enabled || !d.offerings.iter().any(|o| o.approved) {
+                continue;
+            }
+            let provider = bundle
+                .registry
+                .provider(&d.provider)
+                .ok_or("provider missing")?;
+            if provider.data_policy != "private"
+                || !provider.processing_chain_private
+                || bundle.apps[&d.app].management.mode != "external"
+            {
+                return Err("only private direct applications are supported");
+            }
+            let pin = self.0.iter().find(|p| p.deployment == d.id);
+            endpoints.insert(d.id.clone(), Upstream::new(d, pin)?);
+        }
+        Ok(endpoints)
+    }
+}
+
+fn tailnet(ip: IpAddr) -> bool {
+    matches!(ip,IpAddr::V4(v) if u32::from(v)>>22 == u32::from_be_bytes([100,64,0,0])>>22)
+}
+
+fn allowed(ip: IpAddr) -> bool {
+    ip.is_loopback()
+        || tailnet(ip)
+        || match ip {
+            IpAddr::V4(v) => v.is_private(),
+            IpAddr::V6(v) => v.is_unique_local(),
+        }
+}
+
+impl Upstream {
+    fn new(d: &Deployment, pin: Option<&Pin>) -> Result<Self, &'static str> {
+        let bad = "unapproved origin: use literal loopback or an exact operator pin";
+        let origin = d.base_url.trim_end_matches('/');
+        let url = Url::parse(origin).map_err(|_| bad)?;
+        let port = url.port_or_known_default().ok_or(bad)?;
+        let host = url.host_str().ok_or(bad)?;
+        let literal = host.trim_matches(['[', ']']).parse::<IpAddr>().ok();
+        let tls = url.scheme() == "https";
+        // Require canonical spelling. This rules out userinfo, path normalization,
+        // legacy decimal/hex IPv4 forms and case-dependent pin matching.
+        let canonical = url.origin().ascii_serialization();
+        if (origin != canonical && origin != format!("{canonical}:{port}"))
+            || !matches!(url.scheme(), "http" | "https")
+            || port == 0
+        {
+            return Err(bad);
+        }
+        let ip = match pin {
+            Some(p) if p.origin == origin && allowed(p.ip) && literal.is_none_or(|v| v == p.ip) => {
+                p.ip
+            }
+            None if origin
+                .strip_prefix("http://")
+                .and_then(|v| v.parse::<SocketAddr>().ok())
+                .is_some_and(|s| s.ip().is_loopback()) =>
+            {
+                literal.ok_or(bad)?
+            }
+            _ => return Err(bad),
+        };
+        if !(tls || ip.is_loopback() || tailnet(ip)) {
+            return Err(bad);
+        }
+        if !tls && (literal.is_none() || pin.is_some_and(|p| p.ca_file.is_some())) {
+            return Err(bad);
+        }
+        let mut client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(3))
+            .read_timeout(Duration::from_secs(30));
+        if literal.is_none() {
+            client = client.resolve(host, SocketAddr::new(ip, port));
+        }
+        if let Some(path) = pin.and_then(|p| p.ca_file.as_ref()) {
+            let root = reqwest::Certificate::from_pem(&read_file(path)?)
+                .map_err(|_| "invalid trust root")?;
+            client = client
+                .tls_built_in_root_certs(false)
+                .add_root_certificate(root);
+        }
+        let bearer = match (
+            d.auth.mode.as_str(),
+            pin.and_then(|p| p.bearer_file.as_ref()),
+        ) {
+            ("none", None) => None,
+            ("file", Some(path))
+                if tls
+                    && d.auth
+                        .reference
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix("file:"))
+                        == path.to_str() =>
+            {
+                let bad = "invalid upstream bearer";
+                let raw = read_file(path)?;
+                let token = std::str::from_utf8(&raw)
+                    .map_err(|_| bad)?
+                    .trim_end_matches(['\r', '\n']);
+                if token.is_empty()
+                    || token.len() > 4096
+                    || !token.bytes().all(|b| b.is_ascii_graphic())
+                {
+                    return Err(bad);
+                }
+                let mut value =
+                    HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| bad)?;
+                value.set_sensitive(true);
+                Some(value)
+            }
+            _ => return Err("upstream credential requires matching HTTPS pin"),
+        };
+        Ok(Self {
+            client: client
+                .build()
+                .map_err(|_| "cannot build upstream transport")?,
+            origin: origin.into(),
+            bearer,
+        })
+    }
+
+    pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        // Paths come solely from validated app bindings, never the incoming URI.
+        let request = self
+            .client
+            .request(method, format!("{}{path}", self.origin));
+        match &self.bearer {
+            Some(v) => request.header(reqwest::header::AUTHORIZATION, v.clone()),
+            None => request,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn address_classes() {
+        for ip in ["100.64.0.0", "100.127.255.255"] {
+            assert!(tailnet(ip.parse().unwrap()))
+        }
+        for ip in [
+            "100.63.255.255",
+            "100.128.0.0",
+            "169.254.169.254",
+            "0.0.0.0",
+            "::",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!allowed(ip.parse().unwrap()));
+        }
+    }
+}

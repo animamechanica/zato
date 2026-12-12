@@ -1,0 +1,93 @@
+"""Offline test CA, private upstream authentication and address binding."""
+
+import json
+import os
+from pathlib import Path
+import secrets
+import ssl
+import subprocess
+import tempfile
+
+from core import ADMIN, call, chat, issue, wait_until
+from mock_chat import BIN, ROUTE, backend, bundle
+
+
+def tls(root):
+    def openssl(*command):
+        subprocess.run(["openssl", *command], cwd=root, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    openssl("req", "-x509", "-nodes", "-newkey", "rsa:2048", "-keyout", "ca.key",
+            "-out", "ca.pem", "-subj", "/CN=ZATO test root", "-days", "1",
+            "-addext", "basicConstraints=critical,CA:TRUE")
+    openssl("req", "-nodes", "-newkey", "rsa:2048", "-keyout", "app.key",
+            "-out", "app.csr", "-subj", "/CN=local-app.invalid")
+    (root / "app.ext").write_text("subjectAltName=DNS:local-app.invalid\n"
+                                  "basicConstraints=critical,CA:FALSE\n")
+    openssl("x509", "-req", "-in", "app.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-CAcreateserial", "-out", "app.pem", "-days", "1", "-extfile", "app.ext")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(root / "app.pem", root / "app.key")
+    return ctx
+
+
+def scenario(root, app, name, trust, mismatch=False):
+    root.mkdir()
+    token = secrets.token_hex(32)
+    key = root / "app.key"
+    key.write_text(token + "\n")
+    origin = f"https://{name}.invalid:{app.server_port}"
+    pin = dict(deployment="a-01", origin=origin, ip="127.0.0.1", bearer_file=str(key))
+    if trust:
+        pin["ca_file"] = str(root.parent / "ca.pem")
+    pins = root / "pins.json"
+    pins.write_text(json.dumps([pin]))
+
+    def configure(registry):
+        registry["deployments"][0].update(
+            base_url=origin, auth={"mode": "file", "ref": "file:" + str(key)})
+
+    bundle(root, {"a": app}, configure)
+    db = root / "db"
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32), ZATO_ORIGINS=str(pins))
+    operator = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
+    args = [BIN, "serve", root, db, "0", "0"]
+    before = len(app.probes), len(app.calls)
+    proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        info = json.loads(proc.stdout.readline())
+        admin = info["admin"]
+        states = lambda: call(admin, ADMIN + "/deployments", operator)[0]["state"]
+        wait_until(lambda: states() != "unknown")
+        if not trust or mismatch:
+            assert states() == "unavailable"
+            assert (len(app.probes), len(app.calls)) == before
+            return
+        assert states() == "ready"
+        client = issue(admin, operator, providers=["a"])["secret"]
+        call(info["data"], ROUTE, client, chat(), headers={
+            "X-Forwarded-For": "spoofed", "Proxy-Authorization": "spoofed",
+            "X-Api-Key": "spoofed", "X-Zato-Provider": "a"})
+        path, headers, body = app.calls[-1]
+        assert path == "/engine/chat" and body["model"] == "a-internal"
+        assert headers["Authorization"] == "Bearer " + token
+        assert headers["Host"] == origin.split("//")[1]
+        assert all(v not in str(headers) for v in ("spoofed", client, "client-cookie"))
+        call(info["data"], ROUTE, client, chat("redirect"), 502)
+        assert len(app.calls) == before[1]+2
+    finally:
+        proc.terminate()
+        assert token.encode() not in proc.communicate(timeout=5)[1]
+    for change in (dict(ip="169.254.169.254"), dict(origin=origin+"/other"),
+                   dict(bearer_file=str(root / "other"))):
+        pins.write_text(json.dumps([pin | change]))
+        check = subprocess.run(args, env=env, capture_output=True, timeout=4)
+        assert check.returncode and not check.stdout and token.encode() not in check.stderr
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    with backend(tls(root)) as server:
+        scenario(root / "trusted", server, "local-app", True)
+        scenario(root / "wrong-name", server, "wrong", True, True)
+        scenario(root / "untrusted", server, "local-app", False)
+print("PASS TLS CA and hostname, pinned IP, private bearer, redirect and header isolation")

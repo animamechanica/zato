@@ -1,7 +1,7 @@
 //! Only a failed connection before transmission can advance to another app.
 use crate::{
     http::{Chat, Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type},
-    server::{Permit, Shared, endpoint},
+    server::{Permit, Shared},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -39,9 +39,8 @@ pub async fn send(
         let o = target.offer;
         let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
         chat.model.clone_from(&o.upstream_model);
-        let request = s
-            .client
-            .post(endpoint(d, &binding.path))
+        let request = s.upstreams[&d.id]
+            .request(reqwest::Method::POST, &binding.path)
             .header("x-request-id", trace.id.to_string())
             .json(&chat);
         // Check the grant after upload, slot reservation and serialization.

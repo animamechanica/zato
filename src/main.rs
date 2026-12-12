@@ -5,6 +5,7 @@ mod pilot;
 mod proxy;
 mod server;
 mod stream;
+mod transport;
 
 use axum::{
     Router,

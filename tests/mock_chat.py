@@ -61,15 +61,18 @@ class App(BaseHTTPRequestHandler):
             self.stream(result, prompt, body)
             return
         self.send_header("Content-Type", "application/json")
-        self.end_headers()
         if prompt == "invalid":
+            self.end_headers()
             self.wfile.write(b"invalid sensitive-upstream-error")
             return
         result["choices"] = [{"index": 0, "finish_reason": "stop",
                               "message": {"role": "assistant", "content": "ok"}}]
         if prompt != "missing":
             result["usage"] = USAGE
-        self.wfile.write(json.dumps(result).encode())
+        raw = json.dumps(result).encode()
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
     def stream(self, result, prompt, body):
         result["object"] = "chat.completion.chunk"
@@ -107,8 +110,10 @@ class App(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def backend():
+def backend(tls=None):
     with ThreadingHTTPServer(("127.0.0.1", 0), App) as server:
+        if tls:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.calls = []
         server.probes = []
         server.release = threading.Event()
@@ -123,7 +128,7 @@ def backend():
             thread.join()
 
 
-def bundle(root, servers):
+def bundle(root, servers, configure=None):
     (root / "apps").mkdir()
     (root / "certificates").mkdir()
     binding = {"profile": PROFILE, "method": "POST", "request": "json",
@@ -161,6 +166,8 @@ def bundle(root, servers):
             "auth": {"mode": "none", "ref": None}, "enabled": True,
             "capacity_group": "shared", "offerings": [offer],
         })
+    if configure:
+        configure(registry)
     for name, doc in [("registry", registry), ("routes", routes), ("apps/test.app", app)]:
         (root / (name + ".yaml")).write_text(json.dumps(doc))
     digest = json.loads(subprocess.check_output([BIN, "validate", root]))["digest"]
