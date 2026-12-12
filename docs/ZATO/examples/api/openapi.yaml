@@ -260,6 +260,40 @@ paths:
         '502': {$ref: '#/components/responses/BadUpstream'}
         '503': {$ref: '#/components/responses/Unavailable'}
         '504': {$ref: '#/components/responses/Timeout'}
+  /v1/decisions:
+    post:
+      operationId: evaluateNeuralDeep
+      x-profile: neuraldeep.decisions.v1
+      summary: Evaluate questions using provider-reported confidence
+      description: |
+        Up to 256 KiB and 512 options in total. Each noul counts as two.
+        Tighter limits may apply. Check usage.state_truncated before acting
+        on an answer. The active services offering accepts 256000 bytes.
+      parameters:
+      - $ref: '#/components/parameters/Policy'
+      - $ref: '#/components/parameters/Provider'
+      - $ref: '#/components/parameters/Deployment'
+      - $ref: '#/components/parameters/Fingerprint'
+      requestBody:
+        $ref: '#/components/requestBodies/Decision'
+      responses:
+        '200':
+          description: Validated answers, truncation flag and charged units
+          headers:
+            X-Zato-Output-Fingerprint:
+              $ref: '#/components/headers/Fingerprint'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NeuralDeepResponse'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/Busy'}
+        '502': {$ref: '#/components/responses/BadUpstream'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
 components:
   securitySchemes:
     BearerKey:
@@ -550,6 +584,24 @@ components:
         model: {type: string, description: Upstream model identifier}
         answers: {$ref: '#/components/schemas/Answers'}
         usage: {$ref: '#/components/schemas/DecisionUsage'}
+    NeuralDeepResponse:
+      type: object
+      additionalProperties: false
+      required: [model, answers, usage]
+      properties:
+        model: {$ref: '#/components/schemas/Model'}
+        answers: {$ref: '#/components/schemas/Answers'}
+        usage:
+          type: object
+          additionalProperties: false
+          required: [questions, options, state_tokens, state_truncated, units_charged]
+          properties:
+            questions: {type: integer, minimum: 1, maximum: 32}
+            options: {type: integer, minimum: 2, maximum: 512}
+            state_tokens: {type: [integer, 'null'], minimum: 0}
+            state_truncated: {type: boolean}
+            units_charged: {type: integer, minimum: 0}
+            input_tokens: {type: integer, minimum: 0}
     NativeDecisionResponse:
       type: object
       additionalProperties: false
@@ -585,7 +637,9 @@ components:
       description: |
         Exactly one answer of the requested type per question ID.
         Probabilities cover the supplied labels and sum to one. The
-        gateway validates scores and confidences to a tolerance of 1e-6.
+        gateway validates TypeSafe and native scores and confidences to a
+        tolerance of 1e-6. NeuralDeep has its own confidence scale in [0,1].
+        Its probabilities and score may be rounded to four decimal places.
       type: object
       minProperties: 1
       maxProperties: 32
