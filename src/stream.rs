@@ -13,10 +13,12 @@ use zato::usage::{Trace, Usage};
 
 pub enum Kind {
     Audio(&'static str),
+    Artifact(&'static str),
     Chat,
     Responses(String),
 }
 
+pub const MAX_ARTIFACT: usize = 256 * 1024 * 1024;
 const MAX_OBSERVED: usize = 64 * 1024;
 
 #[derive(Default)]
@@ -152,8 +154,9 @@ pub fn relay(
     kind: Kind,
 ) -> Response {
     trace.status = Some(200);
+    let artifact = matches!(kind, Kind::Artifact(_));
     let (mime, observer) = match kind {
-        Kind::Audio(mime) => (mime, None),
+        Kind::Audio(mime) | Kind::Artifact(mime) => (mime, None),
         Kind::Chat => ("text/event-stream", Some(Observer::default())),
         Kind::Responses(model) => (
             "text/event-stream",
@@ -164,10 +167,14 @@ pub fn relay(
         ),
     };
     let initial = Some((upstream, trace, permits, observer));
-    let stream = unfold(initial, |state| async move {
+    let stream = unfold(initial, move |state| async move {
         let (mut upstream, mut trace, permits, mut observer) = state?;
         match tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk()).await {
             Ok(Ok(Some(chunk))) => {
+                if artifact && trace.bytes + chunk.len() > MAX_ARTIFACT {
+                    trace.finish(200, "incomplete");
+                    return Some((Err(io::Error::other("artifact too large")), None));
+                }
                 trace.record(chunk.len());
                 if let Some(obs) = &mut observer {
                     obs.observe(&chunk, &mut trace.usage);

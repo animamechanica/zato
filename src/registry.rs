@@ -12,6 +12,7 @@ use std::{
 };
 
 pub const EMBED: &str = "text.embed";
+pub const DECISION: &str = "decision.evaluate";
 pub const SPEAKER: &str = "audio.embed.speaker";
 pub const RESPONSES: &str = "llm.responses";
 pub const CHAT: &str = "llm.chat";
@@ -311,12 +312,14 @@ impl Bundle {
         }
         let mut widths = BTreeMap::new();
         for m in &r.models {
-            if m.operations.iter().any(|op| embedding(op))
+            if m.operations
+                .iter()
+                .any(|op| embedding(op) || op == DECISION)
                 && m.output_fingerprint.as_deref().is_none_or(|f| {
                     f.is_empty() || f.len() > 256 || !f.bytes().all(|b| b.is_ascii_graphic())
                 })
             {
-                return Err("invalid embedding fingerprint".into());
+                return Err("invalid output fingerprint".into());
             }
         }
         for p in &r.providers {

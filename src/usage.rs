@@ -385,6 +385,26 @@ impl Trace {
         recent: Recent,
         route: &crate::registry::Binding,
     ) -> Self {
+        Self::begin(
+            id,
+            revision,
+            recent,
+            &route.operation,
+            &route.profile,
+            &route.path,
+        )
+    }
+
+    // Mark resource actions separately. Never include a public or native job ID
+    // in the path used by logs or metrics.
+    pub fn begin(
+        id: Uuid,
+        revision: i64,
+        recent: Recent,
+        operation: &str,
+        profile: &str,
+        path: &str,
+    ) -> Self {
         let trace = Self {
             recent,
             id,
@@ -397,8 +417,8 @@ impl Trace {
             bytes: 0,
             usage: Usage::default(),
             meta: json!({
-              "service":"zato","operation":route.operation,"profile":route.profile,
-              "route":route.path,"request_id":id.to_string(),"config_revision":revision
+              "service":"zato","operation":operation,"profile":profile,
+              "route":path,"request_id":id.to_string(),"config_revision":revision
             }),
         };
         trace.emit("request_started", "started");

@@ -28,6 +28,7 @@ pub struct Origins(Vec<Pin>);
 pub struct Upstream {
     client: Client,
     origin: String,
+    pub peer: SocketAddr,
     bearer: Option<HeaderValue>,
 }
 
@@ -233,8 +234,15 @@ impl Upstream {
                 .build()
                 .map_err(|_| "cannot build upstream transport")?,
             origin: origin.into(),
+            peer: SocketAddr::new(ip, connect_port),
             bearer,
         })
+    }
+
+    pub fn job_credential_tag(&self, store: &zato::auth::Store) -> Option<[u8; 32]> {
+        self.bearer
+            .as_ref()
+            .map(|value| store.job_credential_tag(value.as_bytes()))
     }
 
     pub fn inference(
@@ -250,7 +258,7 @@ impl Upstream {
     }
 
     pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        // Paths come solely from validated app bindings, never the incoming URI.
+        // Only validated app bindings or validated owner-scoped resource IDs.
         let request = self
             .client
             .request(method, format!("{}{path}", self.origin));

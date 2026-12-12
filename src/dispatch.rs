@@ -19,6 +19,8 @@ const TOTAL: Duration = Duration::from_secs(120);
 
 pub enum Payload {
     Chat(Chat),
+    Image(crate::media::Image),
+    Decision(crate::decisions::Decision),
     Embeddings(Embeddings),
     Responses(Responses),
     Multipart(Option<reqwest::multipart::Form>),
@@ -26,6 +28,7 @@ pub enum Payload {
 }
 
 pub enum Reply {
+    Job(axum::response::Response),
     Switch(Box<crate::websocket::Upgrade>),
     Json {
         body: Value,
@@ -60,6 +63,14 @@ pub async fn send(
             Payload::Chat(chat) => {
                 chat.model.clone_from(&o.upstream_model);
                 request.json(chat)
+            }
+            Payload::Image(i) => {
+                i.model.clone_from(&o.upstream_model);
+                request.json(i)
+            }
+            Payload::Decision(d) => {
+                d.model.clone_from(&o.upstream_model);
+                request.json(d)
             }
             Payload::Embeddings(e) => {
                 e.model.clone_from(&o.upstream_model);
@@ -96,7 +107,7 @@ pub async fn send(
                     .map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs);
                 (TOTAL, Duration::from_secs(secs))
             }
-            Payload::Embeddings(_) => (TOTAL, Duration::from_secs(30)),
+            Payload::Decision(_) | Payload::Embeddings(_) => (TOTAL, Duration::from_secs(30)),
             _ => (Duration::from_secs(600), Duration::from_secs(120)),
         };
         let budget = total
@@ -174,7 +185,8 @@ pub async fn send(
             return Err(UPSTREAM);
         }
         let timing = upstream.headers().get("server-timing").cloned();
-        let fingerprint = if embedding(&o.operation) {
+        let decision = matches!(payload, Payload::Decision(_));
+        let fingerprint = if decision || embedding(&o.operation) {
             let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
             if single(upstream.headers(), "x-zato-output-fingerprint")
                 .map_err(|_| UPSTREAM)?
@@ -186,7 +198,16 @@ pub async fn send(
         } else {
             None
         };
-        let mut body = read_response(upstream, trace).await?;
+        let image = matches!(payload, Payload::Image(_));
+        let limit = if image { 32 * 1024 * 1024 } else { 1024 * 1024 };
+        let bytes = read_response(upstream, trace, limit).await?;
+        let mut body = if let Payload::Image(i) = payload {
+            i.response(&bytes)?
+        } else if decision {
+            crate::decisions::response(&bytes)?
+        } else {
+            serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?
+        };
         if let Some(fp) = fingerprint
             && body
                 .get("output_fingerprint")
@@ -196,6 +217,11 @@ pub async fn send(
         }
         let mut outcome = "ok";
         trace.usage = match payload {
+            Payload::Image(_) => Usage::default(),
+            Payload::Decision(d) => {
+                let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
+                d.validate(&body, model, o)?
+            }
             Payload::Embeddings(e) if e.valid_output(&body, o.dimensions().ok_or(UPSTREAM)?) => {
                 Usage::from_embeddings(&body["usage"])
             }
@@ -237,14 +263,18 @@ pub async fn send(
     Err(UPSTREAM)
 }
 
-async fn read_response(mut upstream: reqwest::Response, trace: &mut Trace) -> Result<Value, Fault> {
+pub(crate) async fn read_response(
+    mut upstream: reqwest::Response,
+    trace: &mut Trace,
+    limit: usize,
+) -> Result<Vec<u8>, Fault> {
     let mut bytes = Vec::new();
     while let Some(chunk) = upstream.chunk().await.map_err(transport)? {
         trace.record(chunk.len());
-        if trace.bytes > 1024 * 1024 {
+        if trace.bytes > limit {
             return Err(UPSTREAM);
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)
+    Ok(bytes)
 }

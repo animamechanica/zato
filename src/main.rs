@@ -1,13 +1,16 @@
 mod admin;
 mod analytics;
 mod console;
+mod decisions;
 mod dispatch;
 mod forwarded;
 mod gufo;
 mod health;
 mod http;
+mod media;
 mod pilot;
 mod proxy;
+mod resources;
 mod server;
 mod stream;
 mod text;

@@ -1,6 +1,6 @@
 //! Pure routing decisions for both operator previews and the data listener.
 //! The ordered candidate list alone never authorizes a retry.
-use crate::registry::{Deployment, Domain, Model, Offer, Registry, SPEAKER};
+use crate::registry::{DECISION, Deployment, Domain, Model, Offer, Registry, SPEAKER};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -16,7 +16,7 @@ pub struct Policy {
     pub max_inflight: usize,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Controls {
     pub only: Vec<String>,
@@ -187,6 +187,12 @@ pub fn select<'a>(
     // Both preview and dispatch must enforce these even for an unrestricted key.
     let required = if q.operation == SPEAKER {
         Some("float")
+    } else if q.operation == DECISION && q.profile == "zato.decisions.v1" {
+        Some("native_scores")
+    } else if q.operation == "image.generate" {
+        Some("base64")
+    } else if q.operation == "music.generate" {
+        Some("durable_jobs")
     } else if q.diarized() {
         Some("diarization")
     } else {
@@ -225,7 +231,7 @@ pub fn select<'a>(
                 "provider_pin"
             } else if q.deployment_pin.as_ref().is_some_and(|v| *v != d.id) {
                 "deployment_pin"
-            } else if (p.private_only || q.private_only || required.is_some())
+            } else if (p.private_only || q.private_only || q.operation == SPEAKER || q.diarized())
                 && (provider.data_policy != "private" || !provider.processing_chain_private)
             {
                 "privacy_chain"

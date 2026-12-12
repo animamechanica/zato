@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use zato::{
     auth,
-    registry::{Binding, CHAT, CHAT_PROFILE, EMBED, RESPONSES, SPEAKER, embedding},
+    registry::{Binding, CHAT, CHAT_PROFILE, DECISION, EMBED, RESPONSES, SPEAKER, embedding},
     selection::{self, Controls},
     usage::Trace,
 };
@@ -76,6 +76,34 @@ pub fn supported(b: &Binding) -> bool {
             "json",
             "binary"
         ) | (
+            "POST",
+            "/v1/systemone",
+            DECISION,
+            "typesafe.evaluate.v1",
+            "json",
+            "json"
+        ) | (
+            "POST",
+            "/v1/images/generations",
+            "image.generate",
+            "openai.images.v1",
+            "json",
+            "json"
+        ) | (
+            "POST",
+            "/api/v1/music/generations",
+            "music.generate",
+            "zato.music-job.v1",
+            "json",
+            "native-job"
+        ) | (
+            "POST",
+            "/api/v1/decisions",
+            DECISION,
+            "zato.decisions.v1",
+            "json",
+            "json"
+        ) | (
             "GET",
             "/v1/realtime",
             "audio.realtime",
@@ -89,9 +117,16 @@ pub fn supported(b: &Binding) -> bool {
 pub fn router(s: crate::server::Runtime, origin: String) -> Router {
     Router::new()
         .route("/v1/models", get(models))
+        .route("/api/v1/music/generations", post(inference))
+        .route("/v1/images/generations", post(inference))
+        .route("/api/v1/jobs/{id}", get(crate::resources::resource))
+        .route("/api/v1/jobs/{id}/cancel", post(crate::resources::resource))
+        .route("/api/v1/jobs/{id}/result", get(crate::resources::resource))
         .route("/v1/realtime", get(inference))
         .route("/v1/chat/completions", post(inference))
         .route("/v1/embeddings", post(inference))
+        .route("/api/v1/decisions", post(inference))
+        .route("/v1/systemone", post(inference))
         .route("/v1/responses", post(inference))
         .route("/v1/audio/transcriptions", post(inference))
         .route("/api/v1/audio/embeddings", post(inference))
@@ -121,13 +156,15 @@ async fn console_origin(
     h.insert("access-control-allow-methods", "GET, POST".parse().unwrap());
     h.insert(
         "access-control-allow-headers",
-        "Authorization, Content-Type, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
+        "Authorization, Content-Type, Idempotency-Key, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
             .parse()
             .unwrap(),
     );
     h.insert(
         "access-control-expose-headers",
-        "X-Request-ID, X-Zato-Output-Fingerprint".parse().unwrap(),
+        "X-Request-ID, X-Zato-Output-Fingerprint, Location"
+            .parse()
+            .unwrap(),
     );
     res
 }
@@ -152,6 +189,8 @@ impl From<auth::Error> for Fault {
     fn from(e: auth::Error) -> Self {
         match e {
             auth::Error::Denied => Fault(401, "invalid_key"),
+            auth::Error::JobHidden => Fault(404, "job_not_found"),
+            auth::Error::JobConflict => Fault(409, "idempotency_conflict"),
             auth::Error::UnknownKey => Fault(404, "key_not_found"),
             auth::Error::Unavailable => Fault(503, "control_unavailable"),
             auth::Error::SpaceConflict => Fault(409, "embedding_space_conflict"),
@@ -265,7 +304,7 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
                 if let Some(m) = model.filter(|m| {
                     m.operations
                         .iter()
-                        .any(|op| embedding(op) && p.operations.contains(op))
+                        .any(|op| (embedding(op) || op == DECISION) && p.operations.contains(op))
                 }) {
                     row["output_fingerprint"] = json!(m.output_fingerprint);
                 }
@@ -340,7 +379,7 @@ impl Message {
 pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request, Fault> {
     if h.keys().any(|k| match k.as_str() {
         "x-zato-provider" | "x-zato-deployment" | "x-zato-policy" => false,
-        "x-zato-output-fingerprint" => !embedding(&route.operation),
+        "x-zato-output-fingerprint" => !embedding(&route.operation) && route.operation != DECISION,
         "x-zato-model" => route.request != "multipart",
         name => name.starts_with("x-zato-"),
     }) {
@@ -438,6 +477,11 @@ async fn inference(
             .client(peer, req.headers())
             .ok_or(Fault(400, "invalid_forwarded_for"))?;
         let mut q = requirements(req.headers(), route)?;
+        if route.response == "native-job" {
+            let response =
+                crate::resources::submit(&s, req, q, &identity, &token, ip, &mut trace).await?;
+            return Ok((dispatch::Reply::Job(response), global, key));
+        }
         if route.response == "websocket" {
             let switch =
                 crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
@@ -448,6 +492,10 @@ async fn inference(
             q.input_bytes = n as i64;
             chat.validate(&mut q)?;
             dispatch::Payload::Chat(chat)
+        } else if route.operation == "image.generate" {
+            dispatch::Payload::Image(crate::media::Image::parse(req, &mut q).await?)
+        } else if route.operation == DECISION {
+            crate::decisions::parse(req, &mut q).await?
         } else if matches!(route.operation.as_str(), EMBED | RESPONSES) {
             crate::text::parse(req, &mut q).await?
         } else {
@@ -459,6 +507,18 @@ async fn inference(
     }
     .await;
     let response = match result {
+        Ok((dispatch::Reply::Job(response), _, _)) => {
+            let code = response.status().as_u16();
+            trace.finish(
+                code,
+                if code == 202 {
+                    "ok"
+                } else {
+                    "submission_indeterminate"
+                },
+            );
+            Ok(response)
+        }
         Ok((dispatch::Reply::Switch(upgrade), global, key)) => {
             Ok(upgrade.launch(trace, global, key))
         }

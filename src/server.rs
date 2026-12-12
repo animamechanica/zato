@@ -200,13 +200,39 @@ impl Server {
             }
             return Err(UNAVAILABLE);
         };
+        let permit = self.claim(&mut live, &target);
+        Ok((target, permit))
+    }
+
+    // Drain blocks new work. Existing resources can still be collected or
+    // cancelled at their exact owner, with the same admission limits.
+    pub fn owner_permit(self: &Shared, target: &Candidate<'_>) -> Result<Permit, Fault> {
+        let mut live = self.live.lock().unwrap();
+        let d = target.deployment;
+        let o = target.offer;
+        let node_full = self.activation.settings.get(&d.id).is_some_and(|settings| {
+            live.nodes.get(&d.id).copied().unwrap_or(0) >= settings.max_inflight
+        });
+        if self.revision != live.revision
+            || node_full
+            || live.probes.get(&d.id).is_none_or(|p| p.state() != "ready")
+            || live.offers.get(&o.id).copied().unwrap_or(0) >= o.limits.max_inflight
+            || live.groups.get(&d.capacity_group).copied().unwrap_or(0)
+                >= self.bundle.registry.capacity_groups[&d.capacity_group]
+        {
+            return Err(Fault(503, "owner_unavailable"));
+        }
+        Ok(self.claim(&mut live, target))
+    }
+
+    fn claim(self: &Shared, live: &mut Live, target: &Candidate<'_>) -> Permit {
         let id = target.offer.id.clone();
         let node = target.deployment.id.clone();
         let group = target.deployment.capacity_group.clone();
         *live.offers.entry(id.clone()).or_default() += 1;
         *live.nodes.entry(node.clone()).or_default() += 1;
         *live.groups.entry(group.clone()).or_default() += 1;
-        Ok((target, Permit(self.clone(), Scope::Offer(id, node, group))))
+        Permit(self.clone(), Scope::Offer(id, node, group))
     }
 
     fn monitor(self: &Shared) {
