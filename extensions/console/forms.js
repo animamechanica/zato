@@ -93,10 +93,8 @@ function detailActions(section,item) {
   if(section==='models'&&!item.offers.some(isText))return;
   const actions={
     models:['chat',item.offers?.every(isChat)?'Открыть чат':'Запрос к модели',()=>openChat('',item.id)],
-    keys:['stop','Отозвать ключ',()=>withdraw(item,true)],
-    nodes:item.state==='draining'
-      ?['pulse','Вернуть в работу',()=>packageForm(snapshot.config.digest)]
-      :['stop','Вывести из работы',()=>withdraw(item,false)],
+    keys:['stop','Отозвать ключ',()=>revoke(item)],
+    nodes:['pencil','Изменить узел',()=>editNode(item)],
     config:['settings','Сменить конфигурацию',()=>packageForm()]
   };
   if(!actions[section])return;
@@ -262,30 +260,89 @@ function savedKey(tenant,key,model,ops) {
   if(model&&!ops.includes('llm.chat'))$('tryKey').innerHTML=icon('chat')+'Проверить ключ';
   $('tryKey').onclick=()=>openChat(key.secret,model,undefined,'',ops);
 }
-function withdraw(item,isKey) {
-  const rev=snapshot.config.revision;
-  const label=isKey?'Отозвать ключ':'Вывести узел';
-  const last=!isKey && !snapshot.nodes.some(n=>n.id!==item.id&&n.state==='ready');
-  form(label,'stop','<div class="inset"><h3>'+esc(isKey?item.tenant:item.provider)+'</h3>'+code(item.id)+'</div>'+
-    '<p>'+(isKey?'Клиент потеряет доступ по этому ключу. Отменить отзыв нельзя.':
-      'Шлюз перестанет направлять сюда новые запросы. Текущие потоки завершатся, сервис продолжит работу.')+'</p>'+
-    (last?'<p class="warn">Других готовых узлов нет. Новые запросы будут недоступны.</p>':'')+
-    '<label>Причина<textarea autofocus id="reason" required maxlength="512" placeholder="'+
-    (isKey?'Например, плановая ротация':'Например, техническое обслуживание')+
-    '"></textarea><small>Причина попадёт в журнал аудита. Не указывайте секреты.</small></label>',
-    label,async()=>{
-      const reason=$('reason').value.trim();
-      if(!reason || new TextEncoder().encode(reason).length>512)return feedback('Укажите причину длиной до 512 байт.',$('reason'));
-      const id=encodeURIComponent(item.id);
-      if(isKey)await api(admin+'keys/'+id+'/revoke',{reason});
-      else await api(admin+'deployments/'+id+'/drain',{reason},rev);
-      await complete(isKey?'Ключ отозван':'Узел выведен из работы');
+function reasonField(placeholder) {
+  return '<label>Причина изменения<input id="reason" required maxlength="512" placeholder="'+placeholder+'">'+
+    '<small>Запишется в аудит. Не указывайте секреты.</small></label>';
+}
+function readReason() {
+  const reason=$('reason').value.trim();
+  if(reason && new TextEncoder().encode(reason).length<=512)return reason;
+  feedback('Укажите причину длиной до 512 байт.',$('reason'));
+}
+function revoke(item) {
+  form('Отозвать ключ','stop','<div class="inset"><h3>'+esc(item.tenant)+'</h3>'+code(item.id)+'</div>'+
+    '<p>Клиент потеряет доступ по этому ключу. Отменить отзыв нельзя.</p>'+
+    reasonField('Например, плановая ротация'),'Отозвать ключ',async()=>{
+      const reason=readReason();
+      if(!reason)return;
+      await api(admin+'keys/'+encodeURIComponent(item.id)+'/revoke',{reason});
+      await complete('Ключ отозван');
     },{danger:true});
+  $('reason').focus();
 }
 
-function packageForm(initial='') {
+async function editNode(item) {
+  const url=admin+'deployments/'+encodeURIComponent(item.id)+'/settings';
+  const revision=snapshot.config.revision;
+  show('Изменить узел','<p id="loadingNode" role="status">Загружаем настройки…</p>','pencil');
+  const loading=$('loadingNode');
+  let info;
+  try {
+    info=await api(url);
+  }catch{
+    loading.textContent='Не удалось получить настройки. Обновите список узлов.';
+    return;
+  }
+  if(!loading.isConnected||!$('modal').open)return;
+  if(info.revision!==revision||!snapshot.nodes.includes(item))
+    return complete('Конфигурация изменилась. Откройте настройки заново.');
+  const chat=info.offerings.some(o=>['llm.chat','llm.responses'].includes(o.operation));
+  const models=[...new Set(info.offerings.map(o=>o.upstream_model))];
+  const wasOff=item.state==='draining';
+  const bindings=[
+    ['Приложение',info.app],['Доступ',info.auth_mode==='file'?'Ключ на шлюзе':'Без ключа'],
+    ['Модели',models.join(', ')],['Группа',item.capacity_group]
+  ].map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('');
+  form('Изменить узел','pencil',
+    '<div class="inset nodeInfo"><div class="detailAction"><h3>'+esc(item.id)+'</h3>'+
+    state(item.external?'Внешний':'Частный',item.external?'warn':'ok')+'</div>'+
+    code(info.base_url)+'<details><summary>Подключение и модели</summary><dl>'+bindings+'</dl>'+
+    '<button type="button" class="secondary" id="changePackage">'+icon('settings')+'Сменить пакет</button></details></div>'+
+    '<label>Название в консоли<input id="nodeName" maxlength="80" placeholder="'+esc(item.id)+'" value="'+esc(item.name)+'"></label>'+
+    '<div class="formGroup"><div class="'+(chat?'fields':'formGroup')+'">'+
+    stepper('nodeLimit','Параллельность',item.max_inflight,item.max_allowed)+
+    (chat?stepper('nodeTimeout','Таймаут, с',item.timeout_secs,30):'')+'</div>'+
+    '<p class="help">Лимит группы — '+item.max_allowed+'.'+(chat?' Таймаут до заголовков Chat и Responses — от 1 до 30 с.':'')+'</p></div>'+
+    '<label class="switchRow"><input type="checkbox" role="switch" id="nodeEnabled"'+(wasOff?'':' checked')+'>'+
+    '<span>Принимать новые запросы<small>Текущие потоки завершатся в обычном режиме.</small></span></label>'+
+    '<p class="warn" id="drainWarning" hidden></p>'+
+    reasonField('Например, плановое обслуживание'),'Сохранить',async()=>{
+      const reason=readReason();
+      if(!reason)return;
+      const draining=!$('nodeEnabled').checked;
+      const values={name:$('nodeName').value.trim(),max_inflight:$('nodeLimit').valueAsNumber,
+        timeout_secs:chat?$('nodeTimeout').valueAsNumber:item.timeout_secs,draining,reason};
+      await api(url,values,revision);
+      await complete(draining&&!wasOff?'Узел выведен из работы':'Настройки узла сохранены');
+    });
+  const active=$('nodeEnabled');
+  active.onchange=()=>{
+    const warn=$('drainWarning');
+    warn.hidden=active.checked||wasOff;
+    if(warn.hidden)return;
+    const ready=new Set(snapshot.nodes.filter(n=>n.id!==item.id&&n.state==='ready').map(n=>n.id));
+    const affected=snapshot.models.filter(m=>m.offers.some(o=>o.node===item.id&&
+      !m.offers.some(other=>other.operation===o.operation&&ready.has(other.node))));
+    warn.textContent=affected.length?'Без готового узла останутся маршруты для '+affected.map(m=>m.aliases.join(', ')||m.id).join(', ')+'.':
+      'Клиенты с привязкой к этому узлу потеряют доступ.';
+  };
+  if(item.max_allowed===1)$('nodeLimit').parentElement.querySelectorAll('input,button').forEach(el=>el.disabled=true);
+  $('changePackage').onclick=()=>packageForm();
+}
+
+function packageForm() {
   const {revision,digest:current}=snapshot.config;
-  form(initial?'Вернуть узлы в работу':'Узлы и маршруты','settings',
+  form('Узлы и маршруты','settings',
     '<p>Выберите пакет с настройками узлов, моделей и маршрутов. Перед применением вы увидите изменения.</p>'+
     '<label>Пакет на шлюзе<select id="package" autofocus></select></label>'+
     '<label>SHA-256 пакета<textarea id="digest" required maxlength="66" spellcheck="false" rows="2" placeholder="Вставьте 64 символа из zato validate"></textarea>'+
@@ -302,8 +359,7 @@ function packageForm(initial='') {
     });
   const field=$('digest'), select=$('package'), hint=$('packageHint');
   const items=[['','Ввести SHA-256 вручную'],[current,'Текущий · r'+revision+' · '+short(current)]];
-  select.innerHTML=options(items,initial);
-  field.value=initial;
+  select.innerHTML=options(items,'');
   select.onchange=()=>{
     field.value=select.value;
     field.removeAttribute('aria-invalid');
@@ -345,7 +401,7 @@ function reviewPackage(revision,digest,next) {
     (next.nodes.some(n=>n.external)?'<p class="warn">В пакете есть внешний провайдер. Проверьте маршруты и права ключей.</p>':'')+
     (routes.length?'<div class="inset"><h3>Маршруты</h3>'+routes.join('')+'</div>':'')+
     (cleared.length?'<p class="warn">Все отключённые узлы из нового пакета снова начнут принимать запросы после проверки. Сейчас отключены '+esc(cleared.join(', '))+'.</p>':'')+
-    '<p>Пакет целиком заменит текущую конфигурацию. Открытые потоки продолжат работу на прежней ревизии.</p>',
+    '<p>Пакет заменит конфигурацию и сбросит названия, лимиты и таймауты узлов. Открытые потоки продолжат работу на прежней ревизии.</p>',
     'Применить',async()=>{
       const result=await api(admin+'config/activate',{digest},revision);
       await complete('Активна конфигурация r'+result.revision);
@@ -472,7 +528,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
     $('prompt').placeholder=embed?'Введите текст для векторизации…':'Введите сообщение для модели…';
     if(force){
       const ids=[...new Set(offers.map(o=>o.node))];
-      $('deployment').innerHTML=options([['','Автоматически'],...ids.map(n=>[n,n])]);
+      $('deployment').innerHTML=options([['','Автоматически'],...ids.map(n=>[n,nodeLabel(n)])]);
     }
     const available=offers.filter(o=>!$('deployment').value||o.node===$('deployment').value);
     const external=[...new Set(available.filter(o=>o.external).map(o=>o.provider))];

@@ -15,6 +15,10 @@ const states = {ready:'Готов',cold:'Холодный',unavailable:'Недо
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
 const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;
 const keyName = k => snapshot.stand ? (k.id==='lab'?'Только lab':'Все узлы') : k.tenant+' · '+short(k.id);
+const nodeLabel = id => {
+  const name=snapshot.nodes.find(n=>n.id===id)?.name;
+  return name&&name!==id?name+' · '+id:id;
+};
 const nodeState = n => state(states[n.state]||'Неизвестно',n.state==='ready'?'ok':'warn');
 const outcome = r => state(r.code ?? 'Обрыв',r.outcome==='ok'?'ok':r.code===200?'warn':'bad');
 const textOperations = {
@@ -160,8 +164,10 @@ const columns={
 const narrow={nodes:[0,2,4], models:[0,1,3],keys:[0,1,3],requests:[0,1,5]};
 function cells(section,item) {
   switch(section) {
-    case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.id)+'</strong></span>',
-      code(item.provider),nodeState(item),code(item.capacity_group),item.inflight];
+    case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.name||item.id)+'</strong></span>'+
+      (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':''),
+      code(item.provider)+(item.external?'<small>Внешний</small>':''),nodeState(item),code(item.capacity_group),
+      item.inflight+(item.max_inflight?' / '+item.max_inflight:'')];
     case 'models': return [code(item.id),code(item.aliases.join(', ')||'—'),
       '<code title="'+esc(item.revision)+'">'+esc(short(item.revision))+'</code>',new Set(item.offers.map(o=>o.node)).size];
     case 'keys': return ['<strong>'+esc(snapshot.stand?keyName(item):item.tenant)+'</strong><small>'+esc(short(item.id))+'</small>',
@@ -188,8 +194,10 @@ function table(section,limit) {
   const header=columns[section].map((label,i)=>'<th'+css(i)+'>'+label+'</th>').join('');
   const body=records.slice(0,limit).map(({item,i})=>{
     const row=cells(section,item).map((cell,index)=>'<td'+css(index)+'>'+cell+'</td>').join('');
+    const edit=section==='nodes'&&!snapshot.stand?
+      '<button class="editNode secondary" aria-label="Изменить узел · '+esc(item.id)+'">'+icon('pencil')+'<span class="wide">Изменить</span></button>':'';
     return '<tr data-section="'+section+'" data-index="'+i+'">'+row+
-      '<td><button class="more" aria-label="Подробнее · '+esc(item.id)+'">'+icon('next')+'</button></td></tr>';
+      '<td><div class="rowActions">'+edit+'<button class="more" aria-label="Подробнее · '+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
   }).join('');
   return '<div class="sheet"><table><thead><tr>'+header+'<th aria-label="Подробности"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
@@ -228,7 +236,7 @@ function render() {
     }
     const ids=new Set([...snapshot.nodes.map(n=>n.id),...snapshot.requests.map(r=>r.node).filter(Boolean)]);
     if(!ids.has(filter))filter='';
-    $('filter').innerHTML=options([['','Все узлы'],...Array.from(ids,id=>[id,id])],filter);
+    $('filter').innerHTML=options([['','Все узлы'],...Array.from(ids,id=>[id,nodeLabel(id)])],filter);
     $('results').innerHTML=table('requests');
   } else $('view').innerHTML=table(page);
 }
@@ -252,9 +260,9 @@ function details(label,fields) {
 function inspect(section,v) {
   if(section==='nodes'){
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
-    details(v.id,[['Провайдер',v.provider],['Обработка',v.external?'Внешняя':'Частная'],['Статус',states[v.state]],['Группа',v.capacity_group],
+    details(nodeLabel(v.id),[['Провайдер',v.provider],['Обработка',v.external?'Внешняя':'Частная'],['Статус',states[v.state]],['Группа',v.capacity_group],
       ['Проверка',v.probe_age==null?'Нет данных':v.probe_age+' с назад'],
-      ['В работе',v.inflight],['Модели',models.map(m=>m.id).join(', ')||'—']]);
+      ['В работе',v.inflight],...(v.max_inflight?[['Лимит узла',v.max_inflight]]:[]),['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
       ...(v.output_fingerprint?[['Отпечаток',v.output_fingerprint]]:[]),
@@ -285,7 +293,10 @@ function navigate() {
 }
 $('view').onclick=e=>{
   const tr=e.target.closest('tr[data-section]');
-  if(tr) inspect(tr.dataset.section,snapshot[tr.dataset.section][Number(tr.dataset.index)]);
+  if(!tr)return;
+  const item=snapshot[tr.dataset.section][Number(tr.dataset.index)];
+  if(e.target.closest('.editNode'))editNode(item);
+  else inspect(tr.dataset.section,item);
 };
 $('revision').onclick=()=>{
   details('Конфигурация',[['Ревизия','r'+snapshot.config.revision],['SHA-256',snapshot.config.digest]]);
@@ -353,7 +364,7 @@ function testRoute() {
       const data=await api(admin+'route-preview',payload);
       if(sequence!==planSequence)return;
       const model=snapshot.models.find(m=>m.id===selectedModel||m.aliases.includes(selectedModel));
-      const reasons={provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',
+      const reasons={provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',node_capacity:'Узел занят',
         capacity:'Нет мест',parameter_value:'Лимит вне диапазона',parameters:'Параметр не поддержан',
         privacy_chain:'Ограничение приватности',input_size:'Слишком большой запрос'};
       const rows=model.offers.filter(isChat).map(o=>{

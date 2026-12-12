@@ -99,8 +99,8 @@ def main():
                 actions = db.execute("SELECT action FROM audit_events WHERE event_id > ? "
                                      "ORDER BY event_id", (initial["revision"],))
                 assert [row[0] for row in actions] == [
-                    "key.issue", "key.revoke", "deployment.drain",
-                    "config.activate", "config.activate", "key.issue", "key.revoke",
+                    "key.issue", "key.revoke", "deployment.settings",
+                    "deployment.settings", "config.activate", "key.issue", "key.revoke",
                     "key.issue", "key.revoke", "key.issue", "key.revoke"]
             assert len(a.calls) == 4 and len(b.calls) == 1
             assert a.calls[1][2]["store"] is False

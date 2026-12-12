@@ -114,6 +114,9 @@ td small {display:block;font:12px/1.5 var(--font-mono);color:var(--muted-foregro
 td:last-child,th:last-child {width:36px;padding:0}
 tbody tr {cursor:pointer}
 tbody tr:focus-within {background:var(--surface-2)}
+.rowActions {display:flex;align-items:center;gap:4px;width:max-content}
+.rowActions .editNode {min-height:34px;padding:4px 10px;font-size:14px;gap:6px}
+.editNode svg {width:16px;height:16px}
 .more {width:34px;height:34px;border-radius:var(--radius-sm)}
 .more svg {width:17px;height:17px}
 td .row {gap:10px}
@@ -121,6 +124,7 @@ td .row svg {width:18px}
 .ui-badge {text-transform:none}
 .ui-badge.bad {color:var(--danger);border-color:var(--danger)}
 .ui-badge.ok {color:var(--accent)}
+.ui-badge.warn {color:var(--ink)}
 .filter {display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px}
 .filter label {position:relative;flex:1;min-width:min(100%,220px)}
 .filter svg {position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted-foreground)}
@@ -134,10 +138,13 @@ td .row svg {width:18px}
   td,td code {font-size:13px}
   td .row svg {display:none}
   td .row {gap:0}
+  .rowActions .editNode {min-height:36px;width:36px;padding:0}
   .more {width:30px}
   td:last-child,th:last-child {width:30px}
 }
 @container(max-width:420px) {
+  table:has(.editNode) :is(td,th):nth-child(5) {display:none}
+  table:has(.editNode) :is(td,th):nth-child(3) {width:1%;white-space:nowrap}
   td code,td small {font-size:12px}
   td .ui-badge {font-size:12px;padding:2px 6px}
   .short-hide {display:none}
@@ -231,6 +238,9 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .switchRow input:checked:before {background:var(--ink);transform:translateX(22px)}
 #plan,.inset {display:grid;gap:10px;overflow-wrap:anywhere;padding:14px;background:var(--surface-2);
   border:1px solid var(--border-subtle);border-radius:var(--radius-sm);font-size:14px}
+.nodeInfo summary {cursor:pointer;font-weight:750}
+.nodeInfo dl {margin:12px 0}
+.nodeInfo .secondary {width:100%;font-size:14px}
 #plan .row:before {content:"";order:1;flex:1;border-top:1px dashed var(--muted-foreground)}
 #plan .ui-badge {order:2}
 .footer,#detail>.actions {position:sticky;bottom:0;z-index:1;justify-content:flex-end;flex-wrap:wrap;
@@ -319,6 +329,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   #host {display:none}
   .commands:has(#test:not([hidden])) button {flex:1 1 100%}
   .brand {gap:7px}
+  .sidebar-brand .brand-name {font-size:14px;white-space:nowrap}
   .brand-name {font-size:17px}
   .app-sidebar .utilities {gap:0}
   .metric-label {font-size:12px}
