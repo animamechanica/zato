@@ -1,37 +1,67 @@
 //! Observations are local to the transport and never imported from a manifest.
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy)]
+pub struct Check {
+    at: Instant,
+    elapsed: Duration,
+    result: Result<u16, &'static str>,
+}
+
+impl Check {
+    fn ok(self) -> bool {
+        matches!(self.result, Ok(200..=299))
+    }
+
+    pub fn view(self) -> serde_json::Value {
+        let result = match self.result {
+            Ok(code) => format!("HTTP {code}"),
+            Err(reason) => reason.to_owned(),
+        };
+        serde_json::json!({"age":self.at.elapsed().as_secs(), "ms":self.elapsed.as_millis(),
+            "result":result})
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Probe {
-    last: Option<(Instant, bool)>,
+    pub check: Option<Check>,
+    pub last_error: Option<Check>,
     failures: u8,
     cooldown: Option<Instant>,
 }
 
 impl Probe {
+    pub fn record(&mut self, elapsed: Duration, result: Result<u16, &'static str>) {
+        let now = Instant::now();
+        let check = Check {
+            at: now,
+            elapsed,
+            result,
+        };
+        self.check = Some(check);
+        if !check.ok() {
+            self.last_error = Some(check);
+        } else if self.cooldown.is_some_and(|until| now >= until) {
+            // Only a successful health check after the cooldown reopens a circuit.
+            self.cooldown = None;
+            self.failures = 0;
+        }
+    }
+
     pub fn state(&self) -> &'static str {
         if self.cooldown.is_some() {
             return "unavailable";
         }
-        match self.last {
-            Some((time, ok)) if time.elapsed() <= Duration::from_secs(30) => {
-                if ok {
+        match self.check {
+            Some(check) if check.at.elapsed() <= Duration::from_secs(30) => {
+                if check.ok() {
                     "ready"
                 } else {
                     "unavailable"
                 }
             }
             _ => "unknown",
-        }
-    }
-
-    pub fn observe(&mut self, ok: bool) {
-        let now = Instant::now();
-        self.last = Some((now, ok));
-        // Only a successful health check after the cooldown reopens a circuit.
-        if ok && self.cooldown.is_some_and(|until| now >= until) {
-            self.cooldown = None;
-            self.failures = 0;
         }
     }
 
@@ -48,7 +78,7 @@ impl Probe {
     }
 
     pub fn age(&self) -> Option<u64> {
-        self.last.map(|(at, _)| at.elapsed().as_secs())
+        self.check.map(|c| c.at.elapsed().as_secs())
     }
 }
 
@@ -56,20 +86,33 @@ impl Probe {
 mod tests {
     use super::*;
     #[test]
+    fn recovery_preserves_the_last_probe_failure() {
+        let mut p = Probe::default();
+        p.record(Duration::from_secs(5), Err("timeout"));
+        assert_eq!(p.state(), "unavailable");
+        p.record(Duration::from_millis(21), Ok(204));
+        assert_eq!(p.state(), "ready");
+        assert_eq!(p.last_error.as_ref().unwrap().view()["ms"], 5000);
+        assert_eq!(p.check.as_ref().unwrap().view()["result"], "HTTP 204");
+        p.record(Duration::ZERO, Ok(429));
+        assert_eq!(p.state(), "unavailable");
+        assert_eq!(p.last_error.unwrap().view()["result"], "HTTP 429");
+    }
+    #[test]
     fn stale_and_overload_need_a_fresh_probe() {
         let mut p = Probe::default();
-        p.observe(true);
+        p.record(Duration::ZERO, Ok(200));
         p.response(400);
         assert_eq!(p.state(), "ready");
-        p.last = Some((Instant::now() - Duration::from_secs(31), true));
+        p.check.as_mut().unwrap().at -= Duration::from_secs(31);
         assert_eq!(p.state(), "unknown");
-        p.observe(true);
+        p.record(Duration::ZERO, Ok(200));
         p.response(429);
-        p.observe(true);
+        p.record(Duration::ZERO, Ok(200));
         assert_eq!(p.state(), "unavailable");
         p.cooldown = Some(Instant::now());
         assert_eq!(p.state(), "unavailable");
-        p.observe(true);
+        p.record(Duration::ZERO, Ok(200));
         assert_eq!(p.state(), "ready");
         for _ in 0..3 {
             p.response(503)

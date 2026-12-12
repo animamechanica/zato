@@ -120,8 +120,12 @@ impl Server {
         self.observations(&self.live.lock().unwrap())
     }
 
-    pub fn probe_age(&self, id: &str) -> Option<u64> {
-        self.live.lock().unwrap().probes.get(id)?.age()
+    pub fn probe(&self, id: &str) -> Option<Probe> {
+        let live = self.live.lock().unwrap();
+        if live.revision != self.revision {
+            return None;
+        }
+        live.probes.get(id).cloned()
     }
 
     pub fn gufo(&self, id: &str) -> Option<serde_json::Value> {
@@ -241,18 +245,36 @@ async fn monitor(server: Weak<Server>, index: usize) {
     while let Some(s) = server.upgrade() {
         let d = &s.bundle.registry.deployments[index];
         let path = &s.bundle.apps[&d.app].management.health_path;
-        let ok = s.upstreams[&d.id]
+        let external = s
+            .bundle
+            .registry
+            .provider(&d.provider)
+            .is_some_and(|p| p.data_policy == "external");
+        let start = std::time::Instant::now();
+        let result = s.upstreams[&d.id]
             .request(reqwest::Method::GET, path)
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(if external { 5 } else { 2 }))
             .send()
             .await
-            .is_ok_and(|r| r.status().is_success());
+            .map(|r| r.status().as_u16())
+            .map_err(|e| {
+                if e.is_timeout() {
+                    "timeout"
+                } else if e.is_connect() {
+                    "connect"
+                } else {
+                    "transport"
+                }
+            });
         {
             let mut live = s.live.lock().unwrap();
             if live.revision != s.revision {
                 return;
             }
-            live.probes.entry(d.id.clone()).or_default().observe(ok);
+            live.probes
+                .entry(d.id.clone())
+                .or_default()
+                .record(start.elapsed(), result);
         }
         drop(s);
         tokio::time::sleep(Duration::from_secs(10)).await;

@@ -268,8 +268,11 @@ function details(label,fields) {
 function inspect(section,v) {
   if(section==='nodes'){
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
+    const probe=c=>[({timeout:'Таймаут',connect:'Нет соединения',transport:'Ошибка сети'})[c.result]||c.result,
+      ms(c.ms),c.age+' с назад'].join(' · ');
     details(nodeLabel(v.id),[['Провайдер',v.provider],['Обработка',v.external?'Внешняя':'Частная'],['Статус',states[v.state]],['Группа',v.capacity_group],
-      ['Проверка',v.probe_age==null?'Нет данных':v.probe_age+' с назад'],
+      ['Проверка',v.check?probe(v.check):'Нет данных'],
+      ...(v.last_error?[['Последний сбой проверки',probe(v.last_error)]]:[]),
       ['В работе',v.inflight],...(v.max_inflight?[['Лимит узла',v.max_inflight]]:[]),['Модели',models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
     details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],

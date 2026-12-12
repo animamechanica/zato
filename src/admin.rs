@@ -93,11 +93,13 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
     let Json(mut nodes) = deployments(State(s.clone())).await;
     for node in &mut nodes {
         let id = node["id"].as_str().unwrap();
-        let age = s.probe_age(id);
+        let probe = s.probe(id).unwrap_or_default();
         if let Some(metrics) = s.gufo(id) {
             node["gufo"] = metrics;
         }
-        node["probe_age"] = json!(age);
+        node["probe_age"] = json!(probe.age());
+        node["check"] = json!(probe.check.map(|c| c.view()));
+        node["last_error"] = json!(probe.last_error.map(|c| c.view()));
     }
     Ok(Json(
         json!({"config":revision(&s),"nodes":nodes,"models":models,"data_port":s.data_port,

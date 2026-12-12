@@ -155,6 +155,10 @@ def access(data, admin, op, a, b):
     assert [k["id"] for k in view["keys"]] == [key["key_id"]]
     assert view["models"][0]["aliases"] == [ALIAS] and view["requests"] == []
     assert all(n.pop("probe_age") is not None for n in view["nodes"])
+    for node in view["nodes"]:
+        check = node.pop("check")
+        assert check["result"] == "HTTP 200" and check["ms"] >= 0
+        assert node.pop("last_error") is None
     assert view["nodes"] == call(admin, ADMIN + "/deployments", op)
     assert all(x not in json.dumps(view) for x in (op, token, "verifier", "secret", "base_url"))
     call(data, ADMIN + "/status", op, status=404)

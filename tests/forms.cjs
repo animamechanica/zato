@@ -324,6 +324,7 @@ async function run(page) {
   await shot('gufo');
   await nav('nodes');
   await page.locator('tbody .more').first().click();
+  assert.match(await page.innerText('#detail'),/HTTP 200/);
   await page.click('#detail summary');
   await page.locator('#detail summary').click();
   await page.click('#detail a[href="#analytics"]');
