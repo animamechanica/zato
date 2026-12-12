@@ -127,9 +127,21 @@ async fn local_operator_and_scoped_data_keys() {
     assert!(store.authenticate(valid.clone()).await.is_ok());
     fs::rename(&path, root.join("offline")).unwrap();
     assert!(matches!(
-        store.authenticate(valid).await,
+        store.authenticate(valid.clone()).await,
         Err(Error::Unavailable)
     ));
     assert!(!path.exists(), "never recreate missing DB");
+    #[cfg(unix)]
+    {
+        fs::copy(root.join("offline"), &path).unwrap();
+        for _ in 0..5 {
+            assert!(matches!(
+                store.authenticate(valid.clone()).await,
+                Err(Error::Unavailable)
+            ));
+        }
+        assert_eq!(store.operator_key(true), Err(Error::Unavailable));
+    }
+    drop(store);
     fs::remove_dir_all(root).unwrap();
 }

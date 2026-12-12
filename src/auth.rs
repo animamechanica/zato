@@ -51,6 +51,12 @@ pub struct Store {
     master: Arc<str>,
     // Bound SQLite workers even when clients disconnect during a write.
     workers: Arc<Semaphore>,
+    // Keep handles, never identities or authorization results. Only reuse a
+    // handle where the backing file can be identified across path changes.
+    #[cfg(unix)]
+    readers: Arc<std::sync::Mutex<Vec<Connection>>>,
+    #[cfg(unix)]
+    file: Arc<std::sync::OnceLock<(u64, u64)>>,
 }
 
 #[derive(PartialEq)]
@@ -102,6 +108,10 @@ impl Store {
             path,
             master: master.into(),
             workers: Arc::new(Semaphore::new(4)),
+            #[cfg(unix)]
+            readers: Default::default(),
+            #[cfg(unix)]
+            file: Default::default(),
         })
     }
 
@@ -110,6 +120,10 @@ impl Store {
     }
 
     fn open(&self, create: bool) -> Result<Connection> {
+        #[cfg(unix)]
+        if !create {
+            self.check_file()?;
+        }
         let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         if create {
             flags |= OpenFlags::SQLITE_OPEN_CREATE;
@@ -118,16 +132,32 @@ impl Store {
         db.busy_timeout(Duration::from_millis(300))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
         if !create {
-            let check: Vec<u8> = db.query_row(
-                "SELECT master_check FROM operator WHERE singleton=1",
-                [],
-                |r| r.get(0),
-            )?;
-            if !bool::from(check.ct_eq(&self.mac("zato/master/v1"))) {
-                return Err(Error::Unavailable);
-            }
+            self.check_master(&db)?;
         }
         Ok(db)
+    }
+
+    fn check_master(&self, db: &Connection) -> Result<()> {
+        let check: Vec<u8> = db.query_row(
+            "SELECT master_check FROM operator WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )?;
+        if !bool::from(check.ct_eq(&self.mac("zato/master/v1"))) {
+            return Err(Error::Unavailable);
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn check_file(&self) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = self.path.metadata().map_err(|_| Error::Unavailable)?;
+        let file = (meta.dev(), meta.ino());
+        if self.file.get_or_init(|| file) != &file {
+            return Err(Error::Unavailable);
+        }
+        Ok(())
     }
 
     // Only the local CLI can bootstrap or rotate the operator.
@@ -276,6 +306,21 @@ impl Store {
             .map_err(|_| Error::Unavailable)?;
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
+            #[cfg(unix)]
+            if !write {
+                store.check_file()?;
+                let cached = store.readers.lock().unwrap().pop();
+                let mut reader = match cached {
+                    Some(db) => db,
+                    None => store.open(false)?,
+                };
+                let tx = reader.transaction()?;
+                store.check_master(&tx)?;
+                let result = action(&tx, &store);
+                tx.commit()?;
+                store.readers.lock().unwrap().push(reader);
+                return result;
+            }
             let mut db = store.open(false)?;
             let behavior = if write {
                 TransactionBehavior::Immediate
