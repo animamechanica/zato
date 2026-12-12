@@ -6,7 +6,7 @@ compatibility is implemented here. Tests deliberately use synthetic offerings.
 Python 3.11+. Run tests from vault root: python -m unittest discover -s tests -v
 """
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 
@@ -34,6 +34,7 @@ class Request:
     allow_fallbacks: bool = False
     require_parameters: bool = True
     private_only: bool = False
+    values: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,19 @@ class Candidate:
     capacity_group: str
 
 
+def supports_values(offer: Mapping[str, Any], request: Request) -> bool:
+    for name, domain in offer.get('domains', {}).items():
+        if name not in request.parameters:
+            continue
+        value = request.values.get(name)
+        if isinstance(domain, list):
+            if value not in domain:
+                return False
+        elif type(value) is not int or not domain['min'] <= value <= domain['max']:
+            return False
+    return True
+
+
 def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
            allow_fixture: bool = False,
            inflight: Mapping[str, int] | None = None) -> tuple[Candidate, ...]:
@@ -69,6 +83,8 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
         raise RouteError('fixture_registry_forbidden')
     if not request.require_parameters:
         raise RouteError('parameter_dropping_forbidden')
+    if not request.values.keys() <= request.parameters:
+        raise RouteError('undeclared_parameter_value')
     if request.input_bytes < 0:
         raise RouteError('invalid_input_size')
     for values in (request.only, request.ignore, request.order):
@@ -108,6 +124,11 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
         raise RouteError('invalid_provider_selection')
 
     counts = inflight or {}
+    groups = {}
+    for d in registry['deployments']:
+        group = d['capacity_group']
+        groups[group] = groups.get(group, 0) + sum(
+            counts.get(o['id'], 0) for o in d['offerings'])
     candidates: list[Candidate] = []
     rejected: list[str] = []
     private_only = policy.private_only or request.private_only
@@ -139,12 +160,16 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
                 reason = 'profile'
             elif not request.parameters <= set(offer['parameters']):
                 reason = 'parameters'
+            elif not supports_values(offer, request):
+                reason = 'parameter_value'
             elif not request.features <= set(offer['features']):
                 reason = 'features'
             elif offer['output_fingerprint'] != expected_fingerprint:
                 reason = 'fingerprint'
             elif request.input_bytes > offer['limits']['max_input_bytes']:
                 reason = 'input_size'
+            elif groups[deployment['capacity_group']] >= registry['capacity_groups'][deployment['capacity_group']]:
+                reason = 'group_capacity'
             elif counts.get(offer['id'], 0) >= offer['limits']['max_inflight']:
                 reason = 'capacity'
             if reason:

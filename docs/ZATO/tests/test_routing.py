@@ -43,6 +43,26 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(self.choose(replace(self.chat, model='demo/chat-small@r1-q4')),
                          self.choose())
 
+    def test_range_requires_declared_typed_value(self):
+        chat = replace(self.chat, parameters=self.chat.parameters | {'max_tokens'})
+        for value in (1, 4096):
+            self.assertTrue(self.choose(replace(chat, values={'max_tokens': value})))
+        for value in (0, 4097, True, None, '8'):
+            self.err('no_eligible_offering', replace(chat, values={'max_tokens': value}))
+        self.err('undeclared_parameter_value', replace(self.chat, values={'unknown': 1}))
+
+    def test_enum_filters_before_provider_preference(self):
+        offer = self.deployment('home-ollama-01')['offerings'][0]
+        offer['domains']['tool_choice'] = ['auto']
+        req = replace(self.chat, parameters=self.chat.parameters | {'tool_choice'},
+                      values={'tool_choice': 'required'})
+        self.assertEqual(self.choose(req)[0].provider, 'private-lab')
+
+    def test_shared_group_counts_other_operations(self):
+        self.r['capacity_groups']['home-shared'] = 1
+        self.assertEqual(self.choose(inflight={'home-ollama-01.responses': 1})[0].provider,
+                         'private-lab')
+
     def test_default_one_attempt(self):
         self.assertEqual(len(self.choose()), 1)
 
