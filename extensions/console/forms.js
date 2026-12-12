@@ -27,7 +27,7 @@ $('login').onsubmit=async e=>{
   const submit=e.target.querySelector('[type=submit]');
   if(submit.disabled)return;
   const key=secretFrom($('token').value);
-  if(!/^op_[a-f0-9]{32}\.[a-f0-9]{64}$/.test(key)){
+  if(!operatorPattern.test(key)){
     loginError('Нужен ключ оператора с префиксом op_.');
     $('token').focus();
     return;
@@ -47,7 +47,7 @@ async function readKey(file) {
   try {
     if(file.size>4096)throw new Error();
     const key=secretFrom(await file.text());
-    if(!/^op_[a-f0-9]{32}\.[a-f0-9]{64}$/.test(key))throw new Error();
+    if(!operatorPattern.test(key))throw new Error();
     if($('login').hidden)return;
     $('token').value=key;
     $('login').requestSubmit();
@@ -159,7 +159,6 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
       await result;
     } catch(error) {
       if(!edit.isConnected)return;
-      if(error.message==='401')return logout('Ключ оператора недействителен.');
       if(error.message==='409')return feedback('Изменилось пространство векторов. Используйте новое имя модели и псевдоним.');
       if(error.message==='412')return complete('Конфигурация изменилась. Проверьте её заново.');
       feedback(({400:'Проверьте значения полей и доступные модели.',404:'Объект больше недоступен. Обновите список.'})[error.message]||

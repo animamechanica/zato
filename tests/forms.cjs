@@ -14,6 +14,22 @@ async function run(page) {
   });
   const click=id=>page.locator('#'+id).click();
   const shown=selector=>page.locator(selector).first().waitFor();
+  const invalid='op_'+'0'.repeat(32)+'.'+'1'.repeat(64);
+  const storage=async signedIn=>{
+    // Keep credentials out of assertion diagnostics, even on failure.
+    const correct=await page.evaluate(expected=>
+      localStorage.length===0 && sessionStorage.length===(expected?1:0) &&
+      sessionStorage.getItem('zato.operator')===expected,signedIn?op:null);
+    assert(correct,signedIn?'expected only the operator in session storage':'expected empty storage');
+  };
+  const restore=async()=>{
+    await shown('#workspace');
+    await storage(true);
+    await page.reload();
+    await shown('#workspace');
+    await storage(true);
+    assert(!await page.inputValue('#token'));
+  };
   const shot=async name=>{
     await page.evaluate(()=>document.fonts.ready);
     const overflow=await page.evaluate(()=>{
@@ -55,13 +71,14 @@ async function run(page) {
   await shot('signin');
   const fonts=await page.evaluate(()=>[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family));
   assert(fonts.includes('Manrope')&&fonts.includes('Nunito'));
-  await page.fill('#token','op_'+'0'.repeat(32)+'.'+'1'.repeat(64));
+  await page.fill('#token',invalid);
   await page.click('#login .primary');
   await shown('#loginError');
   assert(!await page.locator('#workspace').isVisible());
+  await storage(false);
   await page.setInputFiles('#operatorFile',{name:'operator.key',mimeType:'application/json',
     buffer:Buffer.from(JSON.stringify({secret:op}))});
-  await shown('#workspace');
+  await restore();
   assert.equal(await page.innerText('#environment'),'Admin API');
   await shot('home');
   await click('action');
@@ -77,7 +94,8 @@ async function run(page) {
   await page.check('[name=models]');
   await click('submit');
   await shown('#secret');
-  assert.match(await page.inputValue('#secret'),/^zk_/);
+  assert((await page.inputValue('#secret')).startsWith('zk_'));
+  await storage(true);
   const download=page.waitForEvent('download');
   await click('saveKey');
   const file=await download;
@@ -100,6 +118,7 @@ async function run(page) {
   await click('toChat');
   await page.setInputFiles('#dataFile',await file.path());
   await page.waitForFunction(()=>document.getElementById('dataKey').value.startsWith('zk_'));
+  await storage(true);
   await page.keyboard.press('Escape');
   await nav('keys');
   await page.locator('tbody .more').first().click();
@@ -243,18 +262,27 @@ async function run(page) {
   await page.fill('#reason','Тест внешней обработки');
   await click('submit');
   await shown('#view .empty');
+  await storage(true);
   await click('logout');
   await shown('#login');
-  assert.equal(await page.inputValue('#token'),'');
+  assert(!await page.inputValue('#token'));
   assert.equal(await page.locator('#detail textarea').count(),0);
-  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  await storage(false);
   await page.reload();
   await shown('#login');
   await page.fill('#token',op);
   await page.click('#login .primary');
-  await shown('#workspace');
+  await restore();
+  await page.evaluate(stale=>sessionStorage.setItem('zato.operator',stale),invalid);
+  const unauthorized=page.waitForResponse(r=>r.url()===admin+'/admin/v1/console' && r.status()===401);
+  await page.reload();
+  await unauthorized;
+  await shown('#loginError');
+  await storage(false);
+  assert(!await page.locator('#workspace').isVisible());
+  assert(!await page.inputValue('#token'));
   assert.deepEqual(errors,[]);
-  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, logout');
+  console.log('PASS /ui, fonts, sign-in, scope, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, session restore, logout, stale 401');
 }
 
 (async()=>{
@@ -262,4 +290,7 @@ async function run(page) {
   try {
     await run(await browser.newPage({viewport:{width:1366,height:800}}));
   } finally {await browser.close()}
-})().catch(err=>{console.error(err.message);process.exitCode=1});
+})().catch(err=>{
+  console.error(err.message.replace(/(?:op|zk)_[0-9a-f]{32}\.[0-9a-f]{64}/gi,'[redacted]'));
+  process.exitCode=1;
+});

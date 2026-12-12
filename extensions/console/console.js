@@ -27,7 +27,17 @@ const isChat = offer => offer.operation==='llm.chat';
 const chatModels = () => snapshot.models.filter(m=>m.offers.some(isChat));
 const chatKeys = () => snapshot.keys.filter(k=>k.policy.operations.includes('llm.chat'));
 const keyCount = () => snapshot.keys.length+(snapshot.more_keys?'+':'');
-let snapshot, token='', refreshing=false, page='overview', generation=0, planSequence=0;
+const operatorSession='zato.operator';
+const operatorPattern=/^op_[a-f0-9]{32}\.[a-f0-9]{64}$/;
+function readSession() {
+  try {
+    const key=sessionStorage.getItem(operatorSession);
+    if(operatorPattern.test(key))return key;
+    if(key!==null)sessionStorage.removeItem(operatorSession);
+  }catch{} // Storage may be disabled. Manual sign-in still works.
+  return '';
+}
+let snapshot, token=readSession(), refreshing=false, page='overview', generation=0, planSequence=0;
 let query='', filter='', selectedModel='', selectedKey='', lastLimit;
 
 const utilities=document.querySelector('.utilities');
@@ -39,6 +49,7 @@ function placeTools() {
 compact.addEventListener('change',placeTools);
 
 async function api(url, body, revision) {
+  const sentToken=token;
   const headers={'X-Zato-Console':'1'};
   if(revision!==undefined) headers['If-Match']='"'+revision+'"';
   if(token) headers.Authorization='Bearer '+token;
@@ -46,6 +57,7 @@ async function api(url, body, revision) {
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
     signal:AbortSignal.timeout(6000), redirect:'error'});
+  if(response.status===401 && token===sentToken)logout(token?'Ключ оператора недействителен.':'');
   if(!response.ok) throw new Error(String(response.status));
   return response.json();
 }
@@ -59,6 +71,10 @@ function notice(message='') {
   $('error').hidden=!message;
 }
 function logout(message='') {
+  try {sessionStorage.removeItem(operatorSession)}catch{}
+  showLogin(message);
+}
+function showLogin(message) {
   token=''; snapshot=null; generation++;
   document.body.classList.add('locked');
   placeTools();
@@ -87,6 +103,9 @@ async function refresh(force=false) {
   try {
     const next=await api(admin+'console');
     if(version!==generation) return;
+    if(!snapshot&&token&&!next.stand){
+      try {sessionStorage.setItem(operatorSession,token)}catch{}
+    }
     const changed=!snapshot||JSON.stringify(next)!==JSON.stringify(snapshot);
     snapshot=next;
     document.body.classList.remove('locked');
@@ -103,8 +122,7 @@ async function refresh(force=false) {
     if(force||changed) render();
   } catch(e) {
     if(version!==generation) return;
-    if(e.message==='401') return logout(token?'Ключ оператора недействителен.':'');
-    if(!snapshot)return logout('Шлюз не отвечает. Повторите вход.');
+    if(!snapshot)return showLogin('Шлюз не отвечает. Обновите страницу для повторного входа.');
     connection('Нет связи','bad');
     $('test').disabled=true;
     notice('Не удалось обновить данные шлюза. Повторите подключение.');
@@ -351,7 +369,6 @@ function testRoute() {
     } catch(e) {
       if(sequence!==planSequence)return;
       plan.textContent=e.message==='404'?'Модель или ключ недоступны.':'Не удалось проверить маршрут.';
-      if(e.message==='401')logout('Ключ оператора недействителен.');
     }
   }
   for(const control of controls)control.oninput=preview;
