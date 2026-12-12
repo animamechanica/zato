@@ -2,6 +2,7 @@
 //! Callers never hold a connection during network I/O. There is no positive
 //! credential cache: an unavailable store fails closed immediately.
 mod backup;
+pub mod jobs;
 mod spaces;
 
 use crate::{hex, registry::Bundle, selection::Policy};
@@ -30,6 +31,8 @@ pub enum Error {
     Unavailable,
     AlreadyInitialized,
     StaleSidecars,
+    JobHidden,
+    JobConflict,
 }
 type Result<T> = std::result::Result<T, Error>;
 impl From<rusqlite::Error> for Error {
@@ -48,6 +51,8 @@ impl std::fmt::Display for Error {
             Self::Unavailable => "control store unavailable or master key mismatch",
             Self::AlreadyInitialized => "operator already exists",
             Self::StaleSidecars => "choose a new path without existing history or journals",
+            Self::JobHidden => "job not found",
+            Self::JobConflict => "conflicting job binding",
         })
     }
 }
@@ -361,6 +366,7 @@ impl Store {
         let mut db = self.open(false)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         spaces::check(&tx, bundle)?;
+        tx.execute_batch(include_str!("../migrations/002-jobs.sql"))?;
         let previous = tx
             .query_row(
                 "SELECT activation FROM active_config JOIN config_revisions
@@ -370,6 +376,7 @@ impl Store {
             )
             .optional()?;
         if let Some(revision) = previous {
+            tx.commit()?;
             return Ok(revision);
         }
         if tx.query_row("SELECT count(*) FROM active_config", [], |row| {
@@ -635,13 +642,13 @@ impl Store {
         .await
     }
 
+    fn identity(&self, db: &Connection, token: &str) -> Result<Identity> {
+        let (id, _) = token.split_once('.').ok_or(Error::Denied)?;
+        lookup(db, id, Some(self.mac(token)))
+    }
+
     pub async fn authenticate(&self, token: String) -> Result<Identity> {
-        self.run(false, move |db, s| {
-            let (id, _) = token.split_once('.').ok_or(Error::Denied)?;
-            let identity = lookup(db, id, Some(s.mac(&token)))?;
-            Ok(identity)
-        })
-        .await
+        self.run(false, move |db, s| s.identity(db, &token)).await
     }
 
     pub async fn preview_as(&self, operator: String, id: String) -> Result<Identity> {
