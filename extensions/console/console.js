@@ -222,7 +222,7 @@ function table(section,limit) {
     return '<tr data-section="'+section+'" data-index="'+i+'">'+row+
       '<td><div class="rowActions">'+edit+'<button class="more" aria-label="Подробнее · '+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
   }).join('');
-  return '<div class="sheet"><table><thead><tr>'+header+'<th aria-label="Подробности"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
+  return '<div class="sheet registryTable"><table><thead><tr>'+header+'<th aria-label="Подробности"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 function options(items,selected) {

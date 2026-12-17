@@ -81,6 +81,21 @@ async function run(page) {
   await restore();
   assert.equal(await page.innerText('#environment'),'Admin API');
   await shot('home');
+  for(const width of [1366,390]){
+    await page.setViewportSize({width,height:844});
+    const row=page.locator('tr[data-section=nodes]').first();
+    await row.hover();
+    const edges=await row.evaluate(tr=>{
+      const card=tr.closest('.registry')||tr.closest('.sheet');
+      const box=card.getBoundingClientRect(),r=tr.getBoundingClientRect();
+      return [r.left-box.left-card.clientLeft,box.left+card.clientLeft+card.clientWidth-r.right]
+        .map(n=>Math.round(Math.abs(n)));
+    });
+    assert.deepEqual(edges,[0,0]);
+    await row.locator('.more').focus();
+    await shot('row-focus-'+width);
+  }
+  await page.setViewportSize({width:1366,height:800});
   await nav('analytics');
   await shown('#requestCount');
   assert.equal(await page.innerText('#requestCount'),'0');

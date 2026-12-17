@@ -96,9 +96,13 @@ main {min-width:0;position:relative;padding:22px 24px 44px}
 .stat strong {display:block;margin-top:7px;font:850 36px/1.1 var(--font-display);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 .stat small {margin-left:4px;font-size:20px;font-weight:650;letter-spacing:0;color:var(--muted-foreground)}
 .registry,.sheet,.kit-card {background:var(--surface-1);border:2px solid var(--border-panel);border-radius:var(--radius-md);
-  padding:18px 20px 14px;min-width:0}
+  --gutter:20px;padding:18px var(--gutter) 14px;min-width:0}
 .registry {margin-top:20px}
 .registry .sheet {border:0;padding:0}
+.sheet.registryTable {padding-inline:0}
+.registry .registryTable {margin-inline:calc(-1 * var(--gutter));border-radius:0}
+.registryTable :is(th,td):first-child {padding-inline-start:var(--gutter)}
+.registryTable :is(th,td):last-child {padding-inline-end:var(--gutter)}
 .sheet {overflow:hidden;container-type:inline-size}
 .empty {text-align:center;padding:36px 14px}
 .empty svg {width:30px;height:30px;color:var(--muted-foreground)}
@@ -319,7 +323,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   .stat small {font-size:17px}
   .metric-label {font-size:13px;gap:6px;padding:2px 8px}
   .metric-label:before {width:8px;height:8px}
-  .sheet,.registry {padding:14px 12px 10px}
+  .sheet,.registry {--gutter:12px;padding:14px var(--gutter) 10px}
   .registry {margin-top:16px}
   .sectionHead {margin-bottom:10px;gap:6px}
   .sectionHead h2 {font-size:19px}
