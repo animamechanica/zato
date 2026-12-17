@@ -23,6 +23,7 @@ pub struct Pin {
     external_provider: Option<String>,
     tunnel_port: Option<u16>,
     unix_socket: Option<PathBuf>,
+    tailnet_interface: Option<String>,
 }
 
 pub struct Origins(Vec<Pin>);
@@ -210,6 +211,7 @@ impl Upstream {
         if !(tls || ip.is_loopback() || tailnet(ip)) {
             return Err(bad);
         }
+        let vpn = pin.and_then(|p| p.tailnet_interface.as_deref());
         if socket.is_some() {
             // The authority is a Host header only. Never resolve it or bind
             // a durable job owner to a synthetic TCP peer.
@@ -225,7 +227,9 @@ impl Upstream {
             {
                 return Err(bad);
             }
-        } else if !tls && (literal.is_none() || pin.is_some_and(|p| p.ca_file.is_some())) {
+        } else if !tls
+            && (literal.is_none() && vpn.is_none() || pin.is_some_and(|p| p.ca_file.is_some()))
+        {
             return Err(bad);
         }
         let mut client = Client::builder()
@@ -234,6 +238,28 @@ impl Upstream {
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(3))
             .read_timeout(Duration::from_secs(120));
+        // CGNAT space alone does not establish a trusted route. Bind every
+        // connection (including reconnects) to the operator's VPN interface.
+        if let Some(name) = vpn {
+            if tls
+                || external
+                || socket.is_some()
+                || !tailnet(ip)
+                || name.is_empty()
+                || name.len() > 15
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            {
+                return Err(bad);
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                client = client.interface(name);
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            return Err("tailnet interface binding unsupported on this platform");
+        }
         match socket {
             #[cfg(unix)]
             Some(path) => {
@@ -253,22 +279,23 @@ impl Upstream {
                 .tls_built_in_root_certs(false)
                 .add_root_certificate(root);
         }
+        let portable = external
+            || vpn.is_some()
+            || ip.is_loopback() && pin.is_some_and(|p| p.ca_file.is_some());
         let bearer = match (
             d.auth.mode.as_str(),
             pin.and_then(|p| p.bearer_file.as_ref()),
         ) {
             ("none", None) => None,
             ("file", Some(path))
-                if tls
+                if (tls || vpn.is_some())
                     && d.auth
                         .reference
                         .as_deref()
                         .and_then(|s| s.strip_prefix("file:"))
                         .is_some_and(|id| {
                             path.to_str() == Some(id)
-                                // A loopback TLS app with an operator-pinned CA
-                                // can use the same portable file reference.
-                                || (external || ip.is_loopback() && pin.is_some_and(|p| p.ca_file.is_some()))
+                                || portable
                                     && id.strip_prefix("/run/secrets/").is_some_and(|name| {
                                         path.file_name().and_then(|n| n.to_str()) == Some(name)
                                     })
@@ -290,7 +317,11 @@ impl Upstream {
                 value.set_sensitive(true);
                 Some(value)
             }
-            _ => return Err("upstream credential requires matching HTTPS pin"),
+            _ => {
+                return Err(
+                    "upstream credential requires matching HTTPS or interface-bound tailnet pin",
+                );
+            }
         };
         Ok(Self {
             client: client
@@ -335,6 +366,45 @@ impl Upstream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn http_bearer_requires_interface_and_exact_tailnet_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("audio");
+        fs::write(&file, "test-only").unwrap();
+        let origin = "http://audio.example";
+        let d: Deployment = serde_json::from_value(serde_json::json!({
+            "id":"audio","provider":"private","app":"speech","base_url":origin,
+            "auth":{"mode":"file","ref":"file:/run/secrets/audio"},
+            "enabled":true,"capacity_group":"audio","offerings":[]
+        }))
+        .unwrap();
+        let mut pin: Pin = serde_json::from_value(serde_json::json!({
+            "deployment":"audio","origin":origin,"ip":"100.96.42.126","bearer_file":file,
+            "tailnet_interface":"tailscale0"
+        }))
+        .unwrap();
+        let allowed = |p: &Pin| Upstream::new(&d, Some(p)).is_ok();
+        assert!(allowed(&pin));
+        for ip in ["127.0.0.1", "192.168.0.1", "100.128.0.1"] {
+            pin.ip = ip.parse().unwrap();
+            assert!(!allowed(&pin));
+        }
+        pin.ip = "100.96.42.126".parse().unwrap();
+        for name in [None, Some(""), Some("vpn\0bad")] {
+            pin.tailnet_interface = name.map(str::to_owned);
+            assert!(!allowed(&pin));
+        }
+        pin.tailnet_interface = Some("utun4".into());
+        pin.origin.push_str(":81");
+        assert!(!allowed(&pin));
+        pin.origin = origin.into();
+        let other = dir.path().join("other");
+        fs::write(&other, "test-only").unwrap();
+        pin.bearer_file = Some(other);
+        assert!(!allowed(&pin));
+    }
+
     #[test]
     fn address_classes() {
         assert!(public_v4("91.210.169.63".parse().unwrap()));
