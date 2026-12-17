@@ -81,7 +81,11 @@ pub struct Responses {
     previous_response_id: Option<serde::de::IgnoredAny>,
 }
 
-pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+pub async fn parse(
+    req: Request,
+    q: &mut selection::Request,
+    cap: Option<u32>,
+) -> Result<Payload, Fault> {
     q.parameters.insert("input".into());
     let payload = if q.operation == EMBED {
         let (mut e, n) = read_json::<Embeddings>(req, MAX_JSON).await?;
@@ -108,6 +112,7 @@ pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, 
         Payload::Embeddings(e)
     } else {
         let (mut r, n) = read_json::<Responses>(req, MAX_JSON).await?;
+        crate::http::capped(&mut r.max_output_tokens, cap)?;
         if r.store || r.previous_response_id.is_some() {
             return Err(Fault(400, "stateless_only"));
         }

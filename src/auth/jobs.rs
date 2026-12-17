@@ -150,6 +150,18 @@ impl Store {
         request: JobRequest,
         owner: Owner,
     ) -> Result<(Job, bool)> {
+        self.job_begin_limited(token, revision, request, owner, None)
+            .await
+    }
+
+    pub async fn job_begin_limited(
+        &self,
+        token: String,
+        revision: i64,
+        request: JobRequest,
+        owner: Owner,
+        limit: Option<u32>,
+    ) -> Result<(Job, bool)> {
         self.run(true, move |db, store| {
             let identity = store.identity(db, &token)?;
             let request = request.scoped(&identity.tenant_id);
@@ -174,6 +186,12 @@ impl Store {
             {
                 return Err(Error::Invalid);
             }
+            let stamp=now()?;
+            if let Some(max)=limit {
+                let used:i64=db.query_row("SELECT count(*) FROM jobs WHERE tenant_id=?1 AND operation=?2 AND created_at>=?3",
+                    params![identity.tenant_id,owner.operation,stamp-stamp%86400],|row|row.get(0))?;
+                if used>=i64::from(max){return Err(Error::JobLimit)}
+            }
             let id = format!("job_{}", uuid::Uuid::new_v4().simple());
             db.execute(
                 "INSERT INTO jobs(id,tenant_id,key_digest,request_digest,provider,deployment,
@@ -191,7 +209,7 @@ impl Store {
                     owner.profile,
                     owner.signature,
                     owner.private,
-                    now()?
+                    stamp
                 ],
             )?;
             Ok((
@@ -297,6 +315,35 @@ mod tests {
             .await
             .unwrap();
         key["secret"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn daily_credit_survives_unknown_result_and_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, op, rev) = fixture(dir.path());
+        let a = grant(&db, &op, "blue", json!({})).await;
+        let b = grant(&db, &op, "blue", json!({})).await;
+        let x = db.job_request(ROUTE, KEY, &json!({"prompt":PROMPT}));
+        let y = db.job_request(ROUTE, "different-key", &json!({"prompt":PROMPT}));
+        let (one, two) = tokio::join!(
+            db.job_begin_limited(a, rev, x, owner(), Some(1)),
+            db.job_begin_limited(b.clone(), rev, y, owner(), Some(1))
+        );
+        let (won, lost, request) = if one.is_ok() {
+            (one, two, x)
+        } else {
+            (two, one, y)
+        };
+        assert!(matches!(lost, Err(Error::JobLimit)));
+        let (job, first) = won.unwrap();
+        assert!(first);
+        drop(db);
+        let db = store(&dir.path().join("control.db"));
+        let replay = db
+            .job_begin_limited(b, rev, request, owner(), Some(1))
+            .await
+            .unwrap();
+        assert_eq!(replay, (job, false));
     }
 
     #[tokio::test]

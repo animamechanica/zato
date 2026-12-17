@@ -125,6 +125,8 @@ pub fn supported(b: &Binding) -> bool {
 pub fn router(s: crate::server::Runtime, origin: String) -> Router {
     Router::new()
         .route("/v1/models", get(models))
+        .route("/api/v1/catalog", get(models))
+        .route("/api/v1/receipts/{id}", get(receipt))
         .route("/api/v1/music/generations", post(inference))
         .route("/v1/images/generations", post(inference))
         .route("/api/v1/jobs/{id}", get(crate::resources::resource))
@@ -166,7 +168,7 @@ async fn console_origin(
     h.insert("access-control-allow-methods", "GET, POST".parse().unwrap());
     h.insert(
         "access-control-allow-headers",
-        "Authorization, Content-Type, Idempotency-Key, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
+        "Authorization, Content-Type, Idempotency-Key, X-Zato-Task, X-Zato-Conversation, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
             .parse()
             .unwrap(),
     );
@@ -190,7 +192,18 @@ impl IntoResponse for Fault {
     fn into_response(self) -> Response {
         (
             StatusCode::from_u16(self.0).unwrap(),
-            Json(json!({"error":{"code":self.1,"message":self.1}})),
+            Json(json!({"error":{"code":self.1,"message":match self.1 {
+                "invalid_key"=>"Проверьте ключ и срок его действия.",
+                "tenant_limit"=>"Заняты все места клиента. Завершите запрос или подождите.",
+                "key_limit"=>"Заняты все места ключа. Завершите запрос или подождите.",
+                "music_daily_limit"=>"Исчерпаны запуски музыки до 00:00 UTC.",
+                "output_limit"=>"Уменьшите max_tokens или max_output_tokens до предела из /api/v1/catalog.",
+                "outside_hours"=>"Вне часов доступа. Проверьте расписание в /api/v1/catalog.",
+                "operation_forbidden"=>"Операция недоступна с этим ключом.",
+                "model_not_found"=>"Выберите модель из /api/v1/catalog.",
+                "stream_unsupported"=>"Для этого маршрута отключите stream.",
+                _=>self.1
+            }}})),
         )
             .into_response()
     }
@@ -200,6 +213,7 @@ impl From<auth::Error> for Fault {
         match e {
             auth::Error::Denied => Fault(401, "invalid_key"),
             auth::Error::JobHidden => Fault(404, "job_not_found"),
+            auth::Error::JobLimit => Fault(429, "music_daily_limit"),
             auth::Error::JobConflict => Fault(409, "idempotency_conflict"),
             auth::Error::UnknownKey => Fault(404, "key_not_found"),
             auth::Error::Unavailable => Fault(503, "control_unavailable"),
@@ -287,9 +301,28 @@ pub async fn read_json<T: DeserializeOwned>(req: Request, max: usize) -> Result<
     ))
 }
 
-async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
+async fn receipt(
+    State(s): State<Shared>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    h: HeaderMap,
+) -> Response {
+    let result=async{
+        let user=s.store.authenticate(bearer(&h)?).await?;
+        let row=s.recent.snapshot().into_iter().find(|r| r["key_id"]==user.key_id && r["id"]==id).ok_or(Fault(404,"receipt_unavailable"))?;
+        Ok(Json(json!({"id":row["id"],"at":row["at"],"model":row["model"],"outcome":row["outcome"],"revision":row["revision"]})).into_response())
+    }.await;
+    reply(Uuid::new_v4(), result)
+}
+
+async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> Response {
     let result = async {
-        let p = s.store.authenticate(bearer(&h)?).await?.policy;
+        let identity=s.store.authenticate(bearer(&h)?).await?;
+        let p=&identity.policy;
+        let detailed=uri.path()=="/api/v1/catalog";
+        let mut offers=Vec::new();
+        let at=crate::sharing::now();
+        let limits=s.sharing.tenants.get(&identity.tenant_id);
+        let obs=detailed.then(||s.snapshot());
         let r = &s.bundle.registry;
         let mut visible = BTreeMap::new();
         // Catalog membership is independent of transient load and health.
@@ -305,6 +338,15 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
                         && p.models.contains(&o.model)
                         && p.operations.contains(&o.operation)
                     {
+                        if let Some(obs)=&obs {
+                            let next=s.sharing.next(&d.id,at);
+                            offers.push(json!({"model":o.model,"operation":o.operation,"profile":o.profile,
+                              "provider":d.provider,"private":private,"parameters":o.parameters,"domains":o.domains,
+                              "features":o.features,"max_input_bytes":o.limits.max_input_bytes,
+                              "ready":obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
+                              "probe_age":s.probe(&d.id).and_then(|v|v.age()),"next_open":next,
+                              "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)}));
+                        }
                         visible
                             .entry(&o.model)
                             .or_insert_with(BTreeSet::new)
@@ -312,6 +354,13 @@ async fn models(State(s): State<Shared>, h: HeaderMap) -> Response {
                     }
                 }
             }
+        }
+        if detailed {
+            let aliases:BTreeMap<_,_>=r.aliases.iter().filter(|(_,m)|visible.contains_key(m)).collect();
+            return Ok(Json(json!({"revision":s.revision,"expires_at":identity.expires_at,"aliases":aliases,
+                "offers":offers,"key_parallel":p.max_inflight,"private_only":p.private_only,"fallback":p.allow_fallbacks,
+                "tenant_parallel":limits.and_then(|l|l.parallel),"output_limit":limits.and_then(|l|l.output),
+                "music_per_day":limits.and_then(|l|l.music_per_day)})).into_response())
         }
         let aliases = r
             .aliases
@@ -408,7 +457,11 @@ impl Message {
 
 pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request, Fault> {
     if h.keys().any(|k| match k.as_str() {
-        "x-zato-provider" | "x-zato-deployment" | "x-zato-policy" => false,
+        "x-zato-task"
+        | "x-zato-conversation"
+        | "x-zato-provider"
+        | "x-zato-deployment"
+        | "x-zato-policy" => false,
         "x-zato-output-fingerprint" => !embedding(&route.operation) && route.operation != DECISION,
         "x-zato-model" => route.request != "multipart",
         name => name.starts_with("x-zato-"),
@@ -479,6 +532,15 @@ impl Chat {
     }
 }
 
+pub fn capped(value: &mut Option<u32>, cap: Option<u32>) -> Result<(), Fault> {
+    if let Some(max) = cap
+        && *value.get_or_insert(max) > max
+    {
+        return Err(Fault(400, "output_limit"));
+    }
+    Ok(())
+}
+
 async fn inference(
     State(s): State<Shared>,
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
@@ -507,6 +569,22 @@ async fn inference(
             .client(peer, req.headers())
             .ok_or(Fault(400, "invalid_forwarded_for"))?;
         let mut q = requirements(req.headers(), route)?;
+        let cap = s
+            .sharing
+            .tenants
+            .get(&identity.tenant_id)
+            .and_then(|l| l.output);
+        for name in ["x-zato-task", "x-zato-conversation"] {
+            if let Some(value) = single(req.headers(), name)? {
+                let id = Uuid::parse_str(value).map_err(|_| INVALID)?;
+                if name == "x-zato-task" {
+                    trace.task(id)
+                } else if s.sharing.affinity && matches!(route.operation.as_str(), CHAT | RESPONSES)
+                {
+                    q.affinity = Some(format!("{}:{id}", identity.tenant_id));
+                }
+            }
+        }
         if route.response == "websocket" {
             let switch =
                 crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
@@ -521,6 +599,7 @@ async fn inference(
         let mut payload = if route.operation == CHAT {
             let (mut chat, n) = read_json::<Chat>(req, 1024 * 1024).await?;
             q.input_bytes = n as i64;
+            capped(&mut chat.max_tokens, cap)?;
             chat.validate(&mut q)?;
             dispatch::Payload::Chat(chat)
         } else if route.operation == "image.generate" {
@@ -528,7 +607,7 @@ async fn inference(
         } else if route.operation == DECISION {
             crate::decisions::parse(req, &mut q).await?
         } else if matches!(route.operation.as_str(), EMBED | RESPONSES) {
-            crate::text::parse(req, &mut q).await?
+            crate::text::parse(req, &mut q, cap).await?
         } else {
             crate::upload::parse(req, &mut q).await?
         };

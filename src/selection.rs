@@ -16,7 +16,7 @@ pub struct Policy {
     pub max_inflight: usize,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Controls {
     pub only: Vec<String>,
@@ -26,8 +26,10 @@ pub struct Controls {
     pub require_parameters: Option<bool>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Clone)]
 pub struct Request {
+    #[serde(skip)]
+    pub affinity: Option<String>,
     pub model: String,
     pub operation: String,
     pub profile: String,
@@ -56,6 +58,7 @@ impl Request {
 
 #[derive(Default)]
 pub struct Observations {
+    pub reserved: HashSet<String>,
     pub groups: HashMap<String, usize>,
     pub nodes: HashMap<String, usize>,
     pub node_limits: HashMap<String, usize>,
@@ -237,6 +240,8 @@ pub fn select<'a>(
                 "privacy_chain"
             } else if !d.enabled || !o.approved {
                 "not_approved_or_enabled"
+            } else if state == Some("closed") {
+                "outside_hours"
             } else if state != Some("ready") {
                 "not_ready"
             } else if o.profile != q.profile {
@@ -258,10 +263,18 @@ pub fn select<'a>(
                 .get(&d.capacity_group)
                 .copied()
                 .unwrap_or(groups[&d.capacity_group])
-                >= r.capacity_groups
-                    .get(&d.capacity_group)
-                    .copied()
-                    .unwrap_or(0)
+                >= {
+                    let n = r
+                        .capacity_groups
+                        .get(&d.capacity_group)
+                        .copied()
+                        .unwrap_or(0);
+                    if n > 1 && obs.reserved.contains(&d.capacity_group) {
+                        n - 1
+                    } else {
+                        n
+                    }
+                }
             {
                 "group_capacity"
             } else if node_full {
@@ -289,6 +302,9 @@ pub fn select<'a>(
                 .position(|v| *v == d.provider)
                 .unwrap_or(c.order.len()),
             &d.provider,
+            q.affinity
+                .as_ref()
+                .map(|seed| hmac_sha256::Hash::hash(format!("{seed}:{}", d.id).as_bytes())),
             &d.id,
             &item.offer.id,
         )
@@ -305,6 +321,8 @@ pub fn select<'a>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preview {
+    pub offline: Option<String>,
+    pub busy_group: Option<String>,
     pub key_id: String,
     pub model: String,
     pub operation: String,

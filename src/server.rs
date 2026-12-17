@@ -18,7 +18,7 @@ use tokio::{net::TcpListener, sync::Semaphore};
 use zato::{
     auth::{Activation, Identity, Mutation, NodeSettings, Store},
     registry::Bundle,
-    selection::{self, Candidate, Observations, Policy, Request},
+    selection::{self, Candidate, Observations, Request},
     usage::Recent,
 };
 
@@ -44,6 +44,7 @@ pub struct Prepared {
 
 pub struct Server {
     pub bundle: Arc<Bundle>,
+    pub sharing: Arc<crate::sharing::Sharing>,
     pub store: Store,
     pub revision: i64,
     pub recent: Recent,
@@ -57,6 +58,8 @@ pub struct Server {
 #[derive(Default)]
 struct Live {
     revision: i64,
+    tenants: HashMap<String, usize>,
+    streams: HashMap<uuid::Uuid, (String, tokio::sync::watch::Sender<bool>)>,
     keys: HashMap<String, usize>,
     offers: HashMap<String, usize>,
     nodes: HashMap<String, usize>,
@@ -66,7 +69,7 @@ struct Live {
 }
 
 enum Scope {
-    Key(String),
+    Key(String, String),
     Offer(String, String, String),
 }
 pub struct Permit(Shared, Scope);
@@ -82,7 +85,10 @@ impl Drop for Permit {
     fn drop(&mut self) {
         let mut live = self.0.live.lock().unwrap();
         match &self.1 {
-            Scope::Key(id) => release(&mut live.keys, id),
+            Scope::Key(id, t) => {
+                release(&mut live.keys, id);
+                release(&mut live.tenants, t);
+            }
             Scope::Offer(id, node, group) => {
                 release(&mut live.offers, id);
                 release(&mut live.nodes, node);
@@ -103,6 +109,7 @@ impl Server {
             states.insert(id.clone(), "draining".into());
         }
         Observations {
+            reserved: Default::default(),
             states,
             inflight: live.offers.clone(),
             nodes: live.nodes.clone(),
@@ -116,6 +123,24 @@ impl Server {
         }
     }
 
+    pub fn streams(&self) -> Vec<serde_json::Value> {
+        self.live
+            .lock()
+            .unwrap()
+            .streams
+            .iter()
+            .map(|(id, (key, _))| json!({"id":id.to_string(),"key_id":key}))
+            .collect()
+    }
+    pub fn stop_streams(&self, key: &str) -> usize {
+        self.live
+            .lock()
+            .unwrap()
+            .streams
+            .values()
+            .filter(|(k, tx)| k == key && tx.send(true).is_ok())
+            .count()
+    }
     pub fn snapshot(&self) -> Observations {
         self.observations(&self.live.lock().unwrap())
     }
@@ -138,7 +163,9 @@ impl Server {
 
     pub fn ready(&self, id: &str) -> bool {
         let live = self.live.lock().unwrap();
-        self.revision == live.revision
+        let now = crate::sharing::now();
+        self.sharing.next(id, now) == Some(now)
+            && self.revision == live.revision
             && !self.activation.drained.iter().any(|d| d == id)
             && live.probes.get(id).is_some_and(|p| p.state() == "ready")
     }
@@ -154,32 +181,47 @@ impl Server {
 
     pub fn admit(self: &Shared, identity: &Identity) -> Result<Permit, Fault> {
         let mut live = self.live.lock().unwrap();
+        if let Some(max) = self
+            .sharing
+            .tenants
+            .get(&identity.tenant_id)
+            .and_then(|t| t.parallel)
+            && live
+                .tenants
+                .get(&identity.tenant_id)
+                .copied()
+                .unwrap_or_default()
+                >= max
+        {
+            return Err(Fault(429, "tenant_limit"));
+        }
         let count = live.keys.entry(identity.key_id.clone()).or_default();
         if *count >= identity.policy.max_inflight {
             return Err(Fault(429, "key_limit"));
         }
         *count += 1;
-        Ok(Permit(self.clone(), Scope::Key(identity.key_id.clone())))
+        *live.tenants.entry(identity.tenant_id.clone()).or_default() += 1;
+        Ok(Permit(
+            self.clone(),
+            Scope::Key(identity.key_id.clone(), identity.tenant_id.clone()),
+        ))
     }
 
     pub fn reserve<'a>(
         self: &'a Shared,
         q: &Request,
-        p: &Policy,
+        identity: &Identity,
         skip: Option<&str>,
     ) -> Result<(Candidate<'a>, Permit), Fault> {
         let mut live = self.live.lock().unwrap();
         if self.revision != live.revision {
             return Err(UNAVAILABLE);
         }
-        let plan = selection::select(
-            &self.bundle.registry,
-            q,
-            p,
-            &self.observations(&live),
-            false,
-        )
-        .map_err(http::policy_error)?;
+        let mut obs = self.observations(&live);
+        self.sharing
+            .apply(&mut obs, &identity.tenant_id, crate::sharing::now());
+        let plan = selection::select(&self.bundle.registry, q, &identity.policy, &obs, false)
+            .map_err(http::policy_error)?;
         let Some(target) = plan
             .candidates
             .into_iter()
@@ -191,12 +233,28 @@ impl Server {
             if plan.rejected.iter().any(|r| r.reason == "input_size") {
                 return Err(http::TOO_LARGE);
             }
+            if q.features.contains("sse") {
+                let mut plain = q.clone();
+                plain.features.remove("sse");
+                for key in ["stream", "stream_options"] {
+                    plain.parameters.remove(key);
+                    plain.values.remove(key);
+                }
+                if selection::select(&self.bundle.registry, &plain, &identity.policy, &obs, false)
+                    .is_ok_and(|plan| !plan.candidates.is_empty())
+                {
+                    return Err(Fault(400, "stream_unsupported"));
+                }
+            }
             if plan
                 .rejected
                 .iter()
                 .any(|r| matches!(r.reason, "parameters" | "parameter_value" | "features"))
             {
                 return Err(INVALID);
+            }
+            if plan.rejected.iter().any(|r| r.reason == "outside_hours") {
+                return Err(Fault(503, "outside_hours"));
             }
             return Err(UNAVAILABLE);
         };
@@ -270,6 +328,15 @@ async fn monitor_gufo(server: Weak<Server>, index: usize) {
 async fn monitor(server: Weak<Server>, index: usize) {
     while let Some(s) = server.upgrade() {
         let d = &s.bundle.registry.deployments[index];
+        let at = crate::sharing::now();
+        if s.sharing.next(&d.id, at) != Some(at) {
+            if s.live.lock().unwrap().revision != s.revision {
+                return;
+            }
+            drop(s);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
         let path = &s.bundle.apps[&d.app].management.health_path;
         let external = s
             .bundle
@@ -426,6 +493,7 @@ impl Runtime {
                 upstreams: next.upstreams,
                 revision,
                 activation,
+                sharing: old.sharing.clone(),
                 store: old.store.clone(),
                 live: old.live.clone(),
                 recent: old.recent.clone(),
@@ -502,6 +570,7 @@ pub async fn serve(
         None => Activation::default(),
     };
     let server = Arc::new(Server {
+        sharing: Arc::new(crate::sharing::Sharing::load().map_err(|e| e.to_string())?),
         revision,
         recent: Recent::with_history(zato::history::History::open(
             store.history_path(),
@@ -540,4 +609,26 @@ pub async fn serve(
         axum::serve(admin, admin::router(runtime))
     )?;
     Ok(())
+}
+
+pub struct StreamStop(Shared, uuid::Uuid, pub tokio::sync::watch::Receiver<bool>);
+impl Permit {
+    pub fn watch(&self, id: uuid::Uuid) -> StreamStop {
+        let Scope::Key(key, _) = &self.1 else {
+            unreachable!()
+        };
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        self.0
+            .live
+            .lock()
+            .unwrap()
+            .streams
+            .insert(id, (key.clone(), tx));
+        StreamStop(self.0.clone(), id, rx)
+    }
+}
+impl Drop for StreamStop {
+    fn drop(&mut self) {
+        self.0.live.lock().unwrap().streams.remove(&self.1);
+    }
 }

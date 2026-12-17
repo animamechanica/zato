@@ -193,7 +193,7 @@ pub async fn submit(
     if let Some(job) = s.store.job_replay(token.to_owned(), request).await? {
         return Ok(created(&job, false));
     }
-    let (target, _permit) = s.reserve(&q, &identity.policy, None)?;
+    let (target, _permit) = s.reserve(&q, identity, None)?;
     let d = target.deployment;
     let o = target.offer;
     let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
@@ -214,7 +214,16 @@ pub async fn submit(
     }
     let (job, new) = s
         .store
-        .job_begin(token.to_owned(), s.revision, request, owner(s, &target)?)
+        .job_begin_limited(
+            token.to_owned(),
+            s.revision,
+            request,
+            owner(s, &target)?,
+            s.sharing
+                .tenants
+                .get(&identity.tenant_id)
+                .and_then(|l| l.music_per_day),
+        )
         .await?;
     if !new {
         return Ok(created(&job, false));

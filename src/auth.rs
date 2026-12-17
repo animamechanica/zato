@@ -33,6 +33,7 @@ pub enum Error {
     StaleSidecars,
     JobHidden,
     JobConflict,
+    JobLimit,
 }
 type Result<T> = std::result::Result<T, Error>;
 impl From<rusqlite::Error> for Error {
@@ -52,6 +53,7 @@ impl std::fmt::Display for Error {
             Self::AlreadyInitialized => "operator already exists",
             Self::StaleSidecars => "choose a new path without existing history or journals",
             Self::JobHidden => "job not found",
+            Self::JobLimit => "daily music limit",
             Self::JobConflict => "conflicting job binding",
         })
     }
@@ -74,6 +76,7 @@ pub struct Store {
 
 #[derive(PartialEq)]
 pub struct Identity {
+    pub expires_at: Option<i64>,
     pub tenant_id: String,
     pub key_id: String,
     pub policy: Policy,
@@ -666,10 +669,10 @@ fn lookup(db: &Connection, id: &str, mac: Option<[u8; 32]>) -> Result<Identity> 
     } else {
         Error::UnknownKey
     };
-    let (tenant_id,stored,policy):(String,Vec<u8>,String)=db.query_row(
-        "SELECT tenant_id,verifier,policy_json FROM api_keys JOIN tenants USING(tenant_id)
+    let (tenant_id,stored,policy,expires_at):(String,Vec<u8>,String,Option<i64>)=db.query_row(
+        "SELECT tenant_id,verifier,policy_json,expires_at FROM api_keys JOIN tenants USING(tenant_id)
          WHERE key_id=?1 AND enabled=1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?2)",
-        params![id,now()?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(error)?;
+        params![id,now()?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(error)?;
     if mac.is_some_and(|x| !bool::from(x.ct_eq(&stored))) {
         return Err(Error::Denied);
     }
@@ -678,6 +681,7 @@ fn lookup(db: &Connection, id: &str, mac: Option<[u8; 32]>) -> Result<Identity> 
         return Err(Error::Unavailable);
     }
     Ok(Identity {
+        expires_at,
         key_id: id.into(),
         tenant_id,
         policy,

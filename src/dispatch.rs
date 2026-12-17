@@ -53,7 +53,7 @@ pub async fn send(
 ) -> Result<Reply, Fault> {
     let mut previous = None;
     for attempt in 1..=2 {
-        let (target, permit) = s.reserve(q, &identity.policy, previous)?;
+        let (target, permit) = s.reserve(q, identity, previous)?;
         let d = target.deployment;
         let o = target.offer;
         let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;

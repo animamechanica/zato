@@ -12,6 +12,7 @@ mod pilot;
 mod proxy;
 mod resources;
 mod server;
+mod sharing;
 mod stream;
 mod text;
 mod transport;

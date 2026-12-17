@@ -23,6 +23,8 @@ const MAX_OBSERVED: usize = 64 * 1024;
 
 #[derive(Default)]
 struct Observer {
+    check_model: Option<String>,
+    mismatch: bool,
     response_model: Option<String>,
     terminal: Option<crate::text::Terminal>,
     line: Vec<u8>,
@@ -128,6 +130,11 @@ impl Observer {
                 }
             }
             Ok(v) => {
+                if let Some(expected) = &self.check_model
+                    && v["model"] != *expected
+                {
+                    self.mismatch = true;
+                }
                 if !self.token
                     && let Some(choices) = v["choices"].as_array()
                 {
@@ -145,6 +152,21 @@ impl Observer {
             Err(_) => self.parse_failed = true,
         }
     }
+}
+
+pub fn check_chat(bytes: &[u8], expected: &str, usage: &mut Usage) -> Result<(), &'static str> {
+    let mut obs = Observer {
+        check_model: Some(expected.into()),
+        ..Default::default()
+    };
+    obs.observe(bytes, usage);
+    if obs.mismatch {
+        return Err("model_mismatch");
+    }
+    if obs.parse_failed || !obs.token || obs.outcome() != Some("ok") {
+        return Err("incomplete");
+    }
+    Ok(())
 }
 
 pub fn relay(
@@ -167,11 +189,17 @@ pub fn relay(
         ),
     };
     trace.hand_off();
-    let initial = Some((upstream, trace, permits, observer));
+    let stop = permits.1.watch(trace.id);
+    let initial = Some((upstream, trace, permits, observer, stop));
     let stream = unfold(initial, move |state| async move {
-        let (mut upstream, mut trace, permits, mut observer) = state?;
+        let (mut upstream, mut trace, permits, mut observer, mut stop) = state?;
         let next = tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk());
-        match trace.upstream(next).await {
+        let result = tokio::select! {
+            biased;
+            _=stop.2.changed()=>{ trace.finish(200,"operator_stopped");return Some((Err(io::Error::other("stream stopped")),None)) },
+            r=trace.upstream(next)=>r
+        };
+        match result {
             Ok(Ok(Some(chunk))) => {
                 if artifact && trace.bytes + chunk.len() > MAX_ARTIFACT {
                     trace.finish(200, "incomplete");
@@ -183,7 +211,7 @@ pub fn relay(
                     trace.stream_progress(obs.token, obs.outcome());
                 }
                 trace.hand_off();
-                Some((Ok(chunk), Some((upstream, trace, permits, observer))))
+                Some((Ok(chunk), Some((upstream, trace, permits, observer, stop))))
             }
             Ok(Ok(None)) if observer.is_none() && trace.bytes > 0 => {
                 trace.finish(200, "ok");

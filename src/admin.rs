@@ -40,6 +40,8 @@ pub fn router(s: Runtime) -> Router {
         .route("/admin/v1/keys", post(issue))
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
         .route("/admin/v1/route-preview", post(preview))
+        .route("/admin/v1/rehearse", post(rehearse))
+        .route("/admin/v1/check-model", post(check_model))
         .route_layer(middleware::from_fn_with_state(s.clone(), operator))
         .merge(crate::console::pages())
         .route("/healthz", get(|| async { "ok" }))
@@ -121,7 +123,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
     }
     Ok(Json(
         json!({"config":revision(&s),"nodes":nodes,"models":models,"data_port":s.data_port,
-         "keys":keys,"more_keys":more,"requests":s.recent.snapshot(),
+         "streams":s.streams(),"keys":keys,"more_keys":more,"requests":s.recent.snapshot(),
          "logging":s.recent.history.as_ref().map(|h|h.status())}),
     ))
 }
@@ -255,7 +257,12 @@ async fn drain(
     req: Request,
 ) -> Result<Json<Value>, Fault> {
     let rev = expected(&h)?;
-    let (Revoke { reason }, _) = read_json(req, 4096).await?;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Drain {
+        reason: String,
+    }
+    let (Drain { reason }, _) = read_json(req, 4096).await?;
     let change = Change::Node {
         id,
         reason,
@@ -422,6 +429,8 @@ async fn issue(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Revoke {
+    #[serde(default)]
+    stop_streams: bool,
     reason: String,
 }
 async fn revoke(
@@ -431,9 +440,14 @@ async fn revoke(
     req: Request,
 ) -> Result<Json<Value>, Fault> {
     let (data, _) = read_json::<Revoke>(req, 4096).await?;
-    Ok(Json(
-        s.store.revoke(bearer(&headers)?, id, data.reason).await?,
-    ))
+    let mut result = s
+        .store
+        .revoke(bearer(&headers)?, id.clone(), data.reason)
+        .await?;
+    if data.stop_streams {
+        result["streams_signalled"] = json!(s.stop_streams(&id));
+    }
+    Ok(Json(result))
 }
 async fn preview(
     State(s): State<Shared>,
@@ -453,13 +467,253 @@ async fn preview(
         .store
         .preview_as(bearer(&headers)?, input.key_id.clone())
         .await?;
-    let plan = selection::select(
-        &s.bundle.registry,
-        &input.requirements(),
-        &identity.policy,
-        &s.snapshot(),
-        false,
-    )
-    .map_err(policy_error)?;
-    Ok(Json(plan.preview()))
+    let r = &s.bundle.registry;
+    let mut obs = s.snapshot();
+    s.sharing
+        .apply(&mut obs, &identity.tenant_id, crate::sharing::now());
+    let offline = input.offline.clone();
+    let busy = input.busy_group.clone();
+    let mut q = input.requirements();
+    apply_limit(&s, &identity, &mut q)?;
+    let compute = |obs: &selection::Observations| {
+        let plan = selection::select(r, &q, &identity.policy, obs, false).map_err(policy_error)?;
+        let mut v = plan.preview();
+        v["revision"] = json!(s.revision);
+        Ok::<_, Fault>(v)
+    };
+    let mut result = compute(&obs)?;
+    if offline.is_some() || busy.is_some() {
+        if let Some(node) = offline {
+            if !r.deployments.iter().any(|d| d.id == node) {
+                return Err(INVALID);
+            }
+            obs.states.insert(node, "offline".into());
+        }
+        if let Some(group) = busy {
+            let max = *r.capacity_groups.get(&group).ok_or(INVALID)?;
+            obs.groups.insert(group, max);
+        }
+        result["simulation"] = compute(&obs)?;
+    }
+    Ok(Json(result))
+}
+
+fn apply_limit(
+    s: &Shared,
+    identity: &zato::auth::Identity,
+    q: &mut selection::Request,
+) -> Result<(), Fault> {
+    let field = match q.operation.as_str() {
+        zato::registry::CHAT => "max_tokens",
+        zato::registry::RESPONSES => "max_output_tokens",
+        _ => return Ok(()),
+    };
+    if let Some(max) = s
+        .sharing
+        .tenants
+        .get(&identity.tenant_id)
+        .and_then(|t| t.output)
+    {
+        let v = q.values.entry(field.into()).or_insert(json!(max));
+        if v.as_u64().is_none_or(|n| n > max as u64) {
+            return Err(Fault(400, "output_limit"));
+        }
+        q.parameters.insert(field.into());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rehearsal {
+    digest: String,
+    cases: Vec<Preview>,
+}
+
+async fn rehearse(
+    State(app): State<Runtime>,
+    State(s): State<Shared>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    let (data, _) = read_json::<Rehearsal>(req, 131072).await?;
+    if !(1..=64).contains(&data.cases.len()) || !digest_id(&data.digest) {
+        return Err(INVALID);
+    }
+    let next = app.stage(data.digest.clone()).await?;
+    let mut rows = Vec::new();
+    let mut identities = BTreeMap::new();
+    for case in data.cases {
+        if case.offline.is_some() || case.busy_group.is_some() {
+            return Err(INVALID);
+        }
+        if !identities.contains_key(&case.key_id) {
+            let id = s.store.preview_as(bearer(&h)?, case.key_id.clone()).await?;
+            identities.insert(case.key_id.clone(), id);
+        }
+        let identity = &identities[&case.key_id];
+        let mut q = case.requirements();
+        apply_limit(&s, identity, &mut q)?;
+        let evaluate = |r: &zato::registry::Registry| {
+            let mut obs = selection::Observations::default();
+            for d in &r.deployments {
+                obs.states.insert(d.id.clone(), "ready".into());
+            }
+            let fp = r
+                .resolve_model(&q.model)
+                .and_then(|(m, _)| m.output_fingerprint.as_ref());
+            match selection::select(r, &q, &identity.policy, &obs, false) {
+                Err(reason) => json!({"error":reason,"fingerprint":fp}),
+                Ok(plan) => {
+                    let target = plan.candidates.first();
+                    json!({"selected":target.map(|c|&c.offer.id),"provider":target.map(|c|&c.deployment.provider),
+                       "external":target.and_then(|c|r.provider(&c.deployment.provider)).map(|p|p.data_policy!="private" || !p.processing_chain_private),
+                       "fingerprint":fp,"rejected":plan.rejected})
+                }
+            }
+        };
+        let before = evaluate(&s.bundle.registry);
+        let after = evaluate(&next.bundle.registry);
+        rows.push(json!({"model":q.model,"before":before,"after":after,"lost":!before["selected"].is_null() && after["selected"].is_null(),
+            "became_external":before["external"]!=true && after["external"]==true,"space_changed":before["fingerprint"]!=after["fingerprint"]}));
+    }
+    Ok(Json(
+        json!({"revision":s.revision,"digest":data.digest,"cases":rows}),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckModel {
+    node: String,
+    model: String,
+    stream: bool,
+    external: bool,
+}
+
+async fn check_model(
+    State(s): State<Shared>,
+    headers: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    use zato::{
+        auth::Identity,
+        registry::{CHAT, CHAT_PROFILE},
+        selection::Policy,
+        usage::Trace,
+    };
+    if expected(&headers)? != s.revision {
+        return Err(Fault(412, "revision_conflict"));
+    }
+    let (check, _) = read_json::<CheckModel>(req, 2048).await?;
+    let d = s
+        .bundle
+        .registry
+        .deployments
+        .iter()
+        .find(|d| d.id == check.node)
+        .ok_or(INVALID)?;
+    let policy = Policy {
+        operations: vec![CHAT.into()],
+        providers: vec![d.provider.clone()],
+        models: vec![check.model.clone()],
+        private_only: !check.external,
+        allow_fallbacks: false,
+        max_inflight: 1,
+    };
+    let identity = Identity {
+        tenant_id: String::new(),
+        key_id: String::new(),
+        policy,
+        expires_at: None,
+    };
+    let _global = s
+        .global
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| crate::http::UNAVAILABLE)?;
+    let mut q = selection::Request {
+        operation: CHAT.into(),
+        profile: CHAT_PROFILE.into(),
+        model: check.model.clone(),
+        deployment_pin: Some(d.id.clone()),
+        ..Default::default()
+    };
+    q.parameters.insert("messages".into());
+    q.parameters.insert("max_tokens".into());
+    q.values.insert("max_tokens".into(), json!(16));
+    let mut body =
+        json!({"messages":[{"role":"user","content":"Reply with pong."}],"max_tokens":16});
+    if check.stream {
+        q.parameters.insert("stream".into());
+        q.values.insert("stream".into(), json!(true));
+        q.features.insert("sse".into());
+        body["stream"] = json!(true);
+    }
+    let (candidate, _permit) = s.reserve(&q, &identity, None)?;
+    let o = candidate.offer;
+    body["model"] = json!(o.upstream_model);
+    let len = body.to_string().len();
+    if len as u64 > o.limits.max_input_bytes || !s.ready(&d.id) {
+        return Err(INVALID);
+    }
+    let binding = s.bundle.binding(d, o).ok_or(INVALID)?;
+    let mut trace = Trace::begin(
+        Uuid::new_v4(),
+        s.revision,
+        s.recent.clone(),
+        "check.chat",
+        CHAT_PROFILE,
+        "/admin/v1/check-model",
+    );
+    trace.attempt(&o.model, &o.model, &d.provider, &d.id, len);
+    let request = s.upstreams[&d.id]
+        .request(reqwest::Method::POST, &binding.path)
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(30));
+    let result = async {
+        let res = trace
+            .upstream(request.send())
+            .await
+            .map_err(|_| "transport")?;
+        trace.headers(res.status().as_u16());
+        if !res.status().is_success() {
+            return Err("upstream_error");
+        }
+        if !crate::http::content_type(
+            res.headers(),
+            if check.stream {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
+        ) {
+            return Err("content_type");
+        }
+        let bytes = crate::dispatch::read_response(res, &mut trace, 131072)
+            .await
+            .map_err(|_| "incomplete")?;
+        if check.stream {
+            crate::stream::check_chat(&bytes, &o.upstream_model, &mut trace.usage)
+        } else {
+            let v: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_json")?;
+            trace.usage.observe_chat(&v);
+            if v["model"] != o.upstream_model {
+                return Err("model_mismatch");
+            }
+            if v["object"] != "chat.completion"
+                || !v["choices"][0]["message"].is_object()
+                || !v["error"].is_null()
+            {
+                return Err("invalid_response");
+            }
+            Ok(())
+        }
+    }
+    .await;
+    let outcome = result.err().unwrap_or("ok");
+    trace.finish(if outcome == "ok" { 200 } else { 502 }, outcome);
+    Ok(Json(
+        json!({"outcome":outcome,"id":trace.id.to_string(),"stream":check.stream,"node":d.id,"model":o.model}),
+    ))
 }
