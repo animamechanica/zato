@@ -152,6 +152,11 @@ async function run(page) {
   await page.keyboard.press('Escape');
   await shown('tr[data-section=requests]');
   await page.locator('tr[data-section=requests] .more').first().click();
+  await shown('#detail progress.ui-cache');
+  await page.getByText(/Состав входа в символах/).waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await shot('context-390');
+  await page.setViewportSize({width:1366,height:800});
   for(const name of ['Обработка в ZATO','Ожидание узла с сетью']){
     const row=page.locator('#detail dl>div').filter({hasText:name});
     assert.match(await row.locator('dd').innerText(),/\d+ мс$/);
@@ -189,6 +194,17 @@ async function run(page) {
   await page.setInputFiles('#dataFile',await file.path());
   await page.waitForFunction(()=>document.getElementById('dataKey').value.startsWith('zk_'));
   await storage(true);
+  await page.keyboard.press('Escape');
+  await nav('nodes');
+  await page.locator('tbody .more').first().click();
+  await page.getByText('Проверить demo/chat@r1',{exact:true}).click();
+  await page.check('#probeSSE');
+  await page.keyboard.press('Escape');
+  await click('action');
+  await page.selectOption('#package',digest);
+  await click('submit');
+  await click('rehearse');
+  await page.getByText(/Было доступно/).waitFor();
   await page.keyboard.press('Escape');
   await nav('keys');
   await page.locator('tbody .more').first().click();

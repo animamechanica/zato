@@ -19,3 +19,4 @@ CREATE TABLE IF NOT EXISTS jobs (
   UNIQUE(tenant_id, key_digest),
   UNIQUE(provider, deployment, upstream)
 );
+CREATE INDEX IF NOT EXISTS jobs_daily ON jobs(tenant_id, operation, created_at);

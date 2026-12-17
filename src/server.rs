@@ -64,13 +64,14 @@ struct Live {
     offers: HashMap<String, usize>,
     nodes: HashMap<String, usize>,
     groups: HashMap<String, usize>,
+    owners: HashMap<String, usize>,
     probes: HashMap<String, Probe>,
     gufo: HashMap<String, gufo::Sample>,
 }
 
 enum Scope {
     Key(String, String),
-    Offer(String, String, String),
+    Offer(String, String, String, bool),
 }
 pub struct Permit(Shared, Scope);
 
@@ -89,7 +90,10 @@ impl Drop for Permit {
                 release(&mut live.keys, id);
                 release(&mut live.tenants, t);
             }
-            Scope::Offer(id, node, group) => {
+            Scope::Offer(id, node, group, owner) => {
+                if *owner {
+                    release(&mut live.owners, group);
+                }
                 release(&mut live.offers, id);
                 release(&mut live.nodes, node);
                 release(&mut live.groups, group);
@@ -110,6 +114,7 @@ impl Server {
         }
         Observations {
             reserved: Default::default(),
+            owner_busy: live.owners.keys().cloned().collect(),
             states,
             inflight: live.offers.clone(),
             nodes: live.nodes.clone(),
@@ -258,7 +263,7 @@ impl Server {
             }
             return Err(UNAVAILABLE);
         };
-        let permit = self.claim(&mut live, &target);
+        let permit = self.claim(&mut live, &target, Some(&identity.tenant_id));
         Ok((target, permit))
     }
 
@@ -280,17 +285,26 @@ impl Server {
         {
             return Err(Fault(503, "owner_unavailable"));
         }
-        Ok(self.claim(&mut live, target))
+        Ok(self.claim(&mut live, target, None))
     }
 
-    fn claim(self: &Shared, live: &mut Live, target: &Candidate<'_>) -> Permit {
+    fn claim(
+        self: &Shared,
+        live: &mut Live,
+        target: &Candidate<'_>,
+        tenant: Option<&String>,
+    ) -> Permit {
         let id = target.offer.id.clone();
         let node = target.deployment.id.clone();
         let group = target.deployment.capacity_group.clone();
         *live.offers.entry(id.clone()).or_default() += 1;
         *live.nodes.entry(node.clone()).or_default() += 1;
         *live.groups.entry(group.clone()).or_default() += 1;
-        Permit(self.clone(), Scope::Offer(id, node, group))
+        let owner = tenant.is_some_and(|t| self.sharing.reserve_for.get(&group) == Some(t));
+        if owner {
+            *live.owners.entry(group.clone()).or_default() += 1;
+        }
+        Permit(self.clone(), Scope::Offer(id, node, group, owner))
     }
 
     fn monitor(self: &Shared) {
@@ -313,7 +327,10 @@ async fn monitor_gufo(server: Weak<Server>, index: usize) {
             return;
         }
         let id = &s.bundle.registry.deployments[index].id;
-        if let Some(sample) = gufo::collect(&s.upstreams[id]).await {
+        let at = crate::sharing::now();
+        if s.sharing.next(id, at) == Some(at)
+            && let Some(sample) = gufo::collect(&s.upstreams[id]).await
+        {
             let mut live = s.live.lock().unwrap();
             if live.revision != s.revision {
                 return;
@@ -409,7 +426,7 @@ pub fn digest_id(id: &str) -> bool {
 }
 
 impl Runtime {
-    pub async fn stage(&self, digest: String) -> Result<Prepared, Fault> {
+    pub async fn review(&self, digest: String) -> Result<Prepared, Fault> {
         if !digest_id(&digest) {
             return Err(INVALID);
         }
@@ -418,6 +435,10 @@ impl Runtime {
             .await
             .map_err(|_| UNAVAILABLE)?
             .map_err(|_| Fault(400, "invalid_bundle"))?;
+        Ok(prepared)
+    }
+    pub async fn stage(&self, digest: String) -> Result<Prepared, Fault> {
+        let prepared = self.review(digest).await?;
         let store = self.current.read().unwrap().store.clone();
         store.check_spaces(prepared.bundle.clone()).await?;
         Ok(prepared)
@@ -552,6 +573,7 @@ pub async fn serve(
         return Err("invalid active digest".into());
     }
     let prepared = prepare(root, committed.as_ref().map(|(digest, ..)| digest.as_str()))?;
+    let sharing = Arc::new(crate::sharing::Sharing::load()?);
     let data = TcpListener::bind((Ipv4Addr::LOCALHOST, data_port)).await?;
     let admin = TcpListener::bind((Ipv4Addr::LOCALHOST, admin_port)).await?;
     let revision = store.startup(&prepared.bundle)?;
@@ -570,7 +592,7 @@ pub async fn serve(
         None => Activation::default(),
     };
     let server = Arc::new(Server {
-        sharing: Arc::new(crate::sharing::Sharing::load().map_err(|e| e.to_string())?),
+        sharing,
         revision,
         recent: Recent::with_history(zato::history::History::open(
             store.history_path(),

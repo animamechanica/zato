@@ -193,6 +193,7 @@ impl IntoResponse for Fault {
         (
             StatusCode::from_u16(self.0).unwrap(),
             Json(json!({"error":{"code":self.1,"message":match self.1 {
+                "receipt_unavailable"=>"Квитанция недоступна с этим ключом или вытеснена.",
                 "invalid_key"=>"Проверьте ключ и срок его действия.",
                 "tenant_limit"=>"Заняты все места клиента. Завершите запрос или подождите.",
                 "key_limit"=>"Заняты все места ключа. Завершите запрос или подождите.",
@@ -446,6 +447,20 @@ pub struct Message {
     content: String,
 }
 
+pub fn context_counts(messages: &[Message]) -> (usize, usize) {
+    let mut system = 0;
+    let mut other = 0;
+    for m in messages {
+        let n = m.content.chars().count();
+        if matches!(m.role.as_str(), "system" | "developer") {
+            system += n
+        } else {
+            other += n
+        }
+    }
+    (system, other)
+}
+
 impl Message {
     pub fn valid_role(&self) -> bool {
         matches!(
@@ -601,6 +616,8 @@ async fn inference(
             q.input_bytes = n as i64;
             capped(&mut chat.max_tokens, cap)?;
             chat.validate(&mut q)?;
+            let (system, other) = context_counts(&chat.messages);
+            trace.context(system, other);
             dispatch::Payload::Chat(chat)
         } else if route.operation == "image.generate" {
             dispatch::Payload::Image(crate::media::Image::parse(req, &mut q).await?)
@@ -611,6 +628,10 @@ async fn inference(
         } else {
             crate::upload::parse(req, &mut q).await?
         };
+        if let dispatch::Payload::Responses(r) = &payload {
+            let (system, other) = r.context_counts();
+            trace.context(system, other);
+        }
         let response =
             dispatch::send(&s, &q, &mut payload, &identity, &token, ip, &mut trace).await?;
         Ok((response, global, key))
@@ -656,7 +677,14 @@ async fn inference(
         ),
         Err(e) => {
             let e: Fault = e;
-            buffered(trace, e, e.1)
+            let mut response = buffered(trace, e, e.1);
+            if e.1 == "music_daily_limit" {
+                let left = 86400 - crate::sharing::now() % 86400;
+                response
+                    .headers_mut()
+                    .insert("retry-after", left.to_string().parse().unwrap());
+            }
+            response
         }
     }
 }

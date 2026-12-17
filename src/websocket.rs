@@ -157,6 +157,7 @@ impl Upgrade {
         // A duplex session has no unique request/response boundary. Measure
         // gateway and upstream latency only for the HTTP upgrade handshake.
         trace.hand_off();
+        let mut stop = key.watch(trace.id);
         tokio::spawn(async move {
             let _permits = (global, key, self.offer);
             let Ok(Ok(socket)) = timeout(WRITE, self.client).await else {
@@ -172,12 +173,11 @@ impl Upgrade {
                 Client::from_raw_socket(TokioIo::new(socket), Role::Server, Some(config)).await;
             let mut app = App::from_raw_socket(self.upstream, Role::Client, Some(config)).await;
             let mut input = 0;
-            let end = timeout(
-                TOTAL,
-                relay(&mut client, &mut app, &mut trace, &mut input, self.limit),
-            )
-            .await
-            .unwrap_or(End::Stop(1001, "deadline"));
+            let end = tokio::select! {
+                _=stop.2.changed()=>End::Stop(1001,"operator_stopped"),
+                result=timeout(TOTAL,relay(&mut client,&mut app,&mut trace,&mut input,self.limit))=>
+                    result.unwrap_or(End::Stop(1001,"deadline")),
+            };
             let (code, outcome) = match end {
                 End::Closed(code) => (
                     code,

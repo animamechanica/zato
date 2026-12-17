@@ -478,9 +478,15 @@ async fn preview(
     let mut q = input.requirements();
     apply_limit(&s, &identity, &mut q)?;
     let compute = |obs: &selection::Observations| {
-        let plan = selection::select(r, &q, &identity.policy, obs, false).map_err(policy_error)?;
+        let plan = selection::rank(r, &q, &identity.policy, obs, false).map_err(policy_error)?;
         let mut v = plan.preview();
         v["revision"] = json!(s.revision);
+        v["order"] = json!(
+            plan.candidates
+                .iter()
+                .map(|c| &c.offer.id)
+                .collect::<Vec<_>>()
+        );
         Ok::<_, Fault>(v)
     };
     let mut result = compute(&obs)?;
@@ -542,7 +548,12 @@ async fn rehearse(
     if !(1..=64).contains(&data.cases.len()) || !digest_id(&data.digest) {
         return Err(INVALID);
     }
-    let next = app.stage(data.digest.clone()).await?;
+    let next = app.review(data.digest.clone()).await?;
+    let space_conflict = match s.store.check_spaces(next.bundle.clone()).await {
+        Ok(()) => false,
+        Err(zato::auth::Error::SpaceConflict) => true,
+        Err(e) => return Err(e.into()),
+    };
     let mut rows = Vec::new();
     let mut identities = BTreeMap::new();
     for case in data.cases {
@@ -564,23 +575,42 @@ async fn rehearse(
             let fp = r
                 .resolve_model(&q.model)
                 .and_then(|(m, _)| m.output_fingerprint.as_ref());
-            match selection::select(r, &q, &identity.policy, &obs, false) {
+            match selection::rank(r, &q, &identity.policy, &obs, false) {
                 Err(reason) => json!({"error":reason,"fingerprint":fp}),
                 Ok(plan) => {
                     let target = plan.candidates.first();
+                    let external_providers: BTreeSet<_> = plan
+                        .candidates
+                        .iter()
+                        .filter_map(|c| {
+                            let p = r.provider(&c.deployment.provider)?;
+                            (p.data_policy != "private" || !p.processing_chain_private)
+                                .then_some(&c.deployment.provider)
+                        })
+                        .collect();
                     json!({"selected":target.map(|c|&c.offer.id),"provider":target.map(|c|&c.deployment.provider),
                        "external":target.and_then(|c|r.provider(&c.deployment.provider)).map(|p|p.data_policy!="private" || !p.processing_chain_private),
-                       "fingerprint":fp,"rejected":plan.rejected})
+                       "external_providers":external_providers,"fingerprint":fp,"rejected":plan.rejected})
                 }
             }
         };
         let before = evaluate(&s.bundle.registry);
         let after = evaluate(&next.bundle.registry);
-        rows.push(json!({"model":q.model,"before":before,"after":after,"lost":!before["selected"].is_null() && after["selected"].is_null(),
+        let added: Vec<_> = after["external_providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|id| {
+                !before["external_providers"]
+                    .as_array()
+                    .is_some_and(|p| p.contains(id))
+            })
+            .collect();
+        rows.push(json!({"new_external_providers":added,"model":q.model,"before":before,"after":after,"lost":!before["selected"].is_null() && after["selected"].is_null(),
             "became_external":before["external"]!=true && after["external"]==true,"space_changed":before["fingerprint"]!=after["fingerprint"]}));
     }
     Ok(Json(
-        json!({"revision":s.revision,"digest":data.digest,"cases":rows}),
+        json!({"revision":s.revision,"digest":data.digest,"space_conflict":space_conflict,"cases":rows}),
     ))
 }
 
@@ -668,6 +698,7 @@ async fn check_model(
         CHAT_PROFILE,
         "/admin/v1/check-model",
     );
+    trace.check_mode(check.stream);
     trace.attempt(&o.model, &o.model, &d.provider, &d.id, len);
     let request = s.upstreams[&d.id]
         .request(reqwest::Method::POST, &binding.path)

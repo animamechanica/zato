@@ -473,7 +473,7 @@ impl Recent {
             "provider":event["provider"], "usage_source":event["usage_source"],
             "input_bytes":event["input_bytes"], "output_bytes":event["output_bytes"],
             "attempts":event["attempts"], "usage":event["usage"],
-            "revision":event["config_revision"],"task_id":event["task_id"]
+            "context_chars":event["context_chars"],"revision":event["config_revision"],"task_id":event["task_id"],"check_mode":event["check_mode"]
         });
         if let Some(history) = &self.history {
             history.record(&row);
@@ -578,6 +578,12 @@ impl Trace {
         };
         trace.emit("request_started", "started");
         trace
+    }
+    pub fn context(&mut self, system: usize, messages: usize) {
+        self.meta["context_chars"] = json!({"instructions":system,"messages":messages});
+    }
+    pub fn check_mode(&mut self, stream: bool) {
+        self.meta["check_mode"] = json!(if stream { "sse" } else { "json" });
     }
     pub fn task(&mut self, id: Uuid) {
         self.meta["task_id"] = json!(id.to_string());

@@ -266,6 +266,13 @@ def main():
                 with ingress(root, data) as address:
                     exercise(address, key, server, admin, op)
                 print("ok  isolated Traefik ingress, original IPv6 client over IPv4")
+            emergency = issue(admin, op, operations=[OP], models=["demo/live@r1"])
+            with open_session(data, emergency["secret"]) as ws:
+                assert ws.recv(3) == "ready"
+                path = "/admin/v1/keys/" + emergency["key_id"] + "/revoke"
+                result = call(admin, path, op, dict(reason="test", stop_streams=True))
+                assert result["streams_signalled"] == 1
+                expect_close(ws, 1001)
             assert not spare.sessions
             wait_until(lambda: '"outcome":"disconnected"' in log.read_text())
             raw = log.read_text()

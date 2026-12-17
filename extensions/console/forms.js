@@ -462,6 +462,7 @@ function packageForm() {
   }).catch(()=>{hint.textContent='Список недоступен. Вставьте SHA-256 вручную.'});
 }
 function reviewPackage(revision,digest,next) {
+  const eligible=chatKeys().flatMap(k=>snapshot.models.filter(m=>k.policy.models.includes(m.id)&&m.offers.some(isChat)).map(m=>[k,m]));
   const prev=snapshot.nodes;
   const rows=next.nodes.map(n=>{
     const before=prev.find(x=>x.id===n.id);
@@ -485,12 +486,43 @@ function reviewPackage(revision,digest,next) {
     '<div class="inset"><h3>Узлы</h3>'+rows.join('')+'</div>'+
     (next.nodes.some(n=>n.external)?'<p class="warn">В пакете есть внешний провайдер. Проверьте маршруты и права ключей.</p>':'')+
     (routes.length?'<div class="inset"><h3>Маршруты</h3>'+routes.join('')+'</div>':'')+
+    (eligible.length?'<div class="inset"><label>Репетиция Chat<select id="trial">'+
+      options(eligible.map(([k,m],i)=>[String(i),keyName(k)+' · '+(m.aliases[0]||m.id)]),'0')+
+      '</select></label><button type="button" class="secondary" id="rehearse">Сравнить 20 примеров</button>'+
+      '<p id="trialResult" role="status">Без сетевых вызовов модели и временных ограничений узлов.</p></div>':'')+
     (cleared.length?'<p class="warn">Все отключённые узлы из нового пакета снова начнут принимать запросы после проверки. Сейчас отключены '+esc(cleared.join(', '))+'.</p>':'')+
     '<p>Пакет заменит конфигурацию и сбросит названия, лимиты и таймауты узлов. Открытые потоки продолжат работу на прежней ревизии.</p>',
     'Применить',async()=>{
       const result=await api(admin+'config/activate',{digest},revision);
       await complete('Активна конфигурация r'+result.revision);
     });
+  if(!eligible.length)return;
+  const trial=$('trial'), output=$('trialResult'), button=$('rehearse');
+  trial.onchange=()=>output.textContent='';
+  button.onclick=async()=>{
+    button.disabled=trial.disabled=true;
+    const [key,model]=eligible[Number(trial.value)];
+    const cases=[64,1024,4096,16384,65536].flatMap(input_bytes=>[false,true].flatMap(stream=>
+      [1,16].map(max_tokens=>({key_id:key.id,model:model.aliases[0]||model.id,operation:'llm.chat',
+        profile:'openai.chat.v1',parameters:{messages:null,max_tokens,...(stream?{stream}: {})},
+        features:stream?['sse']:[],input_bytes}))));
+    output.textContent='Сравнение…';
+    try{
+      const data=await api(admin+'rehearse',{digest,cases});
+      if(data.revision!==revision)throw Error();
+      const changes=data.cases.flatMap((c,i)=>{
+        const test=cases[i], newRoutes=c.new_external_providers;
+        if(!c.lost&&!newRoutes.length&&c.before.selected===c.after.selected)return [];
+        return [test.input_bytes+' Б · '+(test.features.length?'SSE':'JSON')+' · '+test.parameters.max_tokens+
+          ' ток. · '+(c.before.selected||'—')+' → '+(c.after.selected||'—')+
+          (newRoutes.length?' · внешние '+newRoutes.join(', '):'')];
+      });
+      output.innerHTML='Было доступно '+data.cases.filter(c=>c.before.selected).length+'/20 · станет '+
+        data.cases.filter(c=>c.after.selected).length+'/20 · потеряно '+data.cases.filter(c=>c.lost).length+
+        changes.map(line=>'<br>'+esc(line)).join('');
+    }catch{output.textContent='Сравнение недоступно. Проверьте ревизию, ключ и лимиты.'}
+    finally{button.disabled=trial.disabled=false}
+  };
 }
 function dataKeyField(expectedKey='') {
   return '<label for="dataKey">Ключ доступа<span class="password">'+icon('key')+
@@ -707,6 +739,12 @@ function requestTools(r) {
       '<progress class="ui-cache" value="'+share+'" max="1"></progress>'+
       '<small>Остальной вход · '+(u.prompt_tokens-u.input_cache_read)+' токенов</small></label>');
   }
+  if(r.context_chars){
+    const c=r.context_chars;
+    const label=document.createElement('p');
+    label.textContent='Состав входа в символах · инструкции '+c.instructions+' · сообщения '+c.messages;
+    $('detail').append(label);
+  }
   if(r.task_id){
     const rows=snapshot.requests.filter(x=>x.tenant===r.tenant&&x.task_id===r.task_id);
     const summary=[...new Set(rows.map(x=>x.model))].map(model=>{
@@ -733,7 +771,7 @@ function modelChecks(node) {
     button.textContent='Проверить '+model.id;
     button.onclick=()=>{
       const rows=snapshot.requests.filter(r=>r.node===node.id&&r.operation==='check.chat'&&r.model===model.id);
-      const history=rows.slice(0,5).map(r=>'<p>'+esc(time(r.at))+' · '+esc(r.outcome)+'</p>').join('');
+      const history=rows.slice(0,5).map(r=>'<p>'+esc(time(r.at))+' · '+esc(r.check_mode)+' · '+esc(r.outcome)+'</p>').join('');
       form('Проверить модель','pulse','<div class="inset">'+code(node.id+' · '+model.id)+history+'</div>'+
         '<p>Один запрос «Reply with pong.» до 16 токенов, без резерва. '+
         (node.external?'Внешний провайдер может списать плату.':'Частный узел.')+'</p>'+

@@ -81,6 +81,19 @@ pub struct Responses {
     previous_response_id: Option<serde::de::IgnoredAny>,
 }
 
+impl Responses {
+    pub fn context_counts(&self) -> (usize, usize) {
+        let (system, messages) = match &self.input {
+            Input::Items(ms) => crate::http::context_counts(ms),
+            Input::Text(t) => (0, t.chars().count()),
+        };
+        (
+            system + self.instructions.as_ref().map_or(0, |t| t.chars().count()),
+            messages,
+        )
+    }
+}
+
 pub async fn parse(
     req: Request,
     q: &mut selection::Request,

@@ -59,6 +59,7 @@ impl Request {
 #[derive(Default)]
 pub struct Observations {
     pub reserved: HashSet<String>,
+    pub owner_busy: HashSet<String>,
     pub groups: HashMap<String, usize>,
     pub nodes: HashMap<String, usize>,
     pub node_limits: HashMap<String, usize>,
@@ -179,6 +180,21 @@ pub fn select<'a>(
     obs: &Observations,
     allow_fixture: bool,
 ) -> Result<Selection<'a>, &'static str> {
+    let mut plan = rank(r, q, p, obs, allow_fixture)?;
+    if !q.controls.allow_fallbacks || q.deployment_pin.is_some() {
+        plan.candidates.truncate(1);
+    }
+    Ok(plan)
+}
+
+/// All compatible offerings for diagnostics. Never authorizes retry.
+pub fn rank<'a>(
+    r: &'a Registry,
+    q: &Request,
+    p: &Policy,
+    obs: &Observations,
+    allow_fixture: bool,
+) -> Result<Selection<'a>, &'static str> {
     if r.fixture_only && !allow_fixture {
         return Err("fixture_registry_forbidden");
     }
@@ -269,7 +285,10 @@ pub fn select<'a>(
                         .get(&d.capacity_group)
                         .copied()
                         .unwrap_or(0);
-                    if n > 1 && obs.reserved.contains(&d.capacity_group) {
+                    if n > 1
+                        && obs.reserved.contains(&d.capacity_group)
+                        && !obs.owner_busy.contains(&d.capacity_group)
+                    {
                         n - 1
                     } else {
                         n
@@ -309,9 +328,6 @@ pub fn select<'a>(
             &item.offer.id,
         )
     });
-    if !c.allow_fallbacks || q.deployment_pin.is_some() {
-        candidates.truncate(1);
-    }
     Ok(Selection {
         candidates,
         rejected,
