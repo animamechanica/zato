@@ -117,6 +117,12 @@ async function run(page) {
   await shown('#tenant');
   await shot('issue');
   await page.fill('#tenant','browser-client');
+  await page.selectOption('#expiry','weekend');
+  await shown('#weekend');
+  assert.match(await page.innerText('#weekend'),/browser-client/);
+  await page.setViewportSize({width:390,height:844});
+  await shot('weekend-390');
+  await page.setViewportSize({width:1366,height:800});
   await page.selectOption('#expiry','7');
   await page.click('[data-step="1"]');
   assert.equal(await page.inputValue('#parallel'),'2');
@@ -173,6 +179,11 @@ async function run(page) {
   await page.selectOption('#model','a/demo/chat@r1');
   await shown('#plan .ok');
   await shot('preview');
+  await page.selectOption('#simulation','node:a-01');
+  await page.locator('#plan').getByText(/нет маршрута/).waitFor();
+  assert(await page.isDisabled('#toChat'));
+  await page.selectOption('#simulation','');
+  await shown('#toChat:enabled');
   await click('toChat');
   assert.equal(await page.inputValue('#chatModel'),'a/demo/chat@r1');
   await page.setInputFiles('#dataFile',await file.path());
@@ -180,6 +191,13 @@ async function run(page) {
   await storage(true);
   await page.keyboard.press('Escape');
   await nav('keys');
+  await page.locator('tbody .more').first().click();
+  await page.getByText('Как подключиться',{exact:true}).click();
+  await page.fill('#entry','http://bad.invalid');
+  await shown('#entryError:not(:empty)');
+  await page.fill('#entry','https://guest.invalid');
+  await page.getByText('Скопировать без ключа',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
   await page.locator('tbody .more').first().click();
   await click('manage');
   await page.fill('#reason','Тест ротации');

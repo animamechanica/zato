@@ -379,11 +379,13 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
             .deployments
             .iter()
             .map(|d| {
-                let state = obs
+                let now=crate::sharing::now();
+                let next=s.sharing.next(&d.id,now);
+                let state = if next!=Some(now){"closed"}else{obs
                     .states
                     .get(&d.id)
                     .map(String::as_str)
-                    .unwrap_or("unknown");
+                    .unwrap_or("unknown")};
                 let inflight = obs.nodes.get(&d.id).copied().unwrap_or_default();
                 let max_allowed = s.bundle.registry.capacity_groups[&d.capacity_group];
                 let settings = s.activation.settings.get(&d.id);
@@ -392,7 +394,7 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
               "max_allowed":max_allowed, "max_inflight":settings.map_or(max_allowed, |n| n.max_inflight),
               "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs),
               "external":s.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
-              "state":state,"inflight":inflight})
+              "state":state,"inflight":inflight,"next_open":next.filter(|n|*n!=now)})
             })
             .collect(),
     )

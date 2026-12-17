@@ -123,6 +123,9 @@ function loggingForm() {
     },{note:'Без текстов, файлов, IP и секретов.'});
 }
 function detailActions(section,item) {
+  if(section==='requests')requestTools(item);
+  if(section==='keys')connectionCard(item);
+  if(section==='nodes')modelChecks(item);
   if(section==='models'){
     const ops=new Set(item.offers.filter(isApp).map(o=>o.operation));
     for(const op of ops){
@@ -234,8 +237,9 @@ function issueKey() {
     '<label>Клиент<input autofocus required id="tenant" maxlength="128" pattern="[A-Za-z0-9._\\-]+" placeholder="Например, demo-agent" spellcheck="false">'+
     '<small>Латинские буквы, цифры, точка, дефис и подчёркивание.</small></label>'+
     '<div class="fields"><label>Срок действия<select id="expiry">'+
-    options([['1','24 часа'],['7','7 дней'],['30','30 дней'],['90','90 дней'],['0','Бессрочно']],'30')+'</select></label>'+
+    options([['weekend','До конца воскресенья'],['1','24 часа'],['7','7 дней'],['30','30 дней'],['90','90 дней'],['0','Бессрочно']],'30')+'</select></label>'+
     stepper('parallel','Параллельность',1,65535)+'</div>'+
+    '<p role="status" id="weekend" hidden></p>'+
     choices('Модели','models',models.map(m=>[m.id,(m.offers.every(o=>o.external)?'Внешняя · ':'')+m.aliases.join(', ')]))+
     (operations.length>1?choices('Операции','operations',operations.map(op=>
       [op,models.filter(m=>m.offers.some(o=>o.operation===op)).map(m=>m.id).join(', ')])):'')+
@@ -257,15 +261,42 @@ function issueKey() {
         return feedback('Проверьте сочетание моделей, операций и провайдеров.');
       const outside=allowed.some(p=>external.has(p));
       if(outside&&!$('externalAccess')?.checked)return feedback('Подтвердите внешнюю обработку или снимите выбор внешнего провайдера.');
+      const weekend=$('expiry').value==='weekend';
+      if(weekend&&(outside||ids.length!==1||allowed.length!==1||ops.length!==1||ops[0]!=='llm.chat'||
+          $('parallel').valueAsNumber!==1||$('fallback').checked||
+          !chosen[0].offers.some(o=>eligible(o)&&o.processing_chain_private)))
+        return feedback('Для пропуска выберите одну частную модель Chat, одного провайдера, одно место и отключите резерв.');
       const days=Number($('expiry').value);
       const tenant=$('tenant').value;
-      const key=await api(admin+'keys',{tenant_id:tenant,expires_at:days?Math.floor(Date.now()/1000)+days*86400:null,
+      const key=await api(admin+'keys',{tenant_id:tenant,expires_at:weekend?weekendEnd:days?Math.floor(Date.now()/1000)+days*86400:null,
         policy:{operations:ops,models:ids,providers:allowed,private_only:!outside,
           allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber}});
       selectedKey=key.key_id;
       savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>(isText(o)||isApp(o))&&eligible(o)))?.id,ops,allowed);
       refresh(true);
     },{note:external.size?'По умолчанию только частная сеть':(operations.length===1?operations[0]+' · ':'')+'Только частная сеть'});
+  const monday=new Date();
+  monday.setDate(monday.getDate()+7-(monday.getDay()+6)%7);
+  monday.setHours(0,0,0,0);
+  const weekendEnd=Math.floor(monday.getTime()/1000);
+  function updatePass(){
+    $('weekend').hidden=$('expiry').value!=='weekend';
+    $('weekend').textContent=($('tenant').value||'Укажите клиента')+' · один частный Chat, одно место, без резерва. До '+
+      monday.toLocaleString('ru-RU',{timeZoneName:'short'});
+  }
+  $('tenant').oninput=updatePass;
+  $('expiry').onchange=()=>{
+    updatePass();
+    if($('weekend').hidden)return;
+    $('parallel').value='1';
+    $('fallback').checked=false;
+    const chat=models.flatMap(m=>m.offers).find(o=>isChat(o)&&!o.external&&o.processing_chain_private);
+    for(const field of $('edit').querySelectorAll('[name=models],[name=providers],[name=operations]')){
+      field.checked=!!chat && field.value===({providers:chat.provider,operations:'llm.chat',
+        models:models.find(m=>m.offers.includes(chat)).id})[field.name];
+    }
+    $('edit').querySelector('[name=providers]')?.dispatchEvent(new Event('change'));
+  };
   if(external.size){
     const changed=()=>{
       $('externalAccess').checked=false;
@@ -322,11 +353,15 @@ function readReason() {
 function revoke(item) {
   form('Отозвать ключ','stop','<div class="inset"><h3>'+esc(item.tenant)+'</h3>'+code(item.id)+'</div>'+
     '<p>Клиент потеряет доступ по этому ключу. Отменить отзыв нельзя.</p>'+
+    '<label class="switchRow"><input type="checkbox" role="switch" id="stopStreams">'+
+    '<span>Закрыть открытые потоки · '+snapshot.streams.filter(s=>s.key_id===item.id).length+
+    '<small>Без отметки потоки продолжатся. Остановка вычислений на узле не подтверждается.</small></span></label>'+
     reasonField('Например, плановая ротация'),'Отозвать ключ',async()=>{
       const reason=readReason();
       if(!reason)return;
-      await api(admin+'keys/'+encodeURIComponent(item.id)+'/revoke',{reason});
-      await complete('Ключ отозван');
+      const stopped=$('stopStreams').checked;
+      const res=await api(admin+'keys/'+encodeURIComponent(item.id)+'/revoke',{reason,stop_streams:stopped});
+      await complete('Ключ отозван'+(stopped?' · сигнал отправлен потокам: '+res.streams_signalled:''));
     },{danger:true});
   $('reason').focus();
 }
@@ -613,3 +648,101 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
 
 navigate();
 refresh();
+
+function copyText(label,text) {
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='ui-button secondary';
+  button.textContent=label;
+  button.onclick=async()=>{
+    try {await navigator.clipboard.writeText(text);button.textContent='Скопировано'}
+    catch {
+      const field=document.createElement('textarea');
+      field.className='ui-control';
+      field.readOnly=true;
+      field.value=text;
+      field.setAttribute('aria-label',label);
+      button.replaceWith(field);
+      field.select();
+    }
+  };
+  $('detail').append(button);
+}
+function connectionCard(item){
+  const button=document.createElement('button');
+  button.className='ui-button secondary';
+  button.textContent='Как подключиться';
+  button.onclick=()=>{
+    const policy=item.policy;
+    const rows=snapshot.models.filter(m=>policy.models.includes(m.id)).flatMap(m=>
+      m.offers.filter(o=>policy.operations.includes(o.operation)&&policy.providers.includes(o.provider)&&
+        (!policy.private_only||(!o.external&&o.processing_chain_private))).map(o=>
+        [m.aliases[0]||m.id,o.operation,o.provider,o.external||!o.processing_chain_private?'внешняя обработка':'частная обработка',
+          o.tokens?'токены '+o.tokens.join('–'):''].filter(Boolean).join(' · ')));
+    const text=[...new Set(rows),'Параллельных запросов ключа — '+policy.max_inflight,
+      item.expires?'До '+new Date(item.expires*1000).toLocaleString('ru-RU',{timeZoneName:'short'}):'Без срока',
+      policy.allow_fallbacks?'Резерв по запросу':'Резерв выключен','Узел получает IP клиента.',
+      'Перед подключением проверьте фактические лимиты в /api/v1/catalog.'].join('\n');
+    show('Как подключиться','<label>Адрес входа для клиента<input id="entry" type="url" placeholder="HTTPS"></label>'+
+      '<p>Ключ передайте отдельно.</p><pre class="reply">'+esc(text)+'</pre><p role="alert" id="entryError"></p>');
+    const input=$('entry');
+    input.oninput=()=>{
+      $('detail').querySelector('button,textarea')?.remove();
+      try{
+        const url=new URL(input.value);
+        if(url.protocol!=='https:'||url.password||url.username||url.search||url.hash||url.pathname!=='/')throw Error();
+        $('entryError').textContent='';
+        copyText('Скопировать без ключа',url.origin+'/v1\n'+text);
+      }catch{$('entryError').textContent='Укажите HTTPS-адрес без пути, пароля и параметров.'}
+    };
+    input.focus();
+  };
+  $('detail').append(button);
+}
+function requestTools(r) {
+  const u=r.usage;
+  if(u.prompt_tokens>0 && Number.isFinite(u.input_cache_read)&&u.input_cache_read>=0&&u.input_cache_read<=u.prompt_tokens){
+    const share=u.input_cache_read/u.prompt_tokens;
+    $('detail').insertAdjacentHTML('beforeend','<label>Кеш · '+(share*100).toFixed(1)+'% входа'+
+      '<progress class="ui-cache" value="'+share+'" max="1"></progress>'+
+      '<small>Остальной вход · '+(u.prompt_tokens-u.input_cache_read)+' токенов</small></label>');
+  }
+  if(r.task_id){
+    const rows=snapshot.requests.filter(x=>x.tenant===r.tenant&&x.task_id===r.task_id);
+    const summary=[...new Set(rows.map(x=>x.model))].map(model=>{
+      const group=rows.filter(x=>x.model===model);
+      const sum=field=>{
+        const values=group.map(x=>x.usage[field]).filter(Number.isFinite);
+        return values.length?values.reduce((a,b)=>a+b,0)+' ('+values.length+'/'+group.length+')':'—';
+      };
+      return '<p>'+code(model)+' · ошибок '+group.filter(x=>x.outcome!=='ok').length+
+        ' · вход '+sum('prompt_tokens')+' · выход '+sum('completion_tokens')+' · кеш '+sum('input_cache_read')+'</p>';
+    });
+    $('detail').insertAdjacentHTML('beforeend','<div class="inset"><h3>Задача · '+rows.length+' выз.</h3>'+code(r.task_id)+
+      summary.join('')+'<small>Только последние 50 запросов шлюза. В скобках — покрытие.</small></div>');
+  }
+  copyText('Скопировать квитанцию',[r.id,new Date(r.at).toISOString(),r.model||'—',r.outcome,'r'+r.revision].join(' · '));
+}
+function modelChecks(node) {
+  const revision=snapshot.config.revision;
+  for(const model of snapshot.models){
+    const offer=model.offers.find(o=>o.node===node.id&&isChat(o));
+    if(!offer)continue;
+    const button=document.createElement('button');
+    button.className='ui-button secondary';
+    button.textContent='Проверить '+model.id;
+    button.onclick=()=>{
+      const rows=snapshot.requests.filter(r=>r.node===node.id&&r.operation==='check.chat'&&r.model===model.id);
+      const history=rows.slice(0,5).map(r=>'<p>'+esc(time(r.at))+' · '+esc(r.outcome)+'</p>').join('');
+      form('Проверить модель','pulse','<div class="inset">'+code(node.id+' · '+model.id)+history+'</div>'+
+        '<p>Один запрос «Reply with pong.» до 16 токенов, без резерва. '+
+        (node.external?'Внешний провайдер может списать плату.':'Частный узел.')+'</p>'+
+        (offer.features.includes('sse')?'<label class="switchRow"><input id="probeSSE" type="checkbox"><span>Проверить SSE</span></label>':''),
+        'Отправить тест',async()=>{
+          const data=await api(admin+'check-model',{node:node.id,model:model.id,stream:!!$('probeSSE')?.checked,external:node.external},revision);
+          await complete(data.outcome==='ok'?'Модель ответила, ID совпал':'Проверка не пройдена · '+data.outcome);
+        });
+    };
+    $('detail').append(button);
+  }
+}

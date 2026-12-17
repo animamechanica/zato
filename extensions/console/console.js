@@ -11,7 +11,7 @@ const state = (text,tone='') => {
 };
 const admin = '/admin/v1/';
 const titles = {analytics:'Статистика',overview:'Обзор шлюза',nodes:'Узлы',models:'Модели',keys:'Ключи доступа',requests:'Журнал запросов'};
-const states = {ready:'Готов',cold:'Холодный',unavailable:'Недоступен',unknown:'Неизвестно',draining:'Выводится'};
+const states = {closed:'Вне расписания',ready:'Готов',cold:'Холодный',unavailable:'Недоступен',unknown:'Неизвестно',draining:'Выводится'};
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
 const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;
 const keyName = k => snapshot.stand ? (k.id==='lab'?'Только lab':'Все узлы') : k.tenant+' · '+short(k.id);
@@ -81,7 +81,7 @@ async function api(url, body, revision) {
   if(body) headers['Content-Type']='application/json';
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
-    signal:AbortSignal.timeout(6000), redirect:'error'});
+    signal:AbortSignal.timeout(url===admin+"check-model"?35000:6000), redirect:'error'});
   if(response.status===401 && token===sentToken)logout(token?'Ключ оператора недействителен.':'');
   if(!response.ok) throw new Error(String(response.status));
   return response.json();
@@ -295,6 +295,7 @@ function inspect(section,v) {
     const probe=c=>[({timeout:'Таймаут',connect:'Нет соединения',transport:'Ошибка сети'})[c.result]||c.result,
       ms(c.ms),c.age+' с назад'].join(' · ');
     details(nodeLabel(v.id),[['Провайдер',v.provider],['Обработка',v.external?'Внешняя':'Частная'],['Статус',states[v.state]],['Группа',v.capacity_group],
+      ...(v.state==='closed'?[['Ближайшее открытие',v.next_open?new Date(v.next_open*1000).toLocaleString('ru-RU',{timeZoneName:'short'}):'Срок истёк']]:[]),
       ['Проверка',v.check?probe(v.check):'Нет данных'],
       ...(v.last_error?[['Последний сбой проверки',probe(v.last_error)]]:[]),
       ['В работе',v.inflight],...(v.max_inflight?[['Лимит узла',v.max_inflight]]:[]),['Модели',models.map(m=>m.id).join(', ')||'—']]);
@@ -388,11 +389,14 @@ function testRoute() {
     '<label>Модель<select id="model">'+options(models,selectedModel)+'</select></label>'+
     '<div class="fields"><label>Ключ доступа<select id="grant">'+options(keys,selectedKey)+'</select></label>'+
     stepper('limit','Лимит токенов',lastLimit,1000000)+'</div>'+
+    (snapshot.stand?'':'<label>Сценарий<select id="simulation">'+options([['','Текущая нагрузка'],
+      ...snapshot.nodes.map(n=>['node:'+n.id,'Отключить '+n.id]),
+      ...[...new Set(snapshot.nodes.map(n=>n.capacity_group))].map(id=>['group:'+id,'Занять группу '+id])],'')+'</select></label>')+
     '<div role="status" id="plan"></div><div class="actions"><p id="result">Предпросмотр не отправляет запрос модели.</p>'+
     (snapshot.stand?'<button class="primary" id="run" disabled>Отправить тест</button>':
       '<button class="secondary" id="toChat" disabled>'+icon('chat')+'Открыть чат</button>')+'</div>','route');
   const run=$('run'), plan=$('plan'), result=$('result');
-  const controls=[$('model'),$('grant'),$('limit')];
+  const controls=[$('model'),$('grant'),$('limit'),$('simulation')].filter(Boolean);
   let payload;
   async function preview() {
     const sequence=++planSequence;
@@ -411,10 +415,13 @@ function testRoute() {
     result.textContent='Предпросмотр не отправляет запрос модели.';
     plan.textContent='Проверяем доступ…';
     try {
-      const data=await api(admin+'route-preview',payload);
+      const scenario=$('simulation')?.value;
+      if(scenario)payload[scenario.startsWith('node:')?'offline':'busy_group']=scenario.slice(scenario.indexOf(':')+1);
+      const live=await api(admin+'route-preview',payload);
+      const data=live.simulation||live;
       if(sequence!==planSequence)return;
       const {model}=routes.get(selectedModel);
-      const reasons={provider_pin:'Другой провайдер',provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',node_capacity:'Узел занят',
+      const reasons={outside_hours:'Вне расписания',provider_pin:'Другой провайдер',provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',node_capacity:'Узел занят',
         capacity:'Нет мест',parameter_value:'Лимит вне диапазона',parameters:'Параметр не поддержан',
         privacy_chain:'Ограничение приватности',input_size:'Слишком большой запрос'};
       const rows=model.offers.filter(isChat).map(o=>{
@@ -423,10 +430,10 @@ function testRoute() {
           data.selected===o.id?state('Выбран','ok'):state('Доступен');
         return '<div class="row">'+code(o.node+(o.external?' · внешний':''))+description+'</div>';
       });
-      plan.innerHTML='<h3>Решение шлюза</h3>'+rows.join('');
+      plan.innerHTML='<h3>Решение шлюза</h3>'+(scenario?'<p>Сейчас '+code(live.selected||'нет маршрута')+' → в сценарии '+code(data.selected||'нет маршрута')+'</p>':'')+rows.join('');
       if(!data.selected)result.textContent='Нет подходящих узлов.';
       if(run)run.disabled=!data.selected;
-      if($('toChat'))$('toChat').disabled=!data.selected;
+      if($('toChat'))$('toChat').disabled=!!scenario||!data.selected;
     } catch(e) {
       if(sequence!==planSequence)return;
       plan.textContent=e.message==='404'?'Модель или ключ недоступны.':'Не удалось проверить маршрут.';
