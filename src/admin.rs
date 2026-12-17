@@ -20,7 +20,7 @@ use zato::{
     selection::{self, Preview},
 };
 
-pub fn router(s: Runtime) -> Router {
+pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
     Router::new()
         .route("/admin/v1/status", get(status))
         .route("/admin/v1/config", get(config))
@@ -43,7 +43,7 @@ pub fn router(s: Runtime) -> Router {
         .route("/admin/v1/rehearse", post(rehearse))
         .route("/admin/v1/check-model", post(check_model))
         .route_layer(middleware::from_fn_with_state(s.clone(), operator))
-        .merge(crate::console::pages())
+        .merge(crate::console::pages().layer(axum::Extension(data_addr)))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .with_state(s)

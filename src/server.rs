@@ -557,6 +557,23 @@ fn valid_settings(bundle: &Bundle, id: &str, settings: &NodeSettings) -> bool {
         .is_some_and(|d| settings.valid(r.capacity_groups[&d.capacity_group]))
 }
 
+async fn listener(ip: Ipv4Addr, port: u16) -> std::io::Result<TcpListener> {
+    if ip == Ipv4Addr::LOCALHOST {
+        return TcpListener::bind((ip, port)).await;
+    }
+    #[cfg(target_os = "linux")]
+    if crate::transport::tailnet(ip.into()) {
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        socket.set_reuseaddr(true)?;
+        socket.bind_device(Some(b"tailscale0"))?;
+        socket.bind((ip, port).into())?;
+        return socket.listen(1024);
+    }
+    Err(std::io::Error::other(
+        "expected loopback or Linux tailscale0 IPv4",
+    ))
+}
+
 pub async fn serve(
     root: &Path,
     store: Store,
@@ -574,8 +591,14 @@ pub async fn serve(
     }
     let prepared = prepare(root, committed.as_ref().map(|(digest, ..)| digest.as_str()))?;
     let sharing = Arc::new(crate::sharing::Sharing::load()?);
-    let data = TcpListener::bind((Ipv4Addr::LOCALHOST, data_port)).await?;
-    let admin = TcpListener::bind((Ipv4Addr::LOCALHOST, admin_port)).await?;
+    let ip = match std::env::var("ZATO_TAILNET_IP") {
+        Ok(value) => value.parse::<Ipv4Addr>()?,
+        Err(std::env::VarError::NotPresent) => Ipv4Addr::LOCALHOST,
+        Err(e) => return Err(e.into()),
+    };
+    let data = listener(ip, data_port).await?;
+    let admin = listener(ip, admin_port).await?;
+    let data_addr = data.local_addr()?;
     let revision = store.startup(&prepared.bundle)?;
     let activation = match committed {
         Some((_, rev, state)) => {
@@ -628,7 +651,7 @@ pub async fn serve(
                 .layer(axum::Extension(proxies))
                 .into_make_service_with_connect_info::<std::net::SocketAddr>()
         ),
-        axum::serve(admin, admin::router(runtime))
+        axum::serve(admin, admin::router(runtime, data_addr))
     )?;
     Ok(())
 }
@@ -652,5 +675,18 @@ impl Permit {
 impl Drop for StreamStop {
     fn drop(&mut self) {
         self.0.live.lock().unwrap().streams.remove(&self.1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reject_wildcard_lan_and_public_listeners() {
+        for ip in ["0.0.0.0", "192.168.1.1", "100.128.0.1", "8.8.8.8"] {
+            let err = listener(ip.parse().unwrap(), 0).await.unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::Other);
+        }
     }
 }

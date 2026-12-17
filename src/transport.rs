@@ -134,7 +134,7 @@ impl Origins {
     }
 }
 
-fn tailnet(ip: IpAddr) -> bool {
+pub(crate) fn tailnet(ip: IpAddr) -> bool {
     matches!(ip,IpAddr::V4(v) if u32::from(v)>>22 == u32::from_be_bytes([100,64,0,0])>>22)
 }
 

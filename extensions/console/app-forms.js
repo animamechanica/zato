@@ -199,7 +199,7 @@ function openAppForm(model,operation,key=''){
   const music=operation==='music.generate',image=operation==='image.generate',decision=operation==='decision.evaluate';
   const transcribe=operation==='audio.transcribe', speak=operation==='audio.speak';
   const speaker=operation==='audio.embed.speaker', upload=transcribe||speaker, speech=upload||speak;
-  const base='http://127.0.0.1:'+Number(snapshot.data_port);
+  const base='http://'+location.hostname+':'+Number(snapshot.data_port);
   let current,previous,nonce,lookup=false;
   form(label,glyph,
     '<div class="row appModel">'+code(model.id)+

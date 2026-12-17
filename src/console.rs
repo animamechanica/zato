@@ -4,7 +4,11 @@ use axum::{Router, response::IntoResponse, routing::get};
 
 macro_rules! file {
     ($mime:literal, $path:literal) => {
-        get(|| async { asset($mime, include_bytes!(concat!("../", $path))) })
+        get(
+            |axum::Extension(addr): axum::Extension<std::net::SocketAddr>| async move {
+                asset(addr, $mime, include_bytes!(concat!("../", $path)))
+            },
+        )
     };
 }
 
@@ -108,18 +112,19 @@ pub fn pages() -> Router<Runtime> {
         )
 }
 
-fn asset(mime: &'static str, text: &'static [u8]) -> impl IntoResponse {
+fn asset(addr: std::net::SocketAddr, mime: &'static str, text: &'static [u8]) -> impl IntoResponse {
+    let policy = format!(
+        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' http://{addr}; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    );
     (
         [
             ("content-type", mime),
             ("cache-control", "no-store"),
             ("x-frame-options", "DENY"),
             ("x-content-type-options", "nosniff"),
-            (
-                "content-security-policy",
-                "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
-            ),
+            ("content-security-policy", policy.as_str()),
         ],
         text,
     )
+        .into_response()
 }

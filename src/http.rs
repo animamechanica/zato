@@ -147,7 +147,7 @@ pub fn router(s: crate::server::Runtime, origin: String) -> Router {
         .with_state(s)
 }
 
-// Only the sibling loopback console may read data responses in a browser.
+// Only the sibling console may read data responses in a browser.
 // Inference still requires a separate data bearer. Cookies are never used.
 async fn console_origin(
     State(origin): State<String>,

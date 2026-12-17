@@ -555,7 +555,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
   const modes=Object.keys(textOperations).filter(op=>allowed.includes(op)&&catalog.some(m=>m.offers.some(o=>o.operation===op)));
   const startMode=modes.find(op=>find(model)?.offers.some(o=>o.operation===op))||modes[0];
   const title=modes.length>1?'Запрос к модели':startMode==='llm.chat'?'Чат с моделью':textOperations[startMode][0];
-  const endpoint='http://127.0.0.1:'+Number(snapshot.data_port)+'/v1';
+  const endpoint='http://'+location.hostname+':'+Number(snapshot.data_port)+'/v1';
   form(title,'chat',
     dataKeyField(expectedKey)+
     '<label'+(modes.length===1?' hidden':'')+'>Тип запроса<select id="apiMode">'+
