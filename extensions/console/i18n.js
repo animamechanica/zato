@@ -851,7 +851,7 @@ const english = {
   "Учебный пример. Запросы к шлюзу отключены.": "Demo only. Gateway requests disabled.",
   "Сверка по кнопке. Список для справки, маршруты не меняются.": "Check on demand. This list is informational. Routes stay unchanged.",
   "Сверка каждые 5 минут. Изменения видны в списке узлов. Маршруты не меняются.": "Check every 5 minutes. Changes appear in the node list. Routes stay unchanged.",
-  "Для подключения нужен отдельный проверенный пакет.": "Connecting this model requires a separate validated bundle.",
+  "Новые модели видны только в каталоге. Чтобы подключить их, добавьте модели и маршруты в конфигурацию ZATO, проверьте её и примените через «Узлы» → «Подключить узел».": "New models are only listed here. To connect them, add the models and routes to your ZATO configuration, validate it and apply it under Nodes → Connect node.",
   "Обновлено узлов ·": "Nodes refreshed ·",
   "· Ошибка сверки ·": "· Scan failed ·",
   "Обновить модели ·": "Refresh models ·",

@@ -112,6 +112,19 @@ async function run(page) {
   assert.match(await page.innerText('#scanInfo'),/Checked/);
   await shot('catalog-en-390');
   await page.keyboard.press('Escape');
+  const discovery=admin+'/admin/v1/discovery';
+  await page.route(discovery,route=>route.fulfill({json:{
+    summary:{checked:1700000000,monitor_only:true},
+    rows:['voice-a','voice-b'].map(id=>({id,status:'new',chat:false,vectors:false}))
+  }}));
+  await page.click('.scanNode');
+  await shown('#manualModels');
+  assert.match(await page.innerText('#manualModels'),/Nodes → Connect node/);
+  assert.equal(await page.locator('#inventoryRows .inset').count(),2);
+  assert.equal(await page.locator('#inventoryRows button').count(),0);
+  await shot('manual-models-390');
+  await page.keyboard.press('Escape');
+  await page.unroute(discovery);
   await page.click('.scanAll');
   await page.getByText('Nodes refreshed · 1 / 1').waitFor();
   await Promise.all([page.waitForEvent('load'),click('language')]);

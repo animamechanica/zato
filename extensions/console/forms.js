@@ -973,8 +973,7 @@ function inventory(node,initial='view'){
           const vectors=selectable&&r.vectors?'<button type="button" class="ui-button secondary" data-vectors="'+i+"\">"+msg("Проверить векторы")+"</button>":'';
           return '<div class="inset"><div class="detailAction">'+state(labels[r.status],r.status==='active'?'ok':r.status==='unknown'?'':'warn')+action+vectors+'</div>'+
             inventoryName(r.next||r.id)+(r.next?"<small>"+msg("Было ·")+" "+esc(short(r.id))+'</small>':'')+
-            (r.status==='missing'&&r.gated?"<small>"+msg("Запросы остановлены. После возврата модели выполните сверку.")+"</small>":'')+
-            (selectable&&!r.chat&&!r.vectors?"<small>"+msg("Для подключения нужен отдельный проверенный пакет.")+"</small>":'')+'</div>';
+            (r.status==='missing'&&r.gated?"<small>"+msg("Запросы остановлены. После возврата модели выполните сверку.")+"</small>":'')+'</div>';
         }).join('');
         $('inventoryRows').innerHTML=markup||"<p class=\"help\">"+msg("Нет совпадений")+"</p>";
         $('inventoryRows').querySelectorAll('button').forEach(b=>{
@@ -983,7 +982,10 @@ function inventory(node,initial='view'){
         });
         $('inventoryCount').textContent=found.length>40?msg("Первые 40 из")+" "+found.length+msg(". Уточните поиск."):'';
       };
-      list.innerHTML=(rows.length>6?"<input id=\"inventorySearch\" type=\"search\" class=\"ui-control\" aria-label=\""+msg("Поиск модели")+"\" placeholder=\""+msg("Найти модель")+"\">":'')+
+      const manual=rows.some(r=>r.status==='new'&&!r.chat&&!r.vectors);
+      list.innerHTML=(manual?'<p class="help" id="manualModels">'+
+        msg("Новые модели видны только в каталоге. Чтобы подключить их, добавьте модели и маршруты в конфигурацию ZATO, проверьте её и примените через «Узлы» → «Подключить узел».")+'</p>':'')+
+        (rows.length>6?"<input id=\"inventorySearch\" type=\"search\" class=\"ui-control\" aria-label=\""+msg("Поиск модели")+"\" placeholder=\""+msg("Найти модель")+"\">":'')+
         '<div class="formGroup" id="inventoryRows"></div><small id="inventoryCount"></small>';
       if($('inventorySearch'))$('inventorySearch').oninput=e=>render(e.target.value.trim().toLowerCase());
       render();
