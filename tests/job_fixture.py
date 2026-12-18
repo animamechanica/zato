@@ -126,8 +126,8 @@ class Adapter(App):
 
 
 @contextmanager
-def adapter(handler=Adapter):
-    with backend(handler=handler) as app:
+def adapter(handler=Adapter, *, port=0):
+    with backend(handler=handler, port=port) as app:
         app.lock = threading.Lock()
         app.received = threading.Event()
         app.jobs = {}

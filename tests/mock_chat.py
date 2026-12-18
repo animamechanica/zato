@@ -110,8 +110,8 @@ class App(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def backend(tls=None, handler=App):
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+def backend(tls=None, handler=App, *, port=0):
+    with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.calls = []

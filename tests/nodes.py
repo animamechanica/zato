@@ -11,6 +11,7 @@ import time
 
 from activation import CONFIG, change, serve
 from core import ADMIN, CONSOLE, PLAN, PREVIEW, call, chat, issue, request, wait_until
+from media import audio
 from mock_chat import App, BIN, MODEL, ROUTE, backend, bundle
 from text import REPLY, RESPONSES, text
 
@@ -161,11 +162,44 @@ def test(root, a, b):
         assert n2["name"] == other["name"] and n2["state"] == "draining"
         reset = change(admin, op, final["revision"], A, dict(EDIT, name=""))
         assert call(admin, NODES, op)[0]["name"] == ""
-        change(admin, op, reset["revision"], CONFIG + "/activate", dict(digest=digest))
-        wait_until(lambda: call(admin, NODES, op)[0]["state"] == "ready")
-        n1, n2 = call(admin, NODES, op)
-        assert n1["max_inflight"] == n1["timeout_secs"] == 1
-        assert n2["name"] == other["name"] and n2["state"] == "draining"
+        # Add unrelated models, then roll back after a process restart.
+        def expanded(registry, routes, bindings):
+            text(registry, routes, bindings)
+            audio(registry, routes, bindings)
+
+        stage = root / "staged" / "new"
+        stage.mkdir(parents=True)
+        added = bundle(stage, {"a": a, "b": b}, configure, extra=expanded)
+        stage.rename(stage.with_name(added))
+        before = len(b.calls)
+        token = issue(admin, op, providers=["b"])["secret"]
+
+        def publish(_):
+            conn, res = request(admin, CONFIG + "/activate", op, dict(digest=added),
+                                {"If-Match": f'"{reset["revision"]}"'})
+            res.read()
+            conn.close()
+            return res.status
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(publish, [1, 2])) == [200, 412]
+
+        def preserved(admin, data, expected):
+            wait_until(lambda: call(admin, NODES, op)[0]["state"] == "ready")
+            assert call(admin, CONFIG, op)["digest"] == expected
+            n1, n2 = call(admin, NODES, op)
+            assert n1["max_inflight"] == n1["timeout_secs"] == 1
+            assert n2["timeout_secs"] == 22 and n2["max_inflight"] == 1
+            assert n2["name"] == other["name"] and n2["state"] == "draining"
+            call(data, ROUTE, token, chat(), 503)
+            assert len(b.calls) == before
+
+        preserved(admin, data, added)
+    with serve(root, db, env) as (admin, data):
+        preserved(admin, data, added)
+        active = call(admin, CONFIG, op)
+        change(admin, op, active["revision"], CONFIG + "/activate", dict(digest=digest))
+        preserved(admin, data, digest)
         change(admin, op, final["revision"], A, EDIT, 412)
 
 
