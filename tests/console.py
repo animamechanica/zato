@@ -47,7 +47,7 @@ def handler(data, admin, op):
             if not self.allowed_host():
                 return self.send(b"", status=403)
             try:
-                if (self.path in ("/", "/console.css", "/console.js", "/forms.js", "/app-forms.js", "/analytics.js", "/ui")
+                if (self.path in ("/", "/console.css", "/console.js", "/i18n.js", "/forms.js", "/app-forms.js", "/analytics.js", "/ui")
                         or self.path.startswith("/ui/")):
                     conn = connect(admin)
                     try:

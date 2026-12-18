@@ -19,6 +19,13 @@ pub fn pages() -> Router<Runtime> {
             file!("text/html; charset=utf-8", "extensions/console/index.html"),
         )
         .route(
+            "/i18n.js",
+            file!(
+                "text/javascript; charset=utf-8",
+                "extensions/console/i18n.js"
+            ),
+        )
+        .route(
             "/console.js",
             file!(
                 "text/javascript; charset=utf-8",

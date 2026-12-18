@@ -490,3 +490,38 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .directoryKey {display:flex;justify-content:space-between;min-height:44px;width:100%;text-align:left;
   border-top:1px solid var(--border-subtle);padding-block:6px}
 .directoryKey:hover {background:var(--surface-2)}
+
+#language {font:800 14px var(--font-display)}
+th:has(.scanAll) {text-align:right;padding-bottom:8px}
+.scanAll.secondary {min-height:34px;padding:4px 9px;font-size:14px;white-space:nowrap;letter-spacing:normal}
+.scanNode.secondary {min-height:34px;width:34px;padding:0}
+.scanAll svg,.scanNode svg {width:16px;height:16px}
+@container(max-width:680px){
+  .scanAll.secondary {padding:4px 6px;font-size:13px;gap:4px}
+  .scanNode.secondary {width:36px;min-height:36px}
+}
+@container(max-width:420px){
+  .rowActions:has(.scanNode) {gap:2px}
+  table:has(.scanNode) td:nth-child(3) small {white-space:normal}
+}
+@media(max-width:369px){
+  .sidebar-brand .square {width:34px}
+}
+@media(max-width:1023px){
+  .shell-grid {grid-template-rows:auto 1fr}
+}
+@container(max-width:420px){
+  /* Put the status below the node name so long IDs keep room on phones. */
+  table:has(.scanNode),table:has(.scanNode) :is(thead,tbody) {display:block}
+  table:has(.scanNode) tr {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center
+  }
+  table:has(.scanNode) tbody tr {border-top:1px solid var(--border-subtle)}
+  table:has(.scanNode) td {height:auto;border:0}
+  table:has(.scanNode) th:nth-child(3) {display:none}
+  table:has(.scanNode) td:first-child {padding-bottom:2px}
+  table:has(.scanNode) td:nth-child(3) {
+    padding:0 6px 8px var(--gutter);width:auto;white-space:normal
+  }
+  table:has(.scanNode) :is(th,td):last-child {grid-area:1/2/3/3;width:auto}
+}

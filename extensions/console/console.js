@@ -4,23 +4,23 @@ const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
 const icon = name => '<svg aria-hidden="true"><use href="#'+name+'"/></svg>';
 const code = v => '<code>'+esc(v)+'</code>';
-const time = t => new Date(t).toLocaleTimeString('ru-RU');
+const time = t => new Date(t).toLocaleTimeString(uiLocale);
 const state = (text,tone='') => {
   const [variant,glyph]=({ok:['','check'],warn:['badge-warning','pulse'],bad:['badge-danger','stop']})[tone]||['badge-neutral',''];
   return '<span class="state ui-badge badge-pill '+variant+' '+tone+'">'+(glyph?icon(glyph):'')+esc(text)+'</span>';
 };
 const admin = '/admin/v1/';
-const titles = {analytics:'Статистика',overview:'Обзор шлюза',nodes:'Узлы',models:'Модели',keys:'Ключи доступа',requests:'Журнал запросов'};
-const states = {closed:'Вне расписания',ready:'Готов',cold:'Холодный',unavailable:'Недоступен',unknown:'Неизвестно',draining:'Выводится'};
+const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),nodes:msg("Узлы"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
+const states = {closed:msg("Вне расписания"),ready:msg("Готов"),cold:msg("Холодный"),unavailable:msg("Недоступен"),unknown:msg("Неизвестно"),draining:msg("Выводится")};
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
 const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;
-const keyName = k => snapshot.stand ? (k.id==='lab'?'Только lab':'Все узлы') : k.tenant+' · '+short(k.id);
+const keyName = k => snapshot.stand ? (k.id==='lab'?msg("Только lab"):msg("Все узлы")) : k.tenant+' · '+short(k.id);
 const nodeLabel = id => {
   const name=snapshot.nodes.find(n=>n.id===id)?.name;
   return name&&name!==id?name+' · '+id:id;
 };
-const nodeState = n => state(states[n.state]||'Неизвестно',n.state==='ready'?'ok':'warn');
-const outcome = r => state(r.code ?? 'Обрыв',r.outcome==='ok'?'ok':r.code===200?'warn':'bad');
+const nodeState = n => state(states[n.state]||msg("Неизвестно"),n.state==='ready'?'ok':'warn');
+const outcome = r => state(r.code ?? msg("Обрыв"),r.outcome==='ok'?'ok':r.code===200?'warn':'bad');
 const textOperations = {
   'llm.chat':['Chat','/chat/completions'],
   'llm.responses':['Responses','/responses'],
@@ -82,7 +82,7 @@ async function api(url, body, revision) {
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
     signal:AbortSignal.timeout(url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
-  if(response.status===401 && token===sentToken)logout(token?'Ключ оператора недействителен.':'');
+  if(response.status===401 && token===sentToken)logout(token?msg("Ключ оператора недействителен."):'');
   if(!response.ok) throw new Error(String(response.status));
   return response.json();
 }
@@ -112,7 +112,7 @@ function showLogin(message) {
   document.querySelector('.config').hidden=$('logout').hidden=$('workspace').hidden=true;
   $('login').hidden=false;
   $('token').value='';
-  connection('Вход');
+  connection(msg("Вход"));
   notice();
   $('toast').hidden=true;
   loginError(message);
@@ -136,10 +136,10 @@ async function refresh(force=false) {
     snapshot=next;
     document.body.classList.remove('locked');
     placeTools();
-    connection('В сети','ok');
-    $('environment').textContent=next.stand?'Локальный стенд':'Admin API';
-    $('updated').textContent='Обновлено в '+time(Date.now());
-    $('revision').innerHTML=icon('settings')+'Конфигурация<small>r'+Number(next.config.revision)+' · '+esc(next.config.digest.slice(0,8))+'</small>';
+    connection(msg("В сети"),'ok');
+    $('environment').textContent=next.stand?msg("Локальный стенд"):'Admin API';
+    $('updated').textContent=msg("Обновлено в")+" "+time(Date.now());
+    $('revision').innerHTML=icon('settings')+msg("Конфигурация")+"<small>r"+Number(next.config.revision)+' · '+esc(next.config.digest.slice(0,8))+'</small>';
     document.querySelector('.config').hidden=$('workspace').hidden=false;
     $('logout').hidden=!!next.stand;
     $('login').hidden=true;
@@ -150,10 +150,10 @@ async function refresh(force=false) {
     }else if(force||changed)render();
   } catch(e) {
     if(version!==generation) return;
-    if(!snapshot)return showLogin('Шлюз не отвечает. Обновите страницу для повторного входа.');
-    connection('Нет связи','bad');
+    if(!snapshot)return showLogin(msg("Шлюз не отвечает. Обновите страницу для повторного входа."));
+    connection(msg("Нет связи"),'bad');
     $('test').disabled=true;
-    notice('Не удалось обновить данные шлюза. Повторите подключение.');
+    notice(msg("Не удалось обновить данные шлюза. Повторите подключение."));
   } finally {
     if(version===generation || !snapshot){
       refreshing=false;
@@ -163,16 +163,16 @@ async function refresh(force=false) {
 }
 
 function titleLink(section) {
-  return '<div class="sectionHead"><h2>'+(section==='requests'?'Последние запросы':'Узлы')+
-    '</h2><a href="#'+section+'">Показать все'+icon('next')+'</a></div>';
+  return '<div class="sectionHead"><h2>'+(section==='requests'?msg("Последние запросы"):msg("Узлы"))+
+    '</h2><a href="#'+section+"\">"+msg("Показать все")+icon('next')+'</a></div>';
 }
 function summary() {
   const ready=snapshot.nodes.filter(n=>n.state==='ready').length;
   const data=[
-    ['nodes','Узлы в сети',ready+'<small>/ '+snapshot.nodes.length+'</small>'],
-    ['models','Модели',snapshot.models.length],
-    ['keys','Ключи',keyCount()],
-    ['requests','В работе',snapshot.nodes.reduce((sum,n)=>sum+n.inflight,0)]
+    ['nodes',msg("Узлы в сети"),ready+'<small>/ '+snapshot.nodes.length+'</small>'],
+    ['models',msg("Модели"),snapshot.models.length],
+    ['keys',msg("Ключи"),keyCount()],
+    ['requests',msg("В работе"),snapshot.nodes.reduce((sum,n)=>sum+n.inflight,0)]
   ];
   return '<div class="stats">'+data.map(([section,title,n])=>
     '<a class="stat" href="#'+section+'"><span class="metric-label">'+title+'</span><strong>'+n+'</strong></a>'
@@ -180,29 +180,62 @@ function summary() {
 }
 
 const columns={
-  nodes:['Узел','Провайдер','Статус','Группа','В работе'],
-  models:['Модель','Псевдонимы','Ревизия','Узлы'],
-  keys:['Клиент и ключ','Провайдеры','Модели','Лимит','Истекает'],
-  requests:['Время','Модель','Узел','Задержка','Токены','Статус']
+  nodes:[msg("Узел"),msg("Провайдер"),msg("Статус"),msg("Группа"),msg("В работе")],
+  models:[msg("Модель"),msg("Псевдонимы"),msg("Ревизия"),msg("Узлы")],
+  keys:[msg("Клиент и ключ"),msg("Провайдеры"),msg("Модели"),msg("Лимит"),msg("Истекает")],
+  requests:[msg("Время"),msg("Модель"),msg("Узел"),msg("Задержка"),msg("Токены"),msg("Статус")]
 };
 const narrow={nodes:[0,2,4], models:[0,1,3],keys:[0,1,3],requests:[0,1,5]};
 function cells(section,item) {
   switch(section) {
     case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.name||item.id)+'</strong></span>'+
       (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':''),
-      code(item.provider)+(item.external?'<small>Внешний</small>':''),nodeState(item)+(item.discovery?.error?'<small>Ошибка сверки</small>':item.discovery?.changes?'<small>Изменений · '+item.discovery.changes+'</small>':item.discovery?.updated?'<small>Модель обновлена</small>':''),code(item.capacity_group),
+      code(item.provider)+(item.external?"<small>"+msg("Внешний")+"</small>":''),nodeState(item)+(item.discovery?.error?"<small>"+msg("Ошибка сверки")+"</small>":item.discovery?.changes?"<small>"+msg("Изменений ·")+" "+item.discovery.changes+'</small>':item.discovery?.updated?"<small>"+msg("Модель обновлена")+"</small>":''),code(item.capacity_group),
       item.inflight+(item.max_inflight?' / '+item.max_inflight:'')];
     case 'models': return [code(item.id),code(item.aliases.join(', ')||'—'),
       '<code title="'+esc(item.revision)+'">'+esc(short(item.revision))+'</code>',new Set(item.offers.map(o=>o.node)).size];
     case 'keys': return ['<strong>'+esc(snapshot.stand?keyName(item):item.tenant)+'</strong><small>'+esc(short(item.id))+'</small>',
       code(item.policy.providers.join(', ')),code(item.policy.models.join(', ')),
-      item.policy.max_inflight,item.expires?esc(new Date(item.expires*1000).toLocaleString('ru-RU')):'Бессрочно'];
+      item.policy.max_inflight,item.expires?esc(new Date(item.expires*1000).toLocaleString(uiLocale)):msg("Бессрочно")];
     case 'requests': return [code(time(item.at)),code(item.model),code(item.node),
       code(elapsed(item.ms))+(Number.isFinite(item.gateway_ms)?'<small>ZATO · '+ms(item.gateway_ms)+'</small>':''),
       code(total(item.usage)),outcome(item)];
   }
 }
 
+let scanning=false;
+async function scanAll(){
+  if(scanning||!snapshot||snapshot.stand)return;
+  const revision=snapshot.config.revision;
+  const operator=token;
+  const nodes=snapshot.nodes.filter(n=>n.discovery);
+  const failed=[];
+  const focused=document.activeElement.matches('.scanAll');
+  scanning=true;
+  const buttons=document.querySelectorAll('.scanNode,.scanAll');
+  buttons.forEach(b=>b.disabled=true);
+  try{
+    // One provider at a time. The gateway serializes catalog changes.
+    for(const [index,node] of nodes.entries()){
+      if(!snapshot||operator!==token)return;
+      const label=document.querySelector('.scanAll span');
+      if(label)label.textContent=(index+1)+' / '+nodes.length;
+      try{
+        const {summary}=await api(admin+'discovery',{node:node.id,action:'scan'},revision);
+        if(summary.error)failed.push(node.id);
+      }catch{failed.push(node.id)}
+    }
+  }finally{
+    scanning=false;
+    buttons.forEach(b=>b.disabled=false);
+  }
+  if(!snapshot||operator!==token)return;
+  await refresh(true);
+  if(!snapshot||operator!==token)return;
+  if(focused&&document.activeElement===document.body)document.querySelector('.scanAll')?.focus({preventScroll:true});
+  toast(msg("Обновлено узлов ·")+" "+(nodes.length-failed.length)+' / '+nodes.length+
+    (failed.length?" "+msg("· Ошибка сверки ·")+" "+failed.join(', '):''));
+}
 function table(section,limit) {
   let records=snapshot[section].map((item,i)=>({item,i}));
   if(section==='requests' && page==='requests'){
@@ -210,21 +243,27 @@ function table(section,limit) {
       [r.id,r.model,r.resolved,r.node,r.code,r.outcome,r.key_id,r.tenant].join(' ').toLowerCase().includes(query.toLowerCase()));
   }
   if(!records.length) {
-    const text=section==='requests' ? (snapshot.requests.length?'Совпадений нет':
-      'Здесь появятся завершённые запросы с момента запуска шлюза.') :
-      section==='keys'?'Действующих ключей пока нет.':'Нет опубликованных данных.';
+    const text=section==='requests' ? (snapshot.requests.length?msg("Совпадений нет"):
+      msg("Здесь появятся завершённые запросы с момента запуска шлюза.")) :
+      section==='keys'?msg("Действующих ключей пока нет."):msg("Нет опубликованных данных.");
     return '<div class="empty sheet">'+icon('list')+'<p>'+text+'</p></div>';
   }
   const css=i=>narrow[section].includes(i)?'':' class="wide"';
   const header=columns[section].map((label,i)=>'<th'+css(i)+'>'+label+'</th>').join('');
   const body=records.slice(0,limit).map(({item,i})=>{
     const row=cells(section,item).map((cell,index)=>'<td'+css(index)+'>'+cell+'</td>').join('');
+    const label=msg("Обновить модели ·")+" "+esc(item.id);
+    const scan=section==='nodes'&&!snapshot.stand&&item.discovery?
+      '<button class="scanNode secondary" title="'+label+'" aria-label="'+label+'"'+(scanning?' disabled':'')+'>'+icon('reload')+'</button>':'';
     const edit=section==='nodes'&&!snapshot.stand?
-      '<button class="editNode secondary" aria-label="Изменить узел · '+esc(item.id)+'">'+icon('pencil')+'<span class="wide">Изменить</span></button>':'';
+      "<button class=\"editNode secondary\" aria-label=\""+msg("Изменить узел ·")+" "+esc(item.id)+'">'+icon('pencil')+"<span class=\"wide\">"+msg("Изменить")+"</span></button>":'';
     return '<tr data-section="'+section+'" data-index="'+i+'">'+row+
-      '<td><div class="rowActions">'+edit+'<button class="more" aria-label="Подробнее · '+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
+      '<td><div class="rowActions">'+scan+edit+"<button class=\"more\" aria-label=\""+msg("Подробнее ·")+" "+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
   }).join('');
-  return '<div class="sheet registryTable"><table><thead><tr>'+header+'<th aria-label="Подробности"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
+  const all=section==='nodes'&&!snapshot.stand&&snapshot.nodes.some(n=>n.discovery)?
+    "<button class=\"scanAll secondary\" title=\""+msg("Обновить модели всех узлов")+"\" aria-label=\""+msg("Обновить модели всех узлов")+"\""+
+    (scanning?' disabled':'')+'>'+icon('reload')+"<span>"+msg("Обновить все")+"</span></button>":'';
+  return '<div class="sheet registryTable"><table><thead><tr>'+header+'<th'+(all?'':" aria-label=\""+msg("Подробности")+"\"")+'>'+all+'</th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 function options(items,selected) {
@@ -236,14 +275,14 @@ function render() {
   if(snapshot.stand&&page==='analytics')page='overview';
   configureActions();
   const sub={
-    overview:snapshot.stand?'Тестовый шлюз работает локально. Ответы моделей имитируются.':'Состояние узлов и активной конфигурации',
-    models:'Опубликованные модели и их псевдонимы',
-    keys:snapshot.more_keys?'Последние 100 активных ключей':'Активные ключи данных и их ограничения',
-    nodes:'Состояние приложений и текущая нагрузка',
-    analytics:'Запросы через ZATO за выбранный период',
-    requests:snapshot.stand?'Последние 50 завершённых вызовов.':
-      'До 50 запросов за сутки · '+(!snapshot.logging?.available?'хранилище недоступно':
-        (snapshot.logging.local?'память и диск':'в памяти')+(snapshot.logging.otel?' · отправка в OpenTelemetry':''))
+    overview:snapshot.stand?msg("Тестовый шлюз работает локально. Ответы моделей имитируются."):msg("Состояние узлов и активной конфигурации"),
+    models:msg("Опубликованные модели и их псевдонимы"),
+    keys:snapshot.more_keys?msg("Последние 100 активных ключей"):msg("Активные ключи данных и их ограничения"),
+    nodes:msg("Состояние приложений и текущая нагрузка"),
+    analytics:msg("Запросы через ZATO за выбранный период"),
+    requests:snapshot.stand?msg("Последние 50 завершённых вызовов."):
+      msg("До 50 запросов за сутки ·")+" "+(!snapshot.logging?.available?msg("хранилище недоступно"):
+        (snapshot.logging.local?msg("память и диск"):msg("в памяти"))+(snapshot.logging.otel?" "+msg("· отправка в OpenTelemetry"):''))
   };
   document.querySelectorAll('nav a').forEach(el=>{
     el.classList.toggle('nav-active',el.hash==='#'+page);
@@ -262,15 +301,15 @@ function render() {
   } else if(page==='requests'){
     if(!$('search')){
       $('view').innerHTML='<section class="registry"><div class="filter"><label>'+icon('find')+
-        '<input class="ui-control" type="search" id="search" aria-label="Поиск по запросам" placeholder="Клиент, ключ, модель, ID или статус"></label>'+
-        '<select class="ui-control" id="filter" aria-label="Фильтр по узлу"></select></div><div id="results"></div></section>';
+        "<input class=\"ui-control\" type=\"search\" id=\"search\" aria-label=\""+msg("Поиск по запросам")+"\" placeholder=\""+msg("Клиент, ключ, модель, ID или статус")+"\"></label>"+
+        "<select class=\"ui-control\" id=\"filter\" aria-label=\""+msg("Фильтр по узлу")+"\"></select></div><div id=\"results\"></div></section>";
       $('search').value=query;
       $('search').oninput=e=>{query=e.target.value.trim();render()};
       $('filter').onchange=e=>{filter=e.target.value;render()};
     }
     const ids=new Set([...snapshot.nodes.map(n=>n.id),...snapshot.requests.map(r=>r.node).filter(Boolean)]);
     if(!ids.has(filter))filter='';
-    $('filter').innerHTML=options([['','Все узлы'],...Array.from(ids,id=>[id,nodeLabel(id)])],filter);
+    $('filter').innerHTML=options([['',msg("Все узлы")],...Array.from(ids,id=>[id,nodeLabel(id)])],filter);
     $('results').innerHTML=table('requests');
   } else $('view').innerHTML=table(page);
 }
@@ -294,42 +333,42 @@ function details(label,fields) {
 function inspect(section,v) {
   if(section==='nodes'){
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
-    const probe=c=>[({timeout:'Таймаут',connect:'Нет соединения',transport:'Ошибка сети'})[c.result]||c.result,
-      ms(c.ms),c.age+' с назад'].join(' · ');
-    details(nodeLabel(v.id),[['Провайдер',v.provider],['Обработка',v.external?'Внешняя':'Частная'],['Статус',states[v.state]],['Группа',v.capacity_group],
-      ...(v.state==='closed'?[['Ближайшее открытие',v.next_open?new Date(v.next_open*1000).toLocaleString('ru-RU',{timeZoneName:'short'}):'Срок истёк']]:[]),
-      ['Проверка',v.check?probe(v.check):'Нет данных'],
-      ...(v.last_error?[['Последний сбой проверки',probe(v.last_error)]]:[]),
-      ['В работе',v.inflight],...(v.max_inflight?[['Лимит узла',v.max_inflight]]:[]),['Модели',models.map(m=>m.id).join(', ')||'—']]);
+    const probe=c=>[({timeout:msg("Таймаут"),connect:msg("Нет соединения"),transport:msg("Ошибка сети")})[c.result]||c.result,
+      ms(c.ms),c.age+" "+msg("с назад")].join(' · ');
+    details(nodeLabel(v.id),[[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],[msg("Группа"),v.capacity_group],
+      ...(v.state==='closed'?[[msg("Ближайшее открытие"),v.next_open?new Date(v.next_open*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Срок истёк")]]:[]),
+      [msg("Проверка"),v.check?probe(v.check):msg("Нет данных")],
+      ...(v.last_error?[[msg("Последний сбой проверки"),probe(v.last_error)]]:[]),
+      [msg("В работе"),v.inflight],...(v.max_inflight?[[msg("Лимит узла"),v.max_inflight]]:[]),[msg("Модели"),models.map(m=>m.id).join(', ')||'—']]);
   }else if(section==='models'){
     const pinned=Object.keys(v.pinned||{});
-    details(v.id,[['Ревизия',v.revision],['Псевдонимы',v.aliases.join(', ')||'—'],
-      ...(pinned.length?[['С провайдером',pinned.join(', ')]]:[]),
-      ...(v.output_fingerprint?[['Отпечаток',v.output_fingerprint]]:[]),
-      ...v.offers.map(o=>[o.node+(o.external?' · внешний':''),!isText(o)?(isApp(o)?appTypes[o.operation].label+' · '+o.profile:o.operation):
+    details(v.id,[[msg("Ревизия"),v.revision],[msg("Псевдонимы"),v.aliases.join(', ')||'—'],
+      ...(pinned.length?[[msg("С провайдером"),pinned.join(', ')]]:[]),
+      ...(v.output_fingerprint?[[msg("Отпечаток"),v.output_fingerprint]]:[]),
+      ...v.offers.map(o=>[o.node+(o.external?" "+msg("· внешний"):''),!isText(o)?(isApp(o)?appTypes[o.operation].label+' · '+o.profile:o.operation):
         textOperations[o.operation][0]+' · '+(o.dimensions?o.dimensions+'D · '+o.features.join(', '):
-          o.features.includes('sse')?'JSON и SSE':'JSON')])]);
+          o.features.includes('sse')?msg("JSON и SSE"):'JSON')])]);
   }else if(section==='keys'){
     const p=v.policy;
-    details(keyName(v),[['ID',v.id],['Клиент',v.tenant],['Модели',p.models.join(', ')],
-      ['Провайдеры',p.providers.join(', ')],['Операции',p.operations.join(', ')],
-      ['Частная сеть',p.private_only?'Обязательна':'По выбору'],['Параллельных',p.max_inflight],
-      ['Резервный узел',p.allow_fallbacks?'Разрешён':'Запрещён']]);
+    details(keyName(v),[['ID',v.id],[msg("Клиент"),v.tenant],[msg("Модели"),p.models.join(', ')],
+      [msg("Провайдеры"),p.providers.join(', ')],[msg("Операции"),p.operations.join(', ')],
+      [msg("Частная сеть"),p.private_only?msg("Обязательна"):msg("По выбору")],[msg("Параллельных"),p.max_inflight],
+      [msg("Резервный узел"),p.allow_fallbacks?msg("Разрешён"):msg("Запрещён")]]);
   }else{
-    const handshake=v.code===101?' · подключение':'';
-    details('Запрос · '+time(v.at),[['ID',v.id],['Клиент',v.tenant],['ID ключа',v.key_id],['Операция',v.operation],['Модель',v.model],['Версия',v.resolved],
-      ['Узел',v.node],['HTTP',v.code],['Результат',v.outcome],['Попыток',v.attempts],
-      ['Общее время',elapsed(v.ms)],['Обработка в ZATO'+handshake,ms(v.gateway_ms)],
-      ['Ожидание узла с сетью'+handshake,ms(v.upstream_ms)],
-      ['Заголовки',ms(v.headers_ms)],['Первый байт',ms(v.ttfb_ms)],
-      ['Первый токен SSE',ms(v.ttft_ms)],['Входные токены',v.usage.prompt_tokens],
-      ['Из кеша',v.usage.input_cache_read],['Запись в кеш',v.usage.input_cache_write],
-      ['Выходные токены',v.usage.completion_tokens],['Рассуждение',v.usage.output_reasoning],
-      ...(v.output_limit ? [['Лимит ответа', v.output_limit+' ток.'],
-        ...(v.output_limit_exceeded ? [['Нарушение','Узел превысил лимит на '+(v.usage.completion_tokens-v.output_limit)+' ток.']] : [])] : []),
-      ['Источник',v.usage_source],['Конфигурация','r'+v.revision]]);
-    if(v.usage.service)$('detail').insertAdjacentHTML('beforeend',metricDetails('Метрики приложения',v.usage.service,serviceMetrics));
-    if(v.usage.gufo)$('detail').insertAdjacentHTML('beforeend',metricDetails('Метрики Gufo',v.usage.gufo));
+    const handshake=v.code===101?" "+msg("· подключение"):'';
+    details(msg("Запрос ·")+" "+time(v.at),[['ID',v.id],[msg("Клиент"),v.tenant],[msg("ID ключа"),v.key_id],[msg("Операция"),v.operation],[msg("Модель"),v.model],[msg("Версия"),v.resolved],
+      [msg("Узел"),v.node],['HTTP',v.code],[msg("Результат"),v.outcome],[msg("Попыток"),v.attempts],
+      [msg("Общее время"),elapsed(v.ms)],[msg("Обработка в ZATO")+handshake,ms(v.gateway_ms)],
+      [msg("Ожидание узла с сетью")+handshake,ms(v.upstream_ms)],
+      [msg("Заголовки"),ms(v.headers_ms)],[msg("Первый байт"),ms(v.ttfb_ms)],
+      [msg("Первый токен SSE"),ms(v.ttft_ms)],[msg("Входные токены"),v.usage.prompt_tokens],
+      [msg("Из кеша"),v.usage.input_cache_read],[msg("Запись в кеш"),v.usage.input_cache_write],
+      [msg("Выходные токены"),v.usage.completion_tokens],[msg("Рассуждение"),v.usage.output_reasoning],
+      ...(v.output_limit ? [[msg("Лимит ответа"), v.output_limit+" "+msg("ток.")],
+        ...(v.output_limit_exceeded ? [[msg("Нарушение"),msg("Узел превысил лимит на")+" "+(v.usage.completion_tokens-v.output_limit)+" "+msg("ток.")]] : [])] : []),
+      [msg("Источник"),v.usage_source],[msg("Конфигурация"),'r'+v.revision]]);
+    if(v.usage.service)$('detail').insertAdjacentHTML('beforeend',metricDetails(msg("Метрики приложения"),v.usage.service,serviceMetrics));
+    if(v.usage.gufo)$('detail').insertAdjacentHTML('beforeend',metricDetails(msg("Метрики Gufo"),v.usage.gufo));
   }
   if(!snapshot.stand){
     detailActions(section,v);
@@ -346,14 +385,16 @@ function navigate() {
   window.scrollTo(0,0);
 }
 $('view').onclick=e=>{
+  if(e.target.closest('.scanAll'))return scanAll();
   const tr=e.target.closest('tr[data-section]');
   if(!tr)return;
   const item=snapshot[tr.dataset.section][Number(tr.dataset.index)];
-  if(e.target.closest('.editNode'))editNode(item);
+  if(e.target.closest('.scanNode'))inventory(item,'scan');
+  else if(e.target.closest('.editNode'))editNode(item);
   else inspect(tr.dataset.section,item);
 };
 $('revision').onclick=()=>{
-  details('Конфигурация',[['Ревизия','r'+snapshot.config.revision],['SHA-256',snapshot.config.digest]]);
+  details(msg("Конфигурация"),[[msg("Ревизия"),'r'+snapshot.config.revision],['SHA-256',snapshot.config.digest]]);
   if(!snapshot.stand)detailActions('config',snapshot.config);
 };
 $('refresh').onclick=()=>refresh(true);
@@ -363,7 +404,7 @@ $('theme').onclick=()=>{
   root.classList.add('swapping');
   if(root.dataset.tone)delete root.dataset.tone;
   else root.dataset.tone='ink';
-  $('theme').setAttribute('aria-label',root.dataset.tone?'Светлая тема':'Тёмная тема');
+  $('theme').setAttribute('aria-label',root.dataset.tone?msg("Светлая тема"):msg("Тёмная тема"));
   void root.offsetWidth;
   requestAnimationFrame(()=>root.classList.remove('swapping'));
 };
@@ -381,7 +422,7 @@ $('modal').onclick=e=>{
 };
 window.addEventListener('hashchange',navigate);
 setInterval(()=>{
-  if(!document.hidden && snapshot && !$('modal').open) refresh();
+  if(!scanning && !document.hidden && snapshot && !$('modal').open) refresh();
 },10000);
 
 function testRoute() {
@@ -389,16 +430,16 @@ function testRoute() {
   const routes=routesFor('llm.chat');
   const models=[...routes.keys()].map(id=>[id,id]);
   lastLimit??=Math.min(96,chatModels()[0].offers.find(isChat)?.tokens?.[1]||16);
-  show('Проверка маршрута',
-    '<label>Модель<select id="model">'+options(models,selectedModel)+'</select></label>'+
-    '<div class="fields"><label>Ключ доступа<select id="grant">'+options(keys,selectedKey)+'</select></label>'+
-    stepper('limit','Лимит токенов',lastLimit,1000000)+'</div>'+
-    (snapshot.stand?'':'<label>Сценарий<select id="simulation">'+options([['','Текущая нагрузка'],
-      ...snapshot.nodes.map(n=>['node:'+n.id,'Отключить '+n.id]),
-      ...[...new Set(snapshot.nodes.map(n=>n.capacity_group))].map(id=>['group:'+id,'Занять группу '+id])],'')+'</select></label>')+
-    '<div role="status" id="plan"></div><div class="actions"><p id="result">Предпросмотр не отправляет запрос модели.</p>'+
-    (snapshot.stand?'<button class="primary" id="run" disabled>Отправить тест</button>':
-      '<button class="secondary" id="toChat" disabled>'+icon('chat')+'Открыть чат</button>')+'</div>','route');
+  show(msg("Проверка маршрута"),
+    "<label>"+msg("Модель")+"<select id=\"model\">"+options(models,selectedModel)+'</select></label>'+
+    "<div class=\"fields\"><label>"+msg("Ключ доступа")+"<select id=\"grant\">"+options(keys,selectedKey)+'</select></label>'+
+    stepper('limit',msg("Лимит токенов"),lastLimit,1000000)+'</div>'+
+    (snapshot.stand?'':"<label>"+msg("Сценарий")+"<select id=\"simulation\">"+options([['',msg("Текущая нагрузка")],
+      ...snapshot.nodes.map(n=>['node:'+n.id,msg("Отключить")+" "+n.id]),
+      ...[...new Set(snapshot.nodes.map(n=>n.capacity_group))].map(id=>['group:'+id,msg("Занять группу")+" "+id])],'')+'</select></label>')+
+    "<div role=\"status\" id=\"plan\"></div><div class=\"actions\"><p id=\"result\">"+msg("Предпросмотр не отправляет запрос модели.")+"</p>"+
+    (snapshot.stand?"<button class=\"primary\" id=\"run\" disabled>"+msg("Отправить тест")+"</button>":
+      '<button class="secondary" id="toChat" disabled>'+icon('chat')+msg("Открыть чат")+"</button>")+'</div>','route');
   const run=$('run'), plan=$('plan'), result=$('result');
   const controls=[$('model'),$('grant'),$('limit'),$('simulation')].filter(Boolean);
   let payload;
@@ -407,7 +448,7 @@ function testRoute() {
     if(run)run.disabled=true;
     if($('toChat'))$('toChat').disabled=true;
     if(!$('limit').checkValidity()){
-      plan.textContent='Укажите целое число от 1 до 1 000 000.';
+      plan.textContent=msg("Укажите целое число от 1 до 1 000 000.");
       return;
     }
     selectedKey=$('grant').value; selectedModel=$('model').value;
@@ -416,8 +457,8 @@ function testRoute() {
     payload={key_id:selectedKey,model:selectedModel,operation:'llm.chat',profile:'openai.chat.v1',
       parameters:{messages:null,max_tokens:lastLimit},features:[],
       input_bytes:new TextEncoder().encode(JSON.stringify(chat)).length};
-    result.textContent='Предпросмотр не отправляет запрос модели.';
-    plan.textContent='Проверяем доступ…';
+    result.textContent=msg("Предпросмотр не отправляет запрос модели.");
+    plan.textContent=msg("Проверяем доступ…");
     try {
       const scenario=$('simulation')?.value;
       if(scenario)payload[scenario.startsWith('node:')?'offline':'busy_group']=scenario.slice(scenario.indexOf(':')+1);
@@ -425,22 +466,22 @@ function testRoute() {
       const data=live.simulation||live;
       if(sequence!==planSequence)return;
       const {model}=routes.get(selectedModel);
-      const reasons={outside_hours:'Вне расписания',provider_pin:'Другой провайдер',provider_policy:'Закрыт ключом',not_ready:'Не готов',group_capacity:'Группа занята',node_capacity:'Узел занят',
-        capacity:'Нет мест',parameter_value:'Лимит вне диапазона',parameters:'Параметр не поддержан',
-        privacy_chain:'Ограничение приватности',input_size:'Слишком большой запрос'};
+      const reasons={outside_hours:msg("Вне расписания"),provider_pin:msg("Другой провайдер"),provider_policy:msg("Закрыт ключом"),not_ready:msg("Не готов"),group_capacity:msg("Группа занята"),node_capacity:msg("Узел занят"),
+        capacity:msg("Нет мест"),parameter_value:msg("Лимит вне диапазона"),parameters:msg("Параметр не поддержан"),
+        privacy_chain:msg("Ограничение приватности"),input_size:msg("Слишком большой запрос")};
       const rows=model.offers.filter(isChat).map(o=>{
         const reject=data.rejected.find(item=>item.offering===o.id);
         const description=reject?state(reasons[reject.reason]||reject.reason,'warn'):
-          data.selected===o.id?state('Выбран','ok'):state('Доступен');
-        return '<div class="row">'+code(o.node+(o.external?' · внешний':''))+description+'</div>';
+          data.selected===o.id?state(msg("Выбран"),'ok'):state(msg("Доступен"));
+        return '<div class="row">'+code(o.node+(o.external?" "+msg("· внешний"):''))+description+'</div>';
       });
-      plan.innerHTML='<h3>Решение шлюза</h3>'+(scenario?'<p>Сейчас '+code(live.selected||'нет маршрута')+' → в сценарии '+code(data.selected||'нет маршрута')+'</p>':'')+rows.join('');
-      if(!data.selected)result.textContent='Нет подходящих узлов.';
+      plan.innerHTML="<h3>"+msg("Решение шлюза")+"</h3>"+(scenario?"<p>"+msg("Сейчас")+" "+code(live.selected||msg("нет маршрута"))+" "+msg("→ в сценарии")+" "+code(data.selected||msg("нет маршрута"))+'</p>':'')+rows.join('');
+      if(!data.selected)result.textContent=msg("Нет подходящих узлов.");
       if(run)run.disabled=!data.selected;
       if($('toChat'))$('toChat').disabled=!!scenario||!data.selected;
     } catch(e) {
       if(sequence!==planSequence)return;
-      plan.textContent=e.message==='404'?'Модель или ключ недоступны.':'Не удалось проверить маршрут.';
+      plan.textContent=e.message==='404'?msg("Модель или ключ недоступны."):msg("Не удалось проверить маршрут.");
     }
   }
   for(const control of controls)control.oninput=preview;
@@ -448,13 +489,13 @@ function testRoute() {
   if(run)run.onclick=async()=>{
     run.disabled=true;
     controls.forEach(el=>el.disabled=true);
-    result.textContent='Выполняется запрос Chat…';
+    result.textContent=msg("Выполняется запрос Chat…");
     try{
       const answer=await api('/run',payload);
-      result.textContent='HTTP '+answer.code+' · запрос '+answer.id.slice(0,8);
+      result.textContent='HTTP '+answer.code+" "+msg("· запрос")+" "+answer.id.slice(0,8);
       await refresh(true);
     }catch{
-      result.textContent='Не удалось подтвердить результат. Проверьте журнал.';
+      result.textContent=msg("Не удалось подтвердить результат. Проверьте журнал.");
     }finally{
       controls.forEach(el=>el.disabled=false);
       run.disabled=false;

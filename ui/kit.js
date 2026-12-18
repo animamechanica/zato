@@ -14,7 +14,7 @@ $('theme').onclick=()=>{
   const root=document.documentElement;
   if(root.dataset.tone)delete root.dataset.tone;
   else root.dataset.tone='ink';
-  $('theme').querySelector('span').textContent=root.dataset.tone?'Светлая тема':'Тёмная тема';
+  $('theme').querySelector('span').textContent=root.dataset.tone?msg("Светлая тема"):msg("Тёмная тема");
   $('theme').querySelector('use').setAttribute('href',root.dataset.tone?'#sun':'#moon');
 };
 document.querySelectorAll('[data-step]').forEach(button=>{
@@ -25,7 +25,7 @@ $('client').oninput=()=>{
   const valid=/^[a-zA-Z0-9._-]{0,128}$/.test($('client').value);
   $('client').setAttribute('aria-invalid',String(!valid));
   $('hint').classList.toggle('bad',!valid);
-  $('hint').textContent=valid?hint:'Проверьте символы в названии клиента.';
+  $('hint').textContent=valid?hint:msg("Проверьте символы в названии клиента.");
 };
 const reason=document.querySelector('textarea');
 reason.oninput=()=>{
@@ -45,9 +45,9 @@ $('resetKit').onclick=()=>{
   $('client').oninput();
 };
 function openDialog(danger){
-  $('modalTitle').textContent=danger?'Вывести узел':'Проверка маршрута';
+  $('modalTitle').textContent=danger?msg("Вывести узел"):msg("Проверка маршрута");
   $('accept').className='ui-button '+(danger?'danger':'primary');
-  $('accept').textContent=danger?'Вывести':'Готово';
+  $('accept').textContent=danger?msg("Вывести"):msg("Готово");
   $('modal').showModal();
 }
 $('preview').onclick=()=>openDialog(false);
@@ -57,20 +57,20 @@ let timer;
 $('accept').onclick=()=>{
   $('modal').close();
   $('toast').hidden=false;
-  $('toast').textContent='Пример выполнен. Данные не изменились.';
+  $('toast').textContent=msg("Пример выполнен. Данные не изменились.");
   clearTimeout(timer);
   timer=setTimeout(()=>{$('toast').hidden=true},2500);
 };
 
 $('kitGroup').addEventListener('select-option',e=>{
-  $('kitGroupValue').textContent={tenant:'Клиент · demo-agent',key_id:'Ключ · образец',
-    node:'Узел · alpha',model:'Модель · chat/default'}[e.detail];
+  $('kitGroupValue').textContent={tenant:msg("Клиент · demo-agent"),key_id:msg("Ключ · образец"),
+    node:msg("Узел · alpha"),model:msg("Модель · chat/default")}[e.detail];
 });
 for(const id of ['sampleActions','sampleSizes'])$(id).onclick=e=>{
   const button=e.target.closest('button');
   if(!button)return;
   if(button.classList.contains('danger'))return openDialog(true);
-  $('sampleResult').textContent='Выбрано — '+(button.textContent||button.getAttribute('aria-label'));
+  $('sampleResult').textContent=msg("Выбрано —")+" "+(button.textContent||button.getAttribute('aria-label'));
 };
 $('sampleToasts').onclick=e=>{
   const button=e.target.closest('button');
@@ -93,10 +93,10 @@ $('sampleSearch').oninput=filterSamples;
 function plotHours(count){
   const values=[14,28,22,58,45,19,32,55,47,38,61,24];
   $('sampleChart').replaceChildren();
-  $('samplePoint').textContent='Выберите столбец для просмотра числа запросов.';
+  $('samplePoint').textContent=msg("Выберите столбец для просмотра числа запросов.");
   values.forEach((value,i)=>{
     if(i<values.length-count)return;
-    const label=(8+i)+':00 · запросов '+value;
+    const label=(8+i)+msg(":00 · запросов")+" "+value;
     const button=document.createElement('button');
     button.setAttribute('aria-label',label);
     button.style.setProperty('--height',value/64*100+'%');
@@ -109,7 +109,7 @@ $('sampleRange').addEventListener('select-option',e=>plotHours(Number(e.detail))
 for(const card of document.querySelectorAll('.kit-fields')){
   const details=document.createElement('details');
   details.className='source';
-  details.innerHTML='<summary>Пример разметки</summary><pre></pre>';
+  details.innerHTML="<summary>"+msg("Пример разметки")+"</summary><pre></pre>";
   const copy=card.cloneNode(true);
   copy.querySelectorAll('.indicator').forEach(el=>el.remove());
   details.querySelector('pre').textContent=copy.innerHTML.trim().replace(/\n    /g,'\n');

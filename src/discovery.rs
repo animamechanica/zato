@@ -85,7 +85,7 @@ fn diff(d: &Deployment, scan: &Scan) -> Vec<Value> {
     let known: BTreeSet<_> = d
         .offerings
         .iter()
-        .filter(|o| supported(o))
+        .filter(|o| o.approved)
         .map(|o| &o.upstream_model)
         .collect();
     let mut rows = Vec::new();
@@ -104,12 +104,16 @@ fn diff(d: &Deployment, scan: &Scan) -> Vec<Value> {
         } else {
             "missing"
         };
+        let gated = d
+            .offerings
+            .iter()
+            .any(|o| supported(o) && &o.upstream_model == *old);
         let chat = d
             .offerings
             .iter()
             .any(|o| supported(o) && o.operation == CHAT && &o.upstream_model == *old);
         rows.push(
-            json!({"id":old,"status":status,"next":next,"chat":chat,"vectors":vectors&&!chat}),
+            json!({"id":old,"status":status,"gated":gated,"next":next,"chat":chat,"vectors":vectors&&!chat}),
         );
     }
     let bases: HashSet<_> = scan.ids.iter().filter_map(|id| family(id)).collect();
@@ -169,7 +173,7 @@ impl Cache {
             .registry
             .deployments
             .iter()
-            .find(|d| d.id == id && d.offerings.iter().any(supported))
+            .find(|d| d.id == id && d.offerings.iter().any(|o| o.approved))
         else {
             return Value::Null;
         };
@@ -178,7 +182,7 @@ impl Cache {
             .iter()
             .filter(|r| !matches!(r["status"].as_str(), Some("active" | "unknown")))
             .count();
-        json!({"mode":mode(s,id),"checked":scan.checked,"error":scan.error,"changes":changes,"updated":scan.updated})
+        json!({"mode":mode(s,id),"monitor_only":!d.offerings.iter().any(supported),"checked":scan.checked,"error":scan.error,"changes":changes,"updated":scan.updated})
     }
 }
 
@@ -302,7 +306,9 @@ pub async fn handle(
         .deployments
         .iter()
         .find(|d| {
-            d.id == cmd.node && s.upstreams.contains_key(&d.id) && d.offerings.iter().any(supported)
+            d.id == cmd.node
+                && s.upstreams.contains_key(&d.id)
+                && d.offerings.iter().any(|o| o.approved)
         })
         .ok_or(INVALID)?;
     let _guard = if matches!(cmd.action, Action::View) {
@@ -397,7 +403,7 @@ pub async fn poll(app: Runtime) {
             let mode = mode(&s, &d.id);
             if mode == Mode::Manual
                 || !s.upstreams.contains_key(&d.id)
-                || !d.offerings.iter().any(supported)
+                || !d.offerings.iter().any(|o| o.approved)
                 || !s.ready(&d.id)
             {
                 continue;

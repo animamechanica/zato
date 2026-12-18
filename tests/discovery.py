@@ -147,7 +147,34 @@ def vectors(root, a):
         call(data, EMBED, key, dict(model="vector-2", input="sample", dimensions=3), 400)
 
 
+def audio_inventory(root, a):
+    from core import gateway, CONSOLE
+    from media import audio
+
+    def audio_only(registry, routes, bindings):
+        registry["models"].clear()
+        registry["aliases"].clear()
+        registry["deployments"][0]["offerings"].clear()
+        routes.clear()
+        bindings.clear()
+        audio(registry, routes, bindings)
+
+    a.scans = 0
+    a.catalog = models("stt-internal", "new-voice")
+    with gateway(root, {"a": a}, extra=audio_only) as (_, admin, op, _):
+        view = call(admin, CONSOLE, op)
+        assert view["nodes"][0]["discovery"]["monitor_only"]
+        headers = {"If-Match": '"%d"' % view["config"]["revision"]}
+        body = dict(node="a-01", action="scan")
+        result = call(admin, DISC, op, body, headers=headers)
+        assert [r["status"] for r in result["rows"]] == ["active", "missing", "new"]
+        assert not any(r.get("gated") or r["chat"] or r["vectors"] for r in result["rows"])
+        call(admin, DISC, op, dict(body, action="mode", mode="auto"), 400, headers)
+
+
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
+        audio_inventory(Path(work), app)
     with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
         vectors(Path(work), app)
     with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
