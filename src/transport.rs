@@ -24,6 +24,8 @@ pub struct Pin {
     tunnel_port: Option<u16>,
     unix_socket: Option<PathBuf>,
     tailnet_interface: Option<String>,
+    #[serde(default)]
+    allow_loopback_bearer: bool,
 }
 
 pub struct Origins(Vec<Pin>);
@@ -279,7 +281,22 @@ impl Upstream {
                 .tls_built_in_root_certs(false)
                 .add_root_certificate(root);
         }
-        let portable = external
+        // The operator must explicitly trust the local listener. Never extend
+        // this exception to a DNS name, an external provider or a socket proxy.
+        let local = pin.is_some_and(|p| p.allow_loopback_bearer);
+        if local
+            && (tls
+                || external
+                || socket.is_some()
+                || !ip.is_loopback()
+                || literal != Some(ip)
+                || d.auth.mode != "file"
+                || !origin.ends_with(&format!(":{port}")))
+        {
+            return Err(bad);
+        }
+        let portable = local
+            || external
             || vpn.is_some()
             || ip.is_loopback() && pin.is_some_and(|p| p.ca_file.is_some());
         let bearer = match (
@@ -288,7 +305,7 @@ impl Upstream {
         ) {
             ("none", None) => None,
             ("file", Some(path))
-                if (tls || vpn.is_some())
+                if (tls || vpn.is_some() || local)
                     && d.auth
                         .reference
                         .as_deref()
@@ -319,7 +336,7 @@ impl Upstream {
             }
             _ => {
                 return Err(
-                    "upstream credential requires matching HTTPS or interface-bound tailnet pin",
+                    "upstream credential requires matching HTTPS, trusted loopback or interface-bound tailnet pin",
                 );
             }
         };
@@ -366,6 +383,44 @@ impl Upstream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loopback_bearer_requires_explicit_private_literal_and_exact_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("embed");
+        fs::write(&file, "fixture-only").unwrap();
+        let origin = "http://127.0.0.1:31377";
+        let mut d: Deployment = serde_json::from_value(serde_json::json!({
+            "id":"embed","provider":"private","app":"test","base_url":origin,
+            "auth":{"mode":"file","ref":"file:/run/secrets/embed"},
+            "enabled":true,"capacity_group":"embed","offerings":[]
+        }))
+        .unwrap();
+        let mut pin: Pin = serde_json::from_value(serde_json::json!({
+            "deployment":"embed","origin":origin,"ip":"127.0.0.1","bearer_file":file
+        }))
+        .unwrap();
+        assert!(Upstream::new(&d, None).is_err());
+        assert!(Upstream::new(&d, Some(&pin)).is_err());
+        pin.allow_loopback_bearer = true;
+        assert!(Upstream::new(&d, Some(&pin)).unwrap().bearer.is_some());
+        pin.external_provider = Some("private".into());
+        assert!(Upstream::new(&d, Some(&pin)).is_err());
+        pin.external_provider = None;
+        d.auth.reference = Some("file:/run/secrets/other".into());
+        assert!(Upstream::new(&d, Some(&pin)).is_err());
+        d.auth.reference = Some("file:/run/secrets/embed".into());
+        for (host, ip) in [
+            ("localhost:31377", "127.0.0.1"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("100.96.42.126:31377", "100.96.42.126"),
+        ] {
+            pin.ip = ip.parse().unwrap();
+            pin.origin = format!("http://{host}");
+            d.base_url.clone_from(&pin.origin);
+            assert!(Upstream::new(&d, Some(&pin)).is_err());
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn http_bearer_requires_interface_and_exact_tailnet_pin() {
