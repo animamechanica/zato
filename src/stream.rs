@@ -154,6 +154,15 @@ impl Observer {
     }
 }
 
+pub fn check_responses(bytes: &[u8], expected: &str) -> bool {
+    let mut obs = Observer {
+        response_model: Some(expected.into()),
+        ..Default::default()
+    };
+    obs.observe(bytes, &mut Usage::default());
+    obs.outcome() == Some("ok")
+}
+
 pub fn check_chat(bytes: &[u8], expected: &str, usage: &mut Usage) -> Result<(), &'static str> {
     let mut obs = Observer {
         check_model: Some(expected.into()),

@@ -26,7 +26,7 @@ pub type Shared = Arc<Server>;
 
 #[derive(Clone)]
 pub struct Runtime {
-    current: Arc<RwLock<Shared>>,
+    pub(crate) current: Arc<RwLock<Shared>>,
     pub root: Arc<PathBuf>,
     writer: Arc<tokio::sync::Mutex<()>>,
 }
@@ -48,7 +48,15 @@ impl Prepared {
         old: &Shared,
         confirmation: Option<String>,
     ) -> Result<(Activation, zato::auth::Publication), Fault> {
-        let mut state = Activation::default();
+        let rollback = old.activation.previous_digest.as_ref() == Some(&self.bundle.digest);
+        let mut state = Activation {
+            previous_digest: if self.bundle.digest == old.bundle.digest {
+                old.activation.previous_digest.clone()
+            } else {
+                Some(old.bundle.digest.clone())
+            },
+            ..Default::default()
+        };
         let mut resets = Vec::new();
         let before = &old.bundle.registry;
         let after = &self.bundle.registry;
@@ -76,6 +84,23 @@ impl Prepared {
                     resets.push(d.id.clone());
                 }
                 continue;
+            }
+            if let Some(mode) = old.activation.discovery.get(&d.id) {
+                use zato::auth::DiscoveryMode;
+                let next_mode = if *mode == DiscoveryMode::Auto
+                    && rollback
+                    && replacement.is_some_and(|new| {
+                        new.offerings.iter().any(|o| {
+                            !d.offerings.iter().any(|prev| {
+                                prev.id == o.id && prev.upstream_model == o.upstream_model
+                            })
+                        })
+                    }) {
+                    DiscoveryMode::Notify
+                } else {
+                    *mode
+                };
+                state.discovery.insert(d.id.clone(), next_mode);
             }
             if drained {
                 state.drained.push(d.id.clone());
@@ -122,6 +147,7 @@ pub struct Server {
     pub global: Arc<Semaphore>,
     pub activation: Activation,
     pub data_port: u16,
+    pub discovery: Arc<crate::discovery::Cache>,
     live: Arc<Mutex<Live>>,
 }
 
@@ -183,6 +209,7 @@ impl Server {
             states.insert(id.clone(), "draining".into());
         }
         Observations {
+            missing: self.discovery.missing(),
             reserved: Default::default(),
             owner_busy: live.owners.keys().cloned().collect(),
             states,
@@ -528,6 +555,28 @@ impl Runtime {
                 return Err(Fault(412, "revision_conflict"));
             }
             let (next, activation, mutation) = match change {
+                Change::Discovery(id, mode) => {
+                    if !old.upstreams.contains_key(&id) {
+                        return Err(INVALID);
+                    }
+                    let mut state = old.activation.clone();
+                    state.discovery.insert(id.clone(), mode);
+                    (
+                        Prepared {
+                            bundle: old.bundle.clone(),
+                            upstreams: old.upstreams.clone(),
+                        },
+                        state,
+                        Mutation::Discovery(id),
+                    )
+                }
+                Change::Sync(id) => {
+                    let next = self.stage(id).await?;
+                    let (state, plan) = next.transition(&old, None)?;
+                    let mut state = state;
+                    state.discovery.clone_from(&old.activation.discovery);
+                    (next, state, Mutation::Sync(plan))
+                }
                 Change::Activate(id, confirmation) => {
                     let next = self.stage(id).await?;
                     let (state, plan) = next.transition(&old, confirmation)?;
@@ -580,14 +629,19 @@ impl Runtime {
                 )
                 .await?;
             let s = Arc::new(Server {
-                bundle: next.bundle,
+                bundle: next.bundle.clone(),
                 upstreams: next.upstreams,
                 revision,
-                activation,
                 sharing: old.sharing.clone(),
                 store: old.store.clone(),
                 live: old.live.clone(),
                 recent: old.recent.clone(),
+                discovery: if Arc::ptr_eq(&next.bundle, &old.bundle) {
+                    old.discovery.clone()
+                } else {
+                    Arc::new(old.discovery.carry(&next.bundle, &activation))
+                },
+                activation,
                 data_port: old.data_port,
                 global: old.global.clone(),
             });
@@ -610,6 +664,8 @@ impl Runtime {
 }
 
 pub enum Change {
+    Sync(String),
+    Discovery(String, zato::auth::DiscoveryMode),
     Activate(String, Option<String>),
     Node {
         id: String,
@@ -701,6 +757,7 @@ pub async fn serve(
         upstreams: prepared.upstreams,
         global: Arc::new(Semaphore::new(64)),
         activation,
+        discovery: Arc::default(),
         data_port: data.local_addr()?.port(),
         live: Arc::new(Mutex::new(Live {
             revision,
@@ -715,6 +772,7 @@ pub async fn serve(
         root: Arc::new(root.into()),
         writer: Arc::new(tokio::sync::Mutex::new(())),
     };
+    tokio::spawn(crate::discovery::poll(runtime.clone()));
     println!(
         "{}",
         json!({"data":format!("http://{}",data.local_addr()?),

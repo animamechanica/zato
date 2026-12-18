@@ -121,3 +121,69 @@ impl Store {
             .await
     }
 }
+
+// Reconstruct the only mutation delegated to the background scanner from
+// committed state. Even without any live keys, a sync cannot add a route,
+// change a provider, switch vector spaces, or grant itself automatic mode.
+pub(super) fn check_sync(db: &Connection, next: &Bundle, state: &Activation) -> Result<()> {
+    let (digest, document, details): (String, String, String) = db.query_row(
+        "SELECT digest, document_json, details_json FROM active_config
+         JOIN config_revisions USING(revision_id)
+         JOIN audit_events ON event_id=activation WHERE singleton=1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let mut previous: Activation =
+        serde_json::from_str(&details).map_err(|_| Error::Unavailable)?;
+    previous.previous_digest = Some(digest);
+    if json!(previous) != json!(state) {
+        return Err(Error::Conflict);
+    }
+    let mut expected: Value = serde_json::from_str(&document).map_err(|_| Error::Unavailable)?;
+    let registry = &mut expected["registry.yaml"];
+    let mut edit = None;
+    for (i, d) in next.registry.deployments.iter().enumerate() {
+        if previous.discovery.get(&d.id) != Some(&DiscoveryMode::Auto)
+            || previous.drained.contains(&d.id)
+            || !d.enabled
+            || !next
+                .registry
+                .provider(&d.provider)
+                .is_some_and(|p| p.data_policy == "private" && p.processing_chain_private)
+        {
+            continue;
+        }
+        for (j, o) in d.offerings.iter().enumerate() {
+            let row = &registry["deployments"][i]["offerings"][j];
+            let old = row["upstream_model"].as_str().ok_or(Error::Conflict)?;
+            if old == o.upstream_model {
+                continue;
+            }
+            let family = crate::registry::revision_family(old).ok_or(Error::Conflict)?;
+            if !o.approved
+                || !matches!(
+                    o.operation.as_str(),
+                    crate::registry::CHAT | crate::registry::RESPONSES
+                )
+                || crate::registry::revision_family(&o.upstream_model) != Some(family)
+            {
+                return Err(Error::Conflict);
+            }
+            let change = (&d.id, &o.model, &o.upstream_model);
+            if edit.replace(change).is_some_and(|prior| prior != change) {
+                return Err(Error::Conflict);
+            }
+            registry["deployments"][i]["offerings"][j]["upstream_model"] = json!(o.upstream_model);
+        }
+    }
+    let (_, model, id) = edit.ok_or(Error::Conflict)?;
+    let row = registry["models"]
+        .as_array_mut()
+        .and_then(|rows| rows.iter_mut().find(|r| r["id"] == *model))
+        .ok_or(Error::Conflict)?;
+    row["revision"] = json!(id);
+    if expected != next.document {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}

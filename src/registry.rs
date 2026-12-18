@@ -18,6 +18,16 @@ pub const RESPONSES: &str = "llm.responses";
 pub const CHAT: &str = "llm.chat";
 pub const CHAT_PROFILE: &str = "openai.chat.v1";
 
+pub fn revision_family(id: &str) -> Option<&str> {
+    let (base, hash) = id.rsplit_once("-sha256-")?;
+    (!base.is_empty()
+        && hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')))
+    .then_some(base)
+}
+
 pub fn embedding(operation: &str) -> bool {
     matches!(operation, EMBED | SPEAKER)
 }

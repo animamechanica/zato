@@ -344,7 +344,7 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                             offers.push(json!({"model":o.model,"operation":o.operation,"profile":o.profile,
                               "provider":d.provider,"private":private,"parameters":o.parameters,"domains":o.domains,
                               "features":o.features,"max_input_bytes":o.limits.max_input_bytes,
-                              "ready":obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
+                              "ready":!obs.missing.contains(&o.id) && obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
                               "probe_age":s.probe(&d.id).and_then(|v|v.age()),"next_open":next,
                               "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)}));
                         }

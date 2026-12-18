@@ -73,6 +73,10 @@ def scenario(root, app, name, trust, mismatch=False, external=False, portable=Fa
         assert states() == "ready"
         client = issue(admin, operator, providers=["a"])["secret"]
         if external:
+            revision=call(admin, ADMIN + "/config", operator)["revision"]
+            for action in (dict(action="mode",mode="auto"),dict(action="prepare",id="new")):
+                call(admin, ADMIN+"/discovery",operator,dict(node="a-01",**action),400,
+                     {"If-Match":f'"{revision}"'})
             probes = len(app.probes)
             assert not call(info["data"], MODELS, client)["data"]
             call(info["data"], ROUTE, client, chat(), 503)

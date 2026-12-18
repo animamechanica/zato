@@ -2,6 +2,7 @@ mod admin;
 mod analytics;
 mod console;
 mod decisions;
+mod discovery;
 mod dispatch;
 mod forwarded;
 mod gufo;

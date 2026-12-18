@@ -23,6 +23,7 @@ use zato::{
 pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
     Router::new()
         .route("/admin/v1/status", get(status))
+        .route("/admin/v1/discovery", post(crate::discovery::handle))
         .route("/admin/v1/config", get(config))
         .route("/admin/v1/config/validate", post(validate))
         .route("/admin/v1/config/activate", post(activate))
@@ -119,9 +120,11 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
     for node in &mut nodes {
         let id = node["id"].as_str().unwrap();
         let probe = s.probe(id).unwrap_or_default();
+        let discovery = s.discovery.summary(&s, id);
         if let Some(metrics) = s.gufo(id) {
             node["gufo"] = metrics;
         }
+        node["discovery"] = discovery;
         node["probe_age"] = json!(probe.age());
         node["check"] = json!(probe.check.map(|c| c.view()));
         node["last_error"] = json!(probe.last_error.map(|c| c.view()));
@@ -171,7 +174,7 @@ struct Digest {
     digest: String,
 }
 
-fn expected(h: &HeaderMap) -> Result<i64, Fault> {
+pub(crate) fn expected(h: &HeaderMap) -> Result<i64, Fault> {
     let raw = crate::http::single(h, "if-match")?.ok_or(Fault(428, "revision_required"))?;
     let id = raw
         .strip_prefix('"')
@@ -220,7 +223,14 @@ async fn packages(State(app): State<Runtime>) -> Result<Json<Value>, Fault> {
             }
         }
         candidates.sort_unstable();
-        Json(json!({"base":base,"staged":candidates}))
+        let previous = app
+            .current
+            .read()
+            .unwrap()
+            .activation
+            .previous_digest
+            .clone();
+        Json(json!({"base":base,"staged":candidates,"previous":previous}))
     })
     .await
     .map_err(|_| crate::http::UNAVAILABLE)
@@ -253,8 +263,22 @@ async fn inspect(
                 "external":candidate.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external")})
         })
         .collect();
+    let model_changes: Vec<_> = candidate
+        .bundle
+        .registry
+        .models
+        .iter()
+        .filter_map(|m| {
+            let previous = old.bundle.registry.model(&m.id).map(|p| &p.revision);
+            (previous != Some(&m.revision)).then(|| {
+                let dimensions=candidate.bundle.registry.deployments.iter()
+                    .flat_map(|d|&d.offerings).filter(|o|o.model==m.id).find_map(|o|o.dimensions());
+                json!({"id":m.id,"revision":m.revision,"previous":previous,"dimensions":dimensions,"operations":m.operations})
+            })
+        })
+        .collect();
     Ok(Json(
-        json!({"nodes":nodes,"aliases":candidate.bundle.registry.aliases,"state":state,"impact":impact}),
+        json!({"model_changes":model_changes,"nodes":nodes,"aliases":candidate.bundle.registry.aliases,"state":state,"impact":impact}),
     ))
 }
 

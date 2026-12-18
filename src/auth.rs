@@ -92,6 +92,19 @@ pub struct Activation {
     pub drained: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, NodeSettings>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub discovery: BTreeMap<String, DiscoveryMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_digest: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiscoveryMode {
+    #[default]
+    Manual,
+    Notify,
+    Auto,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -115,6 +128,8 @@ impl NodeSettings {
 
 pub enum Mutation {
     Publish(Publication),
+    Sync(Publication),
+    Discovery(String),
     Activate,
     Drain(String, String),
     Settings(String, String),
@@ -439,13 +454,26 @@ impl Store {
         change: Mutation,
     ) -> Result<i64> {
         self.run(true, move |db, s| {
-            let actor = s.operator(db, &operator)?;
+            let automatic = matches!(change, Mutation::Sync(_));
+            let actor = if automatic {
+                publication::check_sync(db, &bundle, &state)?;
+                "model-sync".to_owned()
+            } else {
+                s.operator(db, &operator)?
+            };
             let stamp = now()?;
             spaces::check(db, &bundle)?;
             let mut details = json!(state);
             let action = match change {
-                Mutation::Publish(plan) => {
+                Mutation::Discovery(id) => {
+                    details["id"] = id.into();
+                    "deployment.discovery"
+                }
+                Mutation::Publish(plan) | Mutation::Sync(plan) => {
                     let report = plan.report(db, &bundle, expected)?;
+                    if automatic && (report["required"] == true || report["changes"] != json!([])) {
+                        return Err(Error::Conflict);
+                    }
                     if (report["required"] == true || plan.confirmation.is_some())
                         && plan.confirmation.as_deref() != report["confirmation"].as_str()
                     {
@@ -453,7 +481,11 @@ impl Store {
                     }
                     details["publication"] =
                         json!({"resets":plan.resets,"confirmation":report["confirmation"]});
-                    "config.activate"
+                    if automatic {
+                        "config.sync"
+                    } else {
+                        "config.activate"
+                    }
                 }
                 Mutation::Activate => "config.activate",
                 Mutation::Drain(id, reason) => {

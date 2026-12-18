@@ -58,6 +58,7 @@ impl Request {
 
 #[derive(Default)]
 pub struct Observations {
+    pub missing: HashSet<String>,
     pub reserved: HashSet<String>,
     pub owner_busy: HashSet<String>,
     pub groups: HashMap<String, usize>,
@@ -256,6 +257,8 @@ pub fn rank<'a>(
                 "privacy_chain"
             } else if !d.enabled || !o.approved {
                 "not_approved_or_enabled"
+            } else if obs.missing.contains(&o.id) {
+                "model_missing"
             } else if state == Some("closed") {
                 "outside_hours"
             } else if state != Some("ready") {

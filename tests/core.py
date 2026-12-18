@@ -160,6 +160,7 @@ def access(data, admin, op, a, b):
     assert view["models"][0]["aliases"] == [ALIAS] and view["requests"] == []
     assert all(n.pop("probe_age") is not None for n in view["nodes"])
     for node in view["nodes"]:
+        assert node.pop("discovery")["mode"] == "manual"
         check = node.pop("check")
         assert check["result"] == "HTTP 200" and check["ms"] >= 0
         assert node.pop("last_error") is None
