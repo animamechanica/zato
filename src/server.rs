@@ -644,13 +644,18 @@ async fn listener(ip: Ipv4Addr, port: u16) -> std::io::Result<TcpListener> {
     ))
 }
 
+pub type Shutdown = (std::fs::File, Option<zato::history::History>);
+
 pub async fn serve(
     root: &Path,
     store: Store,
     data_port: u16,
     admin_port: u16,
+    shutdown: &mut Option<Shutdown>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let _serve_lock = store.lock_server()?;
+    let serve_lock = store.lock_server()?;
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let proxies = crate::forwarded::TrustedProxies::load()?;
     let committed = store.committed_state()?;
     if committed
@@ -702,6 +707,8 @@ pub async fn serve(
             ..Default::default()
         })),
     });
+    *shutdown = Some((serve_lock, server.recent.history.clone()));
+    let live = server.live.clone();
     server.monitor();
     let runtime = Runtime {
         current: Arc::new(RwLock::new(server)),
@@ -714,15 +721,45 @@ pub async fn serve(
         "admin":format!("http://{}",admin.local_addr()?),"revision":revision})
     );
     let origin = format!("http://{}", admin.local_addr()?);
-    tokio::try_join!(
-        axum::serve(
-            data,
-            http::router(runtime.clone(), origin)
-                .layer(axum::Extension(proxies))
-                .into_make_service_with_connect_info::<std::net::SocketAddr>()
-        ),
-        axum::serve(admin, admin::router(runtime, data_addr))
-    )?;
+    let (stop, mut data_stop) = tokio::sync::watch::channel(());
+    let mut admin_stop = data_stop.clone();
+    let serving = async move {
+        tokio::try_join!(
+            axum::serve(
+                data,
+                http::router(runtime.clone(), origin)
+                    .layer(axum::Extension(proxies))
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>()
+            )
+            .with_graceful_shutdown(async move {
+                let _ = data_stop.changed().await;
+            }),
+            axum::serve(admin, admin::router(runtime, data_addr)).with_graceful_shutdown(
+                async move {
+                    let _ = admin_stop.changed().await;
+                }
+            )
+        )
+    };
+    tokio::pin!(serving);
+    let signal = async {
+        #[cfg(unix)]
+        tokio::select! { _=term.recv()=>{}, _=tokio::signal::ctrl_c()=>{} }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    tokio::select! {
+        result=&mut serving=>{result?;return Ok(());}
+        _=signal=>{let _=stop.send(());}
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    if let Ok(result) = tokio::time::timeout_at(deadline, serving).await {
+        result?;
+        // Upgraded WebSockets outlive the HTTP connection.
+        while !live.lock().unwrap().streams.is_empty() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
     Ok(())
 }
 

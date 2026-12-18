@@ -26,6 +26,7 @@ const MAX_BYTES: usize = 16 * 1024;
 type Entry = (i64, Value);
 
 enum Message {
+    Flush(SyncSender<()>),
     Request(Entry),
     Settings {
         revision: i64,
@@ -127,6 +128,29 @@ impl History {
             }
         }
         self.dropped.fetch_add(1, Relaxed);
+    }
+
+    /// Wait for earlier local batches only. Never wait for the remote exporter.
+    pub fn flush(&self, timeout: Duration) -> bool {
+        let (reply, rx) = sync_channel(1);
+        let mut msg = Message::Flush(reply);
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match self.queue.try_send(msg) {
+                Ok(()) => {
+                    return rx
+                        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                        .is_ok();
+                }
+                Err(std::sync::mpsc::TrySendError::Full(pending))
+                    if std::time::Instant::now() < deadline =>
+                {
+                    msg = pending;
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return false,
+            }
+        }
     }
 
     pub fn dropped(&self) -> u64 {
@@ -275,6 +299,9 @@ fn worker(
             hour = clock / HOUR;
         }
         batch.clear();
+        if let Some(Message::Flush(reply)) = &change {
+            let _ = reply.send(());
+        }
         if let Some(Message::Settings {
             revision,
             local,

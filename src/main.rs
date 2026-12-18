@@ -34,8 +34,27 @@ struct Gateway {
     slots: Semaphore,
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let mut shutdown = None;
+    let result = runtime.block_on(run(&mut shutdown));
+    // Dropping outstanding HTTP tasks records interrupted traces before the
+    // history barrier. Keep the DB lock until the last batch is committed.
+    if let Some((_lock, history)) = shutdown {
+        runtime.shutdown_timeout(Duration::from_millis(500));
+        if let Some(history) = history {
+            let flushed = history.flush(Duration::from_secs(1));
+            if !flushed || history.dropped() > 0 {
+                eprintln!("history flushed={flushed} dropped={}", history.dropped());
+            }
+        }
+    }
+    result
+}
+
+async fn run(shutdown: &mut Option<server::Shutdown>) -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
     if let [cmd, source, destination] = args.as_slice()
         && matches!(cmd.as_str(), "backup" | "restore")
@@ -53,7 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("usage: zato serve DIR DB [DATA_PORT ADMIN_PORT]".into()),
         };
         let store = zato::auth::Store::new(db.into(), env::var("ZATO_MASTER_KEY")?)?;
-        return server::serve(root.as_ref(), store, data, admin).await;
+        return server::serve(root.as_ref(), store, data, admin, shutdown).await;
     }
     if let [cmd, db] = args.as_slice()
         && matches!(cmd.as_str(), "bootstrap" | "rotate-operator")

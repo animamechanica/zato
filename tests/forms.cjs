@@ -299,6 +299,7 @@ async function run(page) {
   await click('submit');
   await page.getByText('Новый',{exact:true}).waitFor();
   await shot('config');
+  if(await page.locator('#acceptChanges').count())await page.check('#acceptChanges');
   await click('submit');
   await page.locator('tr[data-section=nodes]').nth(1).waitFor();
   await click('theme');
