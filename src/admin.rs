@@ -37,6 +37,8 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         .route("/admin/v1/analytics", post(crate::analytics::report))
         .route("/admin/v1/logging", post(logging))
         .route("/admin/v1/deployments", get(deployments))
+        .route("/admin/v1/tenants/search", post(directory))
+        .route("/admin/v1/tenants/access", post(tenant_access))
         .route("/admin/v1/keys", post(issue))
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
         .route("/admin/v1/route-preview", post(preview))
@@ -53,6 +55,9 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
     let mut keys = s.store.active_grants(bearer(&h)?).await?;
     let more = keys.len() > 100;
     keys.truncate(100);
+    for key in &mut keys {
+        key["limits"] = json!(s.sharing.tenants.get(key["tenant"].as_str().unwrap()));
+    }
     let r = &s.bundle.registry;
     let models: Vec<_> = r
         .models
@@ -400,6 +405,45 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
     )
 }
 
+async fn directory(
+    State(s): State<Shared>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Search {
+        search: String,
+        offset: u32,
+    }
+    let (q, _) = read_json::<Search>(req, 2048).await?;
+    let mut result = s.store.directory(bearer(&h)?, q.search, q.offset).await?;
+    for key in result["items"].as_array_mut().unwrap() {
+        key["limits"] = json!(s.sharing.tenants.get(key["tenant"].as_str().unwrap()));
+    }
+    Ok(Json(result))
+}
+
+async fn tenant_access(
+    State(s): State<Shared>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Access {
+        tenant: String,
+        enabled: bool,
+        reason: String,
+    }
+    let (q, _) = read_json::<Access>(req, 4096).await?;
+    Ok(Json(
+        s.store
+            .tenant_access(bearer(&h)?, q.tenant, q.enabled, q.reason)
+            .await?,
+    ))
+}
+
 async fn issue(
     State(s): State<Shared>,
     headers: HeaderMap,
@@ -425,7 +469,12 @@ async fn issue(
     {
         return Err(INVALID);
     }
-    Ok(Json(s.store.issue(bearer(&headers)?, grant).await?))
+    let limits = s.sharing.tenants.get(&grant.tenant_id);
+    let mut result = s.store.issue(bearer(&headers)?, grant).await?;
+    if let Some(limits) = limits {
+        result["limits"] = json!(limits);
+    }
+    Ok(Json(result))
 }
 
 #[derive(Deserialize)]

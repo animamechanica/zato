@@ -75,6 +75,8 @@ function toast(message) {
 }
 function configureActions() {
   const button=$('action');
+  $('clients').hidden=!!snapshot.stand||page!=='keys';
+  $('clients').onclick=()=>directory();
   $('logging').hidden=!!snapshot.stand||!['analytics','requests'].includes(page);
   $('logging').onclick=loggingForm;
   button.hidden=!!snapshot.stand;
@@ -97,7 +99,7 @@ function configureActions() {
   const action=page==='nodes'||!snapshot.models.length
     ?['plus','Подключить узел',()=>packageForm()]
     :page==='keys'||!modes.length
-      ?['plus','Выдать ключ',issueKey]
+      ?['plus','Новый клиент',()=>issueKey()]
       :['chat',modes.length===1&&modes[0]==='llm.chat'?'Открыть чат':'Запрос к модели',()=>openChat('','',undefined,'',modes)];
   button.innerHTML=icon(action[0])+action[1];
   button.onclick=action[2];
@@ -129,7 +131,7 @@ function loggingForm() {
 }
 function detailActions(section,item) {
   if(section==='requests')requestTools(item);
-  if(section==='keys')connectionCard(item);
+  if(section==='keys'&&item.enabled!==false)connectionCard(item);
   if(section==='nodes')modelChecks(item);
   if(section==='models'){
     const ops=new Set(item.offers.filter(isApp).map(o=>o.operation));
@@ -232,15 +234,85 @@ function choices(title,name,items) {
       (i===0?' checked':'')+'>'+code(id)+'<small>'+esc(note)+'</small></label>').join('')+
     '</div></fieldset>';
 }
-function issueKey() {
+function directory(initial=''){
+  show('Клиенты и ключи',
+    '<label>Поиск по клиенту или ID ключа<input class="ui-control" type="search" id="directorySearch" maxlength="128" autofocus></label>'+
+    '<p role="status" id="directoryStatus"></p><div id="directoryItems"></div>'+
+    '<div class="footer"><button id="prevClients" class="secondary">Назад</button>'+
+    '<button id="nextClients" class="secondary">Далее</button></div>','key');
+  const input=$('directorySearch'),list=$('directoryItems');
+  let offset=0, seq=0, timer;
+  input.value=initial;
+  async function load(){
+    const id=++seq;
+    $('prevClients').disabled=$('nextClients').disabled=true;
+    $('directoryStatus').textContent='Ищем…';
+    list.replaceChildren();
+    try{
+      const data=await api(admin+'tenants/search',{search:input.value.trim(),offset});
+      if(!input.isConnected||id!==seq)return;
+      const rows=data.items;
+      $('directoryStatus').textContent=rows.length?'Записи '+(offset+1)+'–'+(offset+rows.length)+
+        ' · без истёкших и отозванных ключей':'Ничего не найдено';
+      $('prevClients').disabled=!offset;
+      $('nextClients').disabled=!data.more;
+      rows.forEach((item,i)=>{
+        if(item.tenant!==rows[i-1]?.tenant){
+          const section=document.createElement('section');
+          section.className='inset';
+          section.innerHTML='<div class="detailAction">'+code(item.tenant)+
+            (item.enabled?'':state('Приостановлен','warn'))+'</div>'+
+            '<div class="ui-row">'+(item.enabled?'<button class="ui-button secondary sm" data-add>Ещё ключ</button>':'')+
+            '<button class="ui-button secondary sm" data-access>'+(item.enabled?'Приостановить':'Возобновить')+'</button></div>';
+          if(item.enabled)section.querySelector('[data-add]').onclick=()=>issueKey(item.tenant);
+          section.querySelector('[data-access]').onclick=()=>accessForm(item);
+          list.append(section);
+        }
+        const row=document.createElement(item.id?'button':'p');
+        row.className='directoryKey';
+        if(item.id){
+          row.innerHTML=code(item.id)+icon('next');
+          row.onclick=()=>inspect('keys',item);
+        }else row.textContent='Действующих ключей нет';
+        list.lastElementChild.append(row);
+      });
+    }catch{
+      if(input.isConnected&&id===seq)$('directoryStatus').textContent='Поиск недоступен. Повторите запрос.';
+    }
+  }
+  input.oninput=()=>{
+    seq++; offset=0; clearTimeout(timer);
+    list.replaceChildren();
+    $('prevClients').disabled=$('nextClients').disabled=true;
+    timer=setTimeout(()=>{if(input.isConnected)load()},180);
+  };
+  $('prevClients').onclick=()=>{offset-=25;load()};
+  $('nextClients').onclick=()=>{offset+=25;load()};
+  load();
+}
+function accessForm(item){
+  const label=item.enabled?'Приостановить':'Возобновить';
+  form(label+' доступ','key','<p>Клиент '+code(item.tenant)+'</p><p>'+
+    (item.enabled?'Все ключи клиента перестанут принимать новые запросы. Открытые потоки продолжат работу.':
+    'Снова заработают все действующие ключи. Отозванные и истёкшие останутся недействительными.')+
+    '</p>'+reasonField('Например, по просьбе клиента'),label,async()=>{
+      const reason=$('reason').value.trim();
+      if(!reason)return feedback('Укажите причину.',$('reason'));
+      await api(admin+'tenants/access',{tenant:item.tenant,enabled:!item.enabled,reason});
+      await complete(item.enabled?'Доступ приостановлен':'Доступ возобновлён');
+    },{danger:item.enabled});
+}
+function issueKey(existing='') {
   const models=snapshot.models;
   const external=new Set(models.flatMap(m=>m.offers.filter(o=>o.external).map(o=>o.provider)));
   const operations=[...new Set(models.flatMap(m=>m.offers.map(o=>o.operation)))];
   const providers=[...new Set(models.flatMap(m=>m.offers.map(o=>o.provider)))];
   const nodes=p=>[...new Set(models.flatMap(m=>m.offers.filter(o=>o.provider===p).map(o=>o.node)))];
-  form('Выдать ключ','key',
+  form(existing?'Дополнительный ключ':'Новый клиент','key',
     '<label>Клиент<input autofocus required id="tenant" maxlength="128" pattern="[A-Za-z0-9._\\-]+" placeholder="Например, demo-agent" spellcheck="false">'+
-    '<small>Латинские буквы, цифры, точка, дефис и подчёркивание.</small></label>'+
+    '<small>'+(existing?'Новый ключ получит доступ к заданиям этого клиента в пределах своих прав.':
+      'Для дополнительного ключа выберите «Клиенты и ключи».')+'</small></label>'+
+    '<button type="button" class="secondary" id="findClient" hidden>Открыть найденного клиента</button>'+
     '<div class="fields"><label>Срок действия<select id="expiry">'+
     options([['weekend','До конца воскресенья'],['1','24 часа'],['7','7 дней'],['30','30 дней'],['90','90 дней'],['0','Бессрочно']],'30')+'</select></label>'+
     stepper('parallel','Параллельность',1,65535)+'</div>'+
@@ -273,11 +345,21 @@ function issueKey() {
         return feedback('Для пропуска выберите одну частную модель Chat, одного провайдера, одно место и отключите резерв.');
       const days=Number($('expiry').value);
       const tenant=$('tenant').value;
-      const key=await api(admin+'keys',{tenant_id:tenant,expires_at:weekend?weekendEnd:days?Math.floor(Date.now()/1000)+days*86400:null,
-        policy:{operations:ops,models:ids,providers:allowed,private_only:!outside,
-          allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber}});
+      const expires=weekend?weekendEnd:days?Math.floor(Date.now()/1000)+days*86400:null;
+      const policy={operations:ops,models:ids,providers:allowed,private_only:!outside,
+        allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber};
+      let key;
+      try{
+        key=await api(admin+'keys',{tenant_id:tenant,new_tenant:!existing,expires_at:expires,policy});
+      }catch(error){
+        if(error.message!=='412'||existing)throw error;
+        $('findClient').hidden=false;
+        $('findClient').onclick=()=>directory(tenant);
+        return feedback('Такой клиент уже есть. Его дополнительные ключи могут видеть общие задания.',$('tenant'));
+      }
       selectedKey=key.key_id;
       savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>(isText(o)||isApp(o))&&eligible(o)))?.id,ops,allowed);
+      connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
       refresh(true);
     },{note:external.size?'По умолчанию только частная сеть':(operations.length===1?operations[0]+' · ':'')+'Только частная сеть'});
   const monday=new Date();
@@ -289,7 +371,8 @@ function issueKey() {
     $('weekend').textContent=($('tenant').value||'Укажите клиента')+' · один частный Chat, одно место, без резерва. До '+
       monday.toLocaleString('ru-RU',{timeZoneName:'short'});
   }
-  $('tenant').oninput=updatePass;
+  if(existing){$('tenant').value=existing;$('tenant').readOnly=true}
+  $('tenant').oninput=()=>{$('findClient').hidden=true;updatePass()};
   $('expiry').onchange=()=>{
     updatePass();
     if($('weekend').hidden)return;
@@ -686,7 +769,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
 navigate();
 refresh();
 
-function copyText(label,text) {
+function copyText(label,text,parent=$('detail')) {
   const button=document.createElement('button');
   button.type='button';
   button.className='ui-button secondary';
@@ -703,9 +786,9 @@ function copyText(label,text) {
       field.select();
     }
   };
-  $('detail').append(button);
+  parent.append(button);
 }
-function connectionCard(item){
+function connectionCard(item,inline=false){
   const button=document.createElement('button');
   button.className='ui-button secondary';
   button.textContent='Как подключиться';
@@ -716,20 +799,28 @@ function connectionCard(item){
         (!policy.private_only||(!o.external&&o.processing_chain_private))).map(o=>
         [m.aliases[0]||m.id,o.operation,o.provider,o.external||!o.processing_chain_private?'внешняя обработка':'частная обработка',
           o.tokens?'токены '+o.tokens.join('–'):''].filter(Boolean).join(' · ')));
-    const text=[...new Set(rows),'Параллельных запросов ключа — '+policy.max_inflight,
+    const limits=item.limits||{};
+    const text=[...new Set(rows),
+      ...(limits.parallel?['Одновременно у клиента — '+limits.parallel]:[]),
+      ...(limits.output?['Предел ответа Chat и Responses — '+limits.output+' токенов']:[]),
+      'Параллельных запросов ключа — '+policy.max_inflight,
       item.expires?'До '+new Date(item.expires*1000).toLocaleString('ru-RU',{timeZoneName:'short'}):'Без срока',
       policy.allow_fallbacks?'Резерв по запросу':'Резерв выключен','Узел получает IP клиента.',
       'Перед подключением проверьте фактические лимиты в /api/v1/catalog.'].join('\n');
-    show('Как подключиться','<label>Адрес входа для клиента<input id="entry" type="url" placeholder="HTTPS"></label>'+
-      '<p>Ключ передайте отдельно.</p><pre class="reply">'+esc(text)+'</pre><p role="alert" id="entryError"></p>');
+    const card=document.createElement('div');
+    card.className='formGroup';
+    card.innerHTML='<label>Адрес входа для клиента<input id="entry" type="url" placeholder="HTTPS"></label>'+
+      '<p>Ключ передайте отдельно.</p><pre class="reply">'+esc(text)+'</pre><p role="alert" id="entryError"></p>';
+    if(inline)button.replaceWith(card);
+    else {show('Как подключиться','');$('detail').append(card)}
     const input=$('entry');
     input.oninput=()=>{
-      $('detail').querySelector('button,textarea')?.remove();
+      card.querySelector('button,textarea')?.remove();
       try{
         const url=new URL(input.value);
         if(url.protocol!=='https:'||url.password||url.username||url.search||url.hash||url.pathname!=='/')throw Error();
         $('entryError').textContent='';
-        copyText('Скопировать без ключа',url.origin+'/v1\n'+text);
+        copyText('Скопировать без ключа',url.origin+'/v1\n'+text,card);
       }catch{$('entryError').textContent='Укажите HTTPS-адрес без пути, пароля и параметров.'}
     };
     input.focus();

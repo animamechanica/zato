@@ -128,7 +128,7 @@ def main():
                 actions = db.execute("SELECT action FROM audit_events WHERE event_id > ? "
                                      "ORDER BY event_id", (initial["revision"],))
                 assert [row[0] for row in actions] == [
-                    "key.issue", "key.revoke", "deployment.settings",
+                    "key.issue", "tenant.pause", "tenant.resume", "key.revoke", "deployment.settings",
                     "deployment.settings", "config.activate", "key.issue", "key.revoke",
                     "key.issue", "key.revoke", "key.issue", "key.revoke"]
             assert "gufo" not in state["nodes"][1]

@@ -4,6 +4,7 @@
 mod backup;
 pub mod jobs;
 mod spaces;
+mod tenants;
 
 use crate::{hex, registry::Bundle, selection::Policy};
 use hmac_sha256::HMAC;
@@ -119,6 +120,8 @@ pub enum Mutation {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
+    #[serde(default)]
+    pub new_tenant: Option<bool>,
     pub tenant_id: String,
     pub policy: Policy,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -586,10 +589,13 @@ impl Store {
             if grant.expires_at.is_some_and(|t| t <= stamp) {
                 return Err(Error::Invalid);
             }
-            db.execute(
+            let created = db.execute(
                 "INSERT INTO tenants(tenant_id) VALUES(?1) ON CONFLICT DO NOTHING",
                 [&tenant],
-            )?;
+            )? == 1;
+            if grant.new_tenant.is_some_and(|expected| expected != created) {
+                return Err(Error::Conflict);
+            }
             let (id, secret) = mint("zk")?;
             let rows = db.execute(
                 "INSERT INTO api_keys(key_id,tenant_id,verifier,policy_json,created_at,expires_at)

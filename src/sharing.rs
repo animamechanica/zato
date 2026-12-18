@@ -15,7 +15,7 @@ pub struct Sharing {
     pub affinity: bool,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub parallel: Option<usize>,
