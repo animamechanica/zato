@@ -325,6 +325,8 @@ function inspect(section,v) {
       ['Первый токен SSE',ms(v.ttft_ms)],['Входные токены',v.usage.prompt_tokens],
       ['Из кеша',v.usage.input_cache_read],['Запись в кеш',v.usage.input_cache_write],
       ['Выходные токены',v.usage.completion_tokens],['Рассуждение',v.usage.output_reasoning],
+      ...(v.output_limit ? [['Лимит ответа', v.output_limit+' ток.'],
+        ...(v.output_limit_exceeded ? [['Нарушение','Узел превысил лимит на '+(v.usage.completion_tokens-v.output_limit)+' ток.']] : [])] : []),
       ['Источник',v.usage_source],['Конфигурация','r'+v.revision]]);
     if(v.usage.service)$('detail').insertAdjacentHTML('beforeend',metricDetails('Метрики приложения',v.usage.service,serviceMetrics));
     if(v.usage.gufo)$('detail').insertAdjacentHTML('beforeend',metricDetails('Метрики Gufo',v.usage.gufo));

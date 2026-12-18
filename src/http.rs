@@ -632,6 +632,14 @@ async fn inference(
             let (system, other) = r.context_counts();
             trace.context(system, other);
         }
+        if matches!(route.operation.as_str(), CHAT | RESPONSES)
+            && let Some(limit) = q
+                .values
+                .get("max_tokens")
+                .or_else(|| q.values.get("max_output_tokens"))
+        {
+            trace.output_limit(limit);
+        }
         let response =
             dispatch::send(&s, &q, &mut payload, &identity, &token, ip, &mut trace).await?;
         Ok((response, global, key))

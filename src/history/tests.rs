@@ -277,3 +277,27 @@ fn private_file_only_no_symbolic_or_hard_links() {
     unavailable(&hard);
     assert!(history.connect(false).is_err());
 }
+
+#[test]
+fn saturated_queue_accounts_for_every_request_after_flush() {
+    let temp = tempfile::tempdir().unwrap();
+    let history = History::open(temp.path().join("history.db"), None);
+    // Pause the writer before its next batch without changing SQLite timeouts.
+    let paused = history.settings.write().unwrap();
+    let clock = now();
+    for id in 0..2048 {
+        history.record(&json!({"at":clock,"id":id.to_string()}));
+    }
+    assert!(history.dropped() > 0);
+    assert!(!history.flush(Duration::from_millis(10)));
+    drop(paused);
+    assert!(history.flush(Duration::from_secs(3)));
+    let mut saved = 0;
+    history
+        .visit(0, i64::MAX, |_, _, summary| {
+            saved += summary.totals.requests
+        })
+        .unwrap();
+    assert!(saved > 0);
+    assert_eq!(saved as u64 + history.dropped(), 2048);
+}

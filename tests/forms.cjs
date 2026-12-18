@@ -171,6 +171,7 @@ async function run(page) {
   await page.selectOption('#chatModel','a/chat/default');
   assert.equal(await page.locator('#deployment option').count(),2);
   await page.selectOption('#deployment','a-01');
+  await page.fill('#tokens','1');
   await shot('chat');
   await click('submit');
   await shown('#answer:not(:empty)');
@@ -181,6 +182,7 @@ async function run(page) {
   await shown('#detail progress.ui-cache');
   await page.getByText(/Состав входа в символах/).waitFor();
   await page.setViewportSize({width:390,height:844});
+  assert.match(await page.innerText('#detail'),/Узел превысил лимит на 3 ток/);
   await shot('context-390');
   await page.setViewportSize({width:1366,height:800});
   for(const name of ['Обработка в ZATO','Ожидание узла с сетью']){

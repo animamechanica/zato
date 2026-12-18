@@ -472,6 +472,7 @@ impl Recent {
             "gateway_ms":event["gateway_ms"], "upstream_ms":event["upstream_ms"],
             "provider":event["provider"], "usage_source":event["usage_source"],
             "input_bytes":event["input_bytes"], "output_bytes":event["output_bytes"],
+            "output_limit":event["output_limit"], "output_limit_exceeded":event["output_limit_exceeded"],
             "attempts":event["attempts"], "usage":event["usage"],
             "context_chars":event["context_chars"],"revision":event["config_revision"],"task_id":event["task_id"],"check_mode":event["check_mode"]
         });
@@ -578,6 +579,9 @@ impl Trace {
         };
         trace.emit("request_started", "started");
         trace
+    }
+    pub fn output_limit(&mut self, limit: &Value) {
+        self.meta["output_limit"] = limit.clone();
     }
     pub fn context(&mut self, system: usize, messages: usize) {
         self.meta["context_chars"] = json!({"instructions":system,"messages":messages});
@@ -704,6 +708,12 @@ impl Trace {
         v["http_status"] = json!(self.status);
         v["output_bytes"] = json!(self.bytes);
         v["usage"] = json!(self.usage);
+        if let (Some(limit), Some(actual)) =
+            (v["output_limit"].as_u64(), self.usage.completion_tokens)
+            && !self.usage.from_timings
+        {
+            v["output_limit_exceeded"] = json!(actual > limit);
+        }
         v["usage_complete"] = json!(self.usage.complete);
         v["usage_source"] = json!(if self.usage.from_timings {
             "timings"
