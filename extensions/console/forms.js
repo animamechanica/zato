@@ -82,7 +82,12 @@ function configureActions() {
   if(page==='analytics'){
     $('test').hidden=true;
     button.innerHTML=icon('reload')+'Сбросить фильтры';
-    button.onclick=()=>{resetAnalytics();renderAnalytics()};
+    button.onclick=()=>{
+      resetAnalytics();
+      const tenant=document.querySelector('[data-group="tenant"]');
+      if(tenant?.getAttribute('aria-pressed')==='false')tenant.click();
+      else renderAnalytics();
+    };
     return;
   }
   $('test').className='ui-button secondary';

@@ -53,6 +53,10 @@ pub fn pages() -> Router<Runtime> {
         .route("/ui", file!("text/html; charset=utf-8", "ui/index.html"))
         .route("/ui/", file!("text/html; charset=utf-8", "ui/index.html"))
         .route(
+            "/ui/controls.js",
+            file!("text/javascript; charset=utf-8", "ui/controls.js"),
+        )
+        .route(
             "/ui/kit.js",
             file!("text/javascript; charset=utf-8", "ui/kit.js"),
         )

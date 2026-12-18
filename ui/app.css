@@ -290,3 +290,38 @@ progress.ui-cache {
   margin-block: 0.5rem;
   accent-color: var(--chart-line);
 }
+
+/* RunFilter.svelte, shared by /ui and the operator console. */
+vetka-segments.ui-segmented {position:relative;isolation:isolate;vertical-align:middle}
+vetka-segments .indicator {position:absolute;inset:0 auto auto 0;pointer-events:none;z-index:-1;
+  border:2px solid var(--ink);border-radius:var(--radius-pill);background:var(--accent)}
+vetka-segments.ui-segmented button[aria-pressed=true] {background:transparent;border-color:transparent}
+vetka-segments.ui-segmented button:focus-visible {outline-offset:-3px}
+@media(prefers-reduced-motion:no-preference){
+  vetka-segments .indicator {transition:transform var(--duration-base) var(--ease-out),width var(--duration-base) var(--ease-out)}
+}
+@container(max-width:420px){
+  vetka-segments.ui-segmented {width:100%;flex-wrap:nowrap}
+  vetka-segments.ui-segmented button {flex:auto;padding-inline:3px;font-size:clamp(12px,4cqw,15px);min-height:44px}
+}
+:root[data-tone=ink] vetka-segments.ui-segmented {border-color:var(--border-subtle)}
+.ui-row {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+button.ui-button.ghost {border-color:transparent;color:var(--muted-foreground)}
+button.ui-button:is(.outline,.ghost):hover {background:var(--surface-2);color:var(--foreground)}
+button.ui-button.sm {min-height:32px;padding:4px 10px;--button-font:14px;--button-icon:18px}
+button.ui-button.lg {min-height:44px;padding:8px 16px;--button-font:18px;--button-icon:22px}
+button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
+@media(pointer:coarse){button.ui-button:is(.sm,.icon){min-height:44px;min-width:44px}}
+.ui-notice {display:flex;align-items:flex-start;gap:10px;border:2px solid var(--tone);
+  border-radius:var(--radius-sm);padding:10px 12px;background:var(--tint);font-size:15px;overflow-wrap:anywhere}
+.ui-notice strong {display:block;font:800 16px/1.4 var(--font-display);margin-bottom:4px}
+.ui-notice :is(svg,strong) {color:var(--tone)}
+.ui-notice.success {--tone:var(--success);--tint:var(--success-muted)}
+.ui-notice.warning {--tone:var(--warning);--tint:var(--warning-muted)}
+.ui-notice.info {--tone:var(--info);--tint:var(--info-muted)}
+.ui-notice.danger-note {--tone:var(--danger);--tint:var(--danger-muted)}
+.ui-bars {display:flex;align-items:stretch;gap:4px;height:120px;border-bottom:1px solid var(--border-subtle)}
+.ui-bars button {flex:1;align-items:end}
+.ui-bars button::before {content:"";width:85%;max-width:48px;height:var(--height);background:var(--accent);
+  border:2px solid var(--ink);border-radius:var(--radius-xs) var(--radius-xs) 0 0}
+.ui-bars button:is(:hover,:focus-visible)::before {background:var(--foreground)}

@@ -74,7 +74,7 @@ function nodeSummary(node) {
   const g=node.gufo;
   if(!g)return '';
   const ratio=g.cache_queries&&g.cache_hits<=g.cache_queries?g.cache_hits/g.cache_queries:null;
-  return '<section class="sheet gufo"><div class="detailAction"><h2>Gufo · '+esc(nodeLabel(node.id))+'</h2>'+
+  return '<section class="sheet gufo" data-node="'+esc(node.id)+'"><div class="detailAction"><h2>Gufo · '+esc(nodeLabel(node.id))+'</h2>'+
     code(number(g.age_secs)+' с назад')+'</div><p>Весь узел, включая трафик вне ZATO. Кеш и средние значения — с запуска Gufo.</p>'+
     '<div class="stats">'+stat('Лейны',number(g.busy)+' / '+number(g.lanes),'Занято · в очереди '+number(g.queued))+
     stat('Кеш префикса',pct(ratio),'Активный KV · '+pct(g.kv_ratio))+
@@ -118,17 +118,15 @@ function chart(report,field) {
 }
 function breakdown(data) {
   const field=statsQuery.group;
-  const tabs=Object.entries(dimensions).map(([id,title])=>'<button data-group="'+id+'" aria-pressed="'+(field===id)+'">'+title+'</button>').join('');
   const rows=data.groups.map(({label,stats:s})=>
     '<tr><td>'+(label?'<button class="drill" data-label="'+esc(label)+'" title="'+esc(label)+'">'+esc(labelFor(field,label))+icon('next')+'</button>':'Без привязки')+
     '</td><td>'+number(s.requests)+'</td><td class="wide">'+number(s.errors)+'</td><td class="wide">'+number(s.input)+'</td>'+
     '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+esc(elapsed(s.p95_ms))+
     '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>').join('');
-  return '<section class="sheet split"><div class="detailAction"><h2>Сравнение</h2><div class="tabs">'+tabs+'</div></div>'+
-    (rows?'<table><thead><tr><th>'+dimensions[field]+'</th><th>Вызовы</th><th class="wide">Сбои</th>'+
+  return (rows?'<table><thead><tr><th>'+dimensions[field]+'</th><th>Вызовы</th><th class="wide">Сбои</th>'+
     '<th class="wide">Вход</th><th class="wide">Выход</th><th>Кеш</th><th>Ответ p95</th><th class="wide">ZATO p95</th></tr></thead><tbody>'+rows+'</tbody></table>':
     '<p>По выбранным условиям запросов пока нет.</p>')+
-    (data.group_count>data.groups.length?'<p>Первые 200 групп из '+number(data.group_count)+' по числу запросов.</p>':'')+'</section>';
+    (data.group_count>data.groups.length?'<p>Первые 200 групп из '+number(data.group_count)+' по числу запросов.</p>':'');
 }
 function metricTable(metrics) {
   const rows=Object.entries(metrics).map(([k,[sum,count]])=>
@@ -167,34 +165,73 @@ function drawReport(data) {
     'Процентили рассчитаны отдельно, складывать их нельзя.</p>'+
     '<p class="help">Кеш — доля входных токенов из кеша. Счётчик получен для '+t.cache_samples+
     ' из '+t.requests+' запросов. Полный учёт токенов · '+t.complete+' из '+t.requests+'.</p>';
-  const select=Object.entries(charts).map(([field,[title]])=>[field,title]);
-  const picked=$('chooseMetric')?.value||(t.gateway_samples?'gateway_p95_ms':'p95_ms');
-  const plots='<section class="plots">'+chart(data,'requests')+chart(data,'hit_rate')+
-    '<div class="selectPlot"><label><select class="ui-control" id="chooseMetric" aria-label="Метрика на графике">'+
-    options(select,picked)+'</select></label><div id="thirdPlot">'+chart(data,picked)+'</div></div></section>';
   const root=$('report');
-  const expanded=Array.from(root.querySelectorAll('details'),d=>d.open);
-  const nodes=snapshot.nodes.filter(n=>!statsQuery.filters.node||statsQuery.filters.node===n.id);
-  root.innerHTML=warning+summary+notes+plots+breakdown(data)+metricTable(data.metrics)+
-    nodes.map(nodeSummary).join('')+'<p class="help">Статистика хранится 2 года независимо от журнала. Прочерк означает, что замеров нет.</p>';
-  root.querySelectorAll('details').forEach((el,i)=>el.open=!!expanded[i]);
-  $('chooseMetric').onchange=e=>$('thirdPlot').innerHTML=chart(data,e.target.value);
-  root.onpointerover=e=>{
-    const bar=e.target.closest('g[data-info]');
-    if(bar)bar.closest('.plot').querySelector('p').textContent=bar.dataset.info;
+  if(!$('chooseMetric')){
+    const tabs=Object.entries(dimensions).map(([id,title])=>
+      '<button type="button" value="'+id+'" data-group="'+id+'" aria-pressed="'+(statsQuery.group===id)+'">'+title+'</button>').join('');
+    const select=Object.entries(charts).map(([field,[title]])=>[field,title]);
+    root.innerHTML='<div data-part="warning"></div><div data-part="summary"></div><div data-part="notes"></div>'+
+      '<section class="plots"><div id="requestsPlot"></div><div id="cachePlot"></div>'+
+      '<div class="selectPlot"><label><select class="ui-control" id="chooseMetric" aria-label="Метрика на графике">'+
+      options(select,t.gateway_samples?'gateway_p95_ms':'p95_ms')+'</select></label><div id="thirdPlot"></div></div></section>'+
+      '<section class="sheet split"><div class="detailAction"><h2>Сравнение</h2>'+
+      '<vetka-segments aria-label="Группировать по">'+tabs+'</vetka-segments></div>'+
+      '<div data-part="groups"></div></section><div data-part="metrics"></div><div data-part="nodes"></div>'+
+      '<p class="help">Статистика хранится 2 года независимо от журнала. Прочерк означает, что замеров нет.</p>';
+    root.querySelector('vetka-segments').addEventListener('select-option',e=>{
+      statsQuery.group=e.detail;
+      renderAnalytics();
+    });
+    root.onpointerover=e=>{
+      const bar=e.target.closest('g[data-info]');
+      if(bar)bar.closest('.plot').querySelector('p').textContent=bar.dataset.info;
+    };
+    root.onclick=e=>{
+      const drill=e.target.closest('[data-label]');
+      if(!drill||root.hasAttribute('aria-busy'))return;
+      statsQuery.filters[statsQuery.group]=drill.dataset.label;
+      renderAnalytics();
+    };
+  }
+  const part=name=>root.querySelector('[data-part="'+name+'"]');
+  const update=(el,html)=>{
+    if(el.lastMarkup===html)return;
+    el.innerHTML=html;
+    el.lastMarkup=html;
   };
-  root.onclick=e=>{
-    const tab=e.target.closest('[data-group]'), drill=e.target.closest('[data-label]');
-    if(tab)statsQuery.group=tab.dataset.group;
-    else if(drill)statsQuery.filters[statsQuery.group]=drill.dataset.label;
-    else return;
-    renderAnalytics();
-  };
+  update(part('warning'),warning);
+  update(part('summary'),summary);
+  update(part('notes'),notes);
+  update($('requestsPlot'),chart(data,'requests'));
+  update($('cachePlot'),chart(data,'hit_rate'));
+  const plot=()=>update($('thirdPlot'),chart(data,$('chooseMetric').value));
+  $('chooseMetric').onchange=plot;
+  plot();
+  update(part('groups'),breakdown(data));
+  const expanded=$('extra')?.open;
+  update(part('metrics'),metricTable(data.metrics));
+  if($('extra'))$('extra').open=!!expanded;
+  const nodes=snapshot.nodes.filter(n=>n.gufo&&(!statsQuery.filters.node||statsQuery.filters.node===n.id));
+  const existing=new Map(Array.from(part('nodes').children,el=>[el.dataset.node,el]));
+  for(const node of nodes){
+    const old=existing.get(node.id);
+    existing.delete(node.id);
+    const html=nodeSummary(node);
+    if(!old){part('nodes').insertAdjacentHTML('beforeend',html);continue}
+    const template=document.createElement('template');
+    template.innerHTML=html;
+    const fresh=template.content.firstElementChild;
+    for(const selector of ['.detailAction code','.stats','dl']){
+      update(old.querySelector(selector),fresh.querySelector(selector).innerHTML);
+    }
+  }
+  for(const el of existing.values())el.remove();
 }
 
 async function renderAnalytics() {
   const id=++reportId;
-  if(!$('report'))$('view').innerHTML='<div id="reportFilters"></div><div id="report"><p>Загружаем статистику…</p></div>';
+  if(!$('report'))$('view').innerHTML='<div id="reportFilters"></div><p id="reportError" class="warn" role="alert" hidden></p>'+
+    '<div id="report"><p>Загружаем статистику…</p></div>';
   const root=$('report');
   root.setAttribute('aria-busy','true');
   try {
@@ -202,9 +239,8 @@ async function renderAnalytics() {
     if(id!==reportId||!root.isConnected)return;
     const bar=$('reportFilters');
     const next=filterBar(data);
-    if(bar.dataset.options!==next){
+    if(!bar.children.length){
       bar.innerHTML=next;
-      bar.dataset.options=next;
       bar.onchange=e=>{
         if(e.target.id==='period')statsQuery.hours=Number(e.target.value);
         else {
@@ -214,10 +250,24 @@ async function renderAnalytics() {
         }
         renderAnalytics();
       };
+    }else if(bar.lastMarkup!==next){
+      const template=document.createElement('template');
+      template.innerHTML=next;
+      for(const field of template.content.querySelectorAll('select')){
+        const live=$(field.id);
+        if(live.innerHTML!==field.innerHTML)live.innerHTML=field.innerHTML;
+        live.value=field.value;
+      }
     }
+    bar.lastMarkup=next;
+    $('reportError').hidden=true;
     drawReport(data);
   }catch{
-    if(id===reportId&&root.isConnected)root.innerHTML='<p class="warn">Статистика недоступна. Обновите данные позже.</p>';
+    if(id===reportId&&root.isConnected){
+      if(!$('chooseMetric'))root.replaceChildren();
+      $('reportError').textContent='Не удалось обновить статистику. Повторите запрос.';
+      $('reportError').hidden=false;
+    }
   }finally{
     if(id===reportId)root.removeAttribute('aria-busy');
   }

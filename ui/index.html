@@ -6,6 +6,7 @@
   <title>ZATO · Компоненты</title>
   <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/console.css">
+  <script defer src="/ui/controls.js"></script>
   <script defer src="/ui/kit.js"></script>
 </head>
 <body class="shell-grid">
@@ -54,7 +55,9 @@
     <div class="sidebar-group">
       <p class="sidebar-label">Интерфейс</p>
       <a href="#kit"><svg><use href="#palette"/></svg>Основы</a>
+      <a href="#controls"><svg><use href="#settings"/></svg>Выбор</a>
       <a href="#fields"><svg><use href="#settings"/></svg>Формы</a>
+      <a href="#feedback"><svg><use href="#check"/></svg>Статусы</a>
       <a href="#tables"><svg><use href="#list"/></svg>Данные</a>
     </div>
   </nav>
@@ -92,6 +95,42 @@
       <div class="kit-type"><strong>Nunito · Заголовок</strong><span>Manrope · Подписи и значения</span><code>Mono · chat/default</code></div>
     </section>
   </div>
+  <h2 id="controls">Выбор и переключатели</h2>
+  <div class="kit-grid">
+    <section class="kit-card kit-fields">
+      <h3>Группировка</h3>
+      <p>Один вариант из нескольких. Работают стрелки ← и →.</p>
+      <vetka-segments id="kitGroup" aria-label="Группировать по">
+        <button type="button" value="tenant" aria-pressed="true">Клиент</button>
+        <button type="button" value="key_id" aria-pressed="false">Ключ</button>
+        <button type="button" value="node" aria-pressed="false">Узел</button>
+        <button type="button" value="model" aria-pressed="false">Модель</button>
+      </vetka-segments>
+      <output for="kitGroup" id="kitGroupValue">Клиент · demo-agent</output>
+      <label class="switchRow"><input type="checkbox" role="switch" checked><span>Автоповтор<small>Одна попытка при ошибке соединения.</small></span></label>
+      <label class="switchRow"><input type="checkbox" role="switch" disabled><span>Внешняя обработка<small>Запрещена для этого ключа.</small></span></label>
+    </section>
+    <section class="kit-card kit-fields">
+      <h3>Кнопки</h3>
+      <p>Выделяйте одно главное действие. Для необратимого действия запрашивайте подтверждение.</p>
+      <div class="ui-row" id="sampleActions">
+        <button class="ui-button primary"><svg><use href="#check"/></svg>Применить</button>
+        <button class="ui-button secondary">Сохранить</button>
+        <button class="ui-button outline">Экспорт <svg><use href="#arrow"/></svg></button>
+        <button class="ui-button danger">Удалить</button>
+        <button class="ui-button ghost">Отмена</button>
+        <button class="ui-button secondary" disabled aria-busy="true">Проверка</button>
+      </div>
+      <h3>Размеры</h3>
+      <div class="ui-row" id="sampleSizes">
+        <button class="ui-button secondary sm">Малая</button>
+        <button class="ui-button secondary">Обычная</button>
+        <button class="ui-button secondary lg">Большая</button>
+        <button class="ui-button secondary icon" aria-label="Добавить"><svg><use href="#plus"/></svg></button>
+      </div>
+      <output id="sampleResult" aria-live="polite">Действия работают в режиме примера.</output>
+    </section>
+  </div>
   <h2 id="fields">Формы</h2>
   <div class="kit-grid">
     <section class="kit-card kit-fields">
@@ -122,6 +161,51 @@
       <button class="ui-button danger" id="confirm">Вывести узел</button>
     </section>
   </div>
+  <h2 id="feedback">Статусы и сообщения</h2>
+  <section class="kit-card kit-fields">
+    <h3>Метки</h3>
+    <p>Состояние в строке, категория в списке и точка на маршруте. Текст дублирует смысл цвета.</p>
+    <div class="ui-row">
+      <span class="ui-badge badge-pill badge-success"><svg><use href="#check"/></svg>Готов</span>
+      <span class="ui-badge badge-pill badge-neutral">В очереди</span>
+      <span class="ui-badge badge-pill badge-warning">Занят</span>
+      <span class="ui-badge badge-pill badge-danger"><svg><use href="#close"/></svg>Сбой</span>
+    </div>
+    <div class="ui-row">
+      <span class="ui-badge badge-tag badge-info"><svg><use href="#server"/></svg>Узел</span>
+      <span class="ui-badge badge-tag badge-accent">Chat</span>
+      <span class="ui-badge badge-tag badge-neutral">SSE</span>
+      <span class="ui-badge badge-tag badge-danger"><svg><use href="#stop"/></svg>Отозван</span>
+    </div>
+    <div class="ui-row">
+      <span class="ui-badge badge-pin badge-accent">01</span><svg><use href="#arrow"/></svg>
+      <span class="ui-badge badge-pin badge-info">ZATO</span><svg><use href="#arrow"/></svg>
+      <span class="ui-badge badge-pin badge-success"><svg><use href="#check"/></svg>Ответ</span>
+    </div>
+  </section>
+  <div class="kit-grid">
+    <section class="kit-card kit-fields">
+      <h3>Постоянные сообщения</h3>
+      <div class="ui-notice success"><svg><use href="#check"/></svg><div><strong>Настройки сохранены</strong>Лимит действует для новых запросов.</div></div>
+      <div class="ui-notice warning"><svg><use href="#settings"/></svg><div><strong>Есть изменения</strong>Проверьте права перед публикацией.</div></div>
+      <div class="ui-notice info"><svg><use href="#lock"/></svg><div><strong>Частная модель</strong>Обработка остаётся внутри сети.</div></div>
+      <div class="ui-notice danger-note"><svg><use href="#stop"/></svg><div><strong>Нет соединения</strong>Проверьте доступ к сети и повторите запрос.</div></div>
+    </section>
+    <section class="kit-card kit-fields">
+      <h3>Уведомления</h3>
+      <p>Короткое подтверждение действия. Ошибки, требующие исправления, оставляйте рядом с полем.</p>
+      <div class="ui-row" id="sampleToasts">
+        <button class="ui-button secondary">Сохранено</button>
+        <button class="ui-button secondary">Проверка началась</button>
+      </div>
+      <h3>Подробности попытки</h3>
+      <details class="metricDetails"><summary>Время ответа · 840 мс</summary>
+        <dl><div><dt>До первого байта</dt><dd>120 мс</dd></div><div><dt>Попыток</dt><dd>1</dd></div></dl>
+      </details>
+      <details class="metricDetails"><summary>Журнал</summary><pre>12:03:51  chat/default
+12:03:52  200 OK</pre></details>
+    </section>
+  </div>
   <h2 id="tables">Данные</h2>
   <section class="stats">
     <div class="stat"><span class="metric-label">Узлы в сети</span><strong>2<small>/ 3</small></strong></div>
@@ -129,14 +213,35 @@
     <div class="stat"><span class="metric-label">Ключи</span><strong>12</strong></div>
     <div class="stat"><span class="metric-label">В работе</span><strong>3</strong></div>
   </section>
-  <div class="sheet"><table>
+  <section class="sheet kit-fields">
+    <div class="detailAction"><h3>Запросы</h3>
+      <vetka-segments id="sampleRange" aria-label="Интервал">
+        <button type="button" value="12" aria-pressed="true">12 часов</button>
+        <button type="button" value="6" aria-pressed="false">6 часов</button>
+      </vetka-segments>
+    </div>
+    <div id="sampleChart" class="ui-bars" role="group" aria-label="Запросы по часам"></div>
+    <output id="samplePoint">Выберите столбец для просмотра числа запросов.</output>
+  </section>
+  <div class="sheet kit-fields">
+    <div class="detailAction"><h3>Модели</h3>
+      <vetka-segments id="sampleFilter" aria-label="Статус">
+        <button type="button" value="" aria-pressed="true">Все</button>
+        <button type="button" value="Готов" aria-pressed="false">Готов</button>
+        <button type="button" value="Занят" aria-pressed="false">Занят</button>
+      </vetka-segments>
+    </div>
+    <label>Поиск по названию<input class="ui-control" id="sampleSearch" type="search" placeholder="Например, chat/default"></label>
+    <table id="sampleTable">
     <thead><tr><th>Модель</th><th class="wide">Узел</th><th>Статус</th></tr></thead>
     <tbody>
       <tr><td><code>chat/default</code></td><td class="wide">alpha</td><td><span class="ui-badge badge-pill"><svg><use href="#check"/></svg>Готов</span></td></tr>
       <tr><td><code>chat/test</code></td><td class="wide">beta</td><td><span class="ui-badge badge-pill badge-warning">Занят</span></td></tr>
       <tr><td><code>chat/archive</code></td><td class="wide">gamma</td><td><span class="ui-badge badge-pill badge-danger bad">Недоступен</span></td></tr>
     </tbody>
-  </table></div>
+    </table>
+    <p class="empty" id="sampleEmpty" hidden>Ничего не найдено. Измените запрос или статус.</p>
+  </div>
   <p>Локальные шрифты · <a href="/ui/fonts/manrope-OFL.txt">Manrope</a> · <a href="/ui/fonts/nunito-OFL.txt">Nunito</a></p>
  </div>
 </main>

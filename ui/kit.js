@@ -39,6 +39,8 @@ $('resetKit').onclick=()=>{
     else if(field.tagName==='SELECT')field.selectedIndex=0;
     else field.value=field.defaultValue;
   });
+  for(const group of document.querySelectorAll('vetka-segments'))group.querySelector('button').click();
+  filterSamples();
   reason.oninput();
   $('client').oninput();
 };
@@ -59,3 +61,57 @@ $('accept').onclick=()=>{
   clearTimeout(timer);
   timer=setTimeout(()=>{$('toast').hidden=true},2500);
 };
+
+$('kitGroup').addEventListener('select-option',e=>{
+  $('kitGroupValue').textContent={tenant:'Клиент · demo-agent',key_id:'Ключ · образец',
+    node:'Узел · alpha',model:'Модель · chat/default'}[e.detail];
+});
+for(const id of ['sampleActions','sampleSizes'])$(id).onclick=e=>{
+  const button=e.target.closest('button');
+  if(!button)return;
+  if(button.classList.contains('danger'))return openDialog(true);
+  $('sampleResult').textContent='Выбрано — '+(button.textContent||button.getAttribute('aria-label'));
+};
+$('sampleToasts').onclick=e=>{
+  const button=e.target.closest('button');
+  if(!button)return;
+  $('toast').textContent=button.textContent;
+  $('toast').hidden=false;
+  clearTimeout(timer);
+  timer=setTimeout(()=>{$('toast').hidden=true},3000);
+};
+function filterSamples(){
+  const status=$('sampleFilter').querySelector('[aria-pressed=true]').value;
+  const needle=$('sampleSearch').value.toLowerCase().trim();
+  const rows=[...$('sampleTable').tBodies[0].rows];
+  for(const row of rows)row.hidden=!row.cells[0].textContent.includes(needle)||
+    !!status&&status!==row.cells[2].textContent.trim();
+  $('sampleEmpty').hidden=rows.some(row=>!row.hidden);
+}
+$('sampleFilter').addEventListener('select-option',filterSamples);
+$('sampleSearch').oninput=filterSamples;
+function plotHours(count){
+  const values=[14,28,22,58,45,19,32,55,47,38,61,24];
+  $('sampleChart').replaceChildren();
+  $('samplePoint').textContent='Выберите столбец для просмотра числа запросов.';
+  values.forEach((value,i)=>{
+    if(i<values.length-count)return;
+    const label=(8+i)+':00 · запросов '+value;
+    const button=document.createElement('button');
+    button.setAttribute('aria-label',label);
+    button.style.setProperty('--height',value/64*100+'%');
+    button.onclick=button.onfocus=button.onpointerenter=()=>$('samplePoint').textContent=label;
+    $('sampleChart').append(button);
+  });
+}
+plotHours(12);
+$('sampleRange').addEventListener('select-option',e=>plotHours(Number(e.detail)));
+for(const card of document.querySelectorAll('.kit-fields')){
+  const details=document.createElement('details');
+  details.className='source';
+  details.innerHTML='<summary>Пример разметки</summary><pre></pre>';
+  const copy=card.cloneNode(true);
+  copy.querySelectorAll('.indicator').forEach(el=>el.remove());
+  details.querySelector('pre').textContent=copy.innerHTML.trim().replace(/\n    /g,'\n');
+  card.append(details);
+}

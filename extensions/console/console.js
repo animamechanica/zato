@@ -62,8 +62,8 @@ let query='', filter='', selectedModel='', selectedKey='', lastLimit;
 const utilities=document.querySelector('.utilities');
 const compact=matchMedia('(max-width:1023px)');
 function placeTools() {
-  if(!snapshot)$('main').prepend(utilities);
-  else document.querySelector(compact.matches?'.sidebar-brand':'.app-sidebar').append(utilities);
+  const target=snapshot?document.querySelector(compact.matches?'.sidebar-brand':'.app-sidebar'):$('main');
+  if(utilities.parentNode!==target)target[snapshot?'append':'prepend'](utilities);
 }
 compact.addEventListener('change',placeTools);
 function revealTab(tab){
@@ -145,7 +145,9 @@ async function refresh(force=false) {
     $('login').hidden=true;
     $('test').disabled=!chatKeys().length||!chatModels().length;
     notice();
-    if(force||changed||page==='analytics') render();
+    if(page==='analytics'&&$('report')&&!next.stand){
+      if(force||!$('report').hasAttribute('aria-busy'))renderAnalytics();
+    }else if(force||changed)render();
   } catch(e) {
     if(version!==generation) return;
     if(!snapshot)return showLogin('Шлюз не отвечает. Обновите страницу для повторного входа.');
