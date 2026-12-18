@@ -21,7 +21,10 @@ from text import FINGERPRINT, HEADER, Text, text
 
 class ConsoleApp(Text):
     def do_GET(self):
-        if self.path == "/metrics":
+        if self.path == "/v1/models":
+            body = json.dumps(dict(data=[dict(id=name) for name in
+                ["a-internal","new-model-sha256-"+"d"*64]])).encode()
+        elif self.path == "/metrics":
             body = b"""llamacpp:requests_processing 1
 llamacpp:requests_deferred 2
 llamacpp:predicted_tokens_seconds 75
@@ -39,6 +42,8 @@ gufo_request_queue_seconds_sum 0.1
         else:
             return super().do_GET()
         self.send_response(200)
+        if self.path == "/v1/models":
+            self.send_header("Content-Type","application/json")
         self.end_headers()
         self.wfile.write(body)
 
@@ -133,11 +138,13 @@ def main():
                     "key.issue", "key.revoke", "key.issue", "key.revoke"]
             assert "gufo" not in state["nodes"][1]
             assert state["nodes"][0]["gufo"]["lanes"] == 3
-            assert len(a.calls) == 4 and len(b.calls) == 1
-            assert a.calls[1][2]["store"] is False
-            assert a.calls[2][2]["input"] == "limit"
-            assert a.calls[1][2]["input"] == a.calls[3][2]["input"] == "browser-fixture"
-            assert HEADER not in a.calls[3][1]
+            assert len(a.calls) == 6 and len(b.calls) == 1
+            assert [r[2].get("stream",False) for r in a.calls[1:3]] == [False,True]
+            assert all(r[2]["model"]=="new-model-sha256-"+"d"*64 for r in a.calls[1:3])
+            assert a.calls[3][2]["store"] is False
+            assert a.calls[4][2]["input"] == "limit"
+            assert a.calls[3][2]["input"] == a.calls[5][2]["input"] == "browser-fixture"
+            assert HEADER not in a.calls[5][1]
             assert state["models"][-1]["output_fingerprint"] == FINGERPRINT
             assert b.calls[0][1]["Authorization"] == "Bearer " + secret.read_text()
             assert op not in path.read_text() and "browser-fixture" not in path.read_text()

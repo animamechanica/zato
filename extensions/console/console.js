@@ -81,7 +81,7 @@ async function api(url, body, revision) {
   if(body) headers['Content-Type']='application/json';
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
-    signal:AbortSignal.timeout(url===admin+"check-model"?35000:6000), redirect:'error'});
+    signal:AbortSignal.timeout(url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
   if(response.status===401 && token===sentToken)logout(token?'Ключ оператора недействителен.':'');
   if(!response.ok) throw new Error(String(response.status));
   return response.json();
@@ -190,7 +190,7 @@ function cells(section,item) {
   switch(section) {
     case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.name||item.id)+'</strong></span>'+
       (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':''),
-      code(item.provider)+(item.external?'<small>Внешний</small>':''),nodeState(item),code(item.capacity_group),
+      code(item.provider)+(item.external?'<small>Внешний</small>':''),nodeState(item)+(item.discovery?.error?'<small>Ошибка сверки</small>':item.discovery?.changes?'<small>Изменений · '+item.discovery.changes+'</small>':item.discovery?.updated?'<small>Модель обновлена</small>':''),code(item.capacity_group),
       item.inflight+(item.max_inflight?' / '+item.max_inflight:'')];
     case 'models': return [code(item.id),code(item.aliases.join(', ')||'—'),
       '<code title="'+esc(item.revision)+'">'+esc(short(item.revision))+'</code>',new Set(item.offers.map(o=>o.node)).size];

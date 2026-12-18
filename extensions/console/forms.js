@@ -132,7 +132,11 @@ function loggingForm() {
 function detailActions(section,item) {
   if(section==='requests')requestTools(item);
   if(section==='keys'&&item.enabled!==false)connectionCard(item);
-  if(section==='nodes')modelChecks(item);
+  if(section==='nodes'){
+    $('detail').insertAdjacentHTML('beforeend',discoveryButton(item));
+    if(item.discovery)$('openInventory').onclick=()=>inventory(item);
+    modelChecks(item);
+  }
   if(section==='models'){
     const ops=new Set(item.offers.filter(isApp).map(o=>o.operation));
     for(const op of ops){
@@ -480,7 +484,7 @@ async function editNode(item) {
     '<div class="inset nodeInfo"><div class="detailAction"><h3>'+esc(item.id)+'</h3>'+
     state(item.external?'Внешний':'Частный',item.external?'warn':'ok')+'</div>'+
     code(info.base_url)+'<details><summary>Подключение и модели</summary><dl>'+bindings+'</dl>'+
-    '<button type="button" class="secondary" id="changePackage">'+icon('settings')+'Сменить пакет</button></details></div>'+
+    '<button type="button" class="secondary" id="changePackage">'+icon('settings')+'Сменить пакет</button></details>'+discoveryButton(item)+'</div>'+
     '<label>Название в консоли<input id="nodeName" maxlength="80" placeholder="'+esc(item.id)+'" value="'+esc(item.name)+'"></label>'+
     '<div class="formGroup"><div class="'+(chat?'fields':'formGroup')+'">'+
     stepper('nodeLimit','Параллельность',item.max_inflight,item.max_allowed)+
@@ -511,6 +515,7 @@ async function editNode(item) {
   };
   if(item.max_allowed===1)$('nodeLimit').parentElement.querySelectorAll('input,button').forEach(el=>el.disabled=true);
   $('changePackage').onclick=()=>packageForm();
+  if(item.discovery)$('openInventory').onclick=()=>inventory(item);
 }
 
 function packageForm() {
@@ -540,10 +545,11 @@ function packageForm() {
     feedback('');
   };
   field.oninput=()=>select.value=items.some(([id])=>id===field.value)?field.value:'';
-  api(admin+'console/packages').then(({base,staged})=>{
+  api(admin+'console/packages').then(({base,staged,previous})=>{
     if(!select.isConnected)return;
-    if(base&&base!==current)items.push([base,'Исходный · '+short(base)]);
-    for(const id of staged)if(id!==base&&id!==current)items.push([id,'Подготовлен · '+short(id)]);
+    if(previous&&previous!==current)items.push([previous,'Предыдущий · '+short(previous)]);
+    if(base&&base!==current&&base!==previous)items.push([base,'Исходный · '+short(base)]);
+    for(const id of staged)if(id!==base&&id!==current&&id!==previous)items.push([id,'Подготовлен · '+short(id)]);
     select.innerHTML=options(items,field.value);
     hint.textContent=items.length>2?'Сверьте SHA-256 с результатом zato validate.':
       'Новых пакетов нет. Поместите проверенный пакет в staged под именем его SHA-256.';
@@ -580,6 +586,11 @@ function reviewPackage(revision,digest,next) {
     c.removed.map(r=>'<p>Исчезнет · '+right(r)+'</p>').join('')+'</details>').join('');
   form('Применить конфигурацию','settings',
     '<div class="detailAction">'+state('Пакет проверен','ok')+code('r'+revision+' → '+short(digest))+'</div>'+
+    (next.model_changes?.length?'<div class="inset"><h3>Изменения моделей</h3>'+next.model_changes.map(m=>
+      '<div>'+state(m.previous?'Новая ревизия':'Новая модель','warn')+'</div>'+code(m.id)+
+      (m.dimensions?'<small>Вектор · '+Number(m.dimensions)+' значений</small>':'')+
+      (m.previous?'<small>Было · '+esc(m.previous)+'</small>':'')+
+      (m.revision!==m.id?'<small>Ревизия · '+esc(m.revision)+'</small>':'')).join('')+'</div>':'')+
     '<div class="inset"><h3>Узлы</h3>'+rows.join('')+'</div>'+
     (next.nodes.some(n=>n.external)?'<p class="warn">В пакете есть внешний провайдер. Проверьте маршруты и права ключей.</p>':'')+
     (routes.length?'<div class="inset"><h3>Маршруты</h3>'+routes.join('')+'</div>':'')+
@@ -591,6 +602,7 @@ function reviewPackage(revision,digest,next) {
     (impact.jobs.length?'<details class="metricDetails"><summary>Недоступные задания · '+impact.jobs.length+
       '</summary>'+impact.jobs.map(j=>'<p>'+esc(j.tenant)+' · '+code(j.id)+'</p>').join('')+'</details>':'')+
     (impact.resets.length?'<p class="warn">Настройки и блокировка сбросятся для узлов '+esc(impact.resets.join(', '))+'.</p>':'')+
+    (prev.some(n=>n.discovery?.mode==='auto'&&next.state.discovery?.[n.id]==='notify')?'<p class="warn">После отката автоматическая замена будет приостановлена. Изменения появятся в списке узлов.</p>':'')+
     '<p>Открытые потоки продолжат работу на прежней ревизии.</p>'+
     (impact.required?'<label class="switchRow"><input type="checkbox" required id="acceptChanges">'+
       '<span>Подтверждаю перечисленные изменения доступа и настроек</span></label>':''),
@@ -893,4 +905,110 @@ function modelChecks(node) {
     };
     $('detail').append(button);
   }
+}
+
+// Inventory uses only the operator listener. Model IDs from providers are untrusted.
+function inventoryName(id){
+  const match=id.match(/^(.+)-sha256-([a-f0-9]{64})$/);
+  return match?'<details><summary>'+code(match[1])+' · '+esc(short(match[2]))+'</summary>'+code(id)+'</details>':code(id);
+}
+function discoveryButton(node){
+  if(!node.discovery)return '';
+  return '<button type="button" class="ui-button secondary" id="openInventory">'+icon('box')+
+    'Модели провайдера'+(node.discovery.changes?' · '+node.discovery.changes:'')+'</button>';
+}
+function inventory(node){
+  const revision=snapshot.config.revision;
+  const query=(action,body={})=>api(admin+'discovery',{node:node.id,action,...body},revision);
+  const modes=[['manual','Вручную'],['notify','Сообщать']];
+  if(!node.external&&snapshot.models.some(m=>m.offers.some(o=>o.node===node.id&&isChat(o))))modes.push(['auto','Авто']);
+  const hints={
+    manual:'Сверка по кнопке. Запросы к исчезнувшей модели возобновятся, когда сверка подтвердит её возврат.',
+    notify:'Сверка каждые 5 минут. Изменения видны в списке узлов. Исчезнувшие модели перестают получать запросы.',
+    auto:'Каждые 5 минут. Новая ревизия Chat с тем же именем заменит прежнюю только после тестов. Новые модели подключаются вручную.'
+  };
+  let mode=node.discovery.mode;
+  form('Модели провайдера','box',
+    '<div class="detailAction">'+code(nodeLabel(node.id))+'<button type="button" id="scanModels" class="secondary">'+icon('reload')+'Сверить</button></div>'+
+    '<p class="help" role="status" id="scanInfo">Загружаем каталог…</p>'+
+    (node.discovery.updated?'<div class="inset">'+state('Обновлено автоматически','ok')+inventoryName(node.discovery.updated)+'</div>':'')+
+    '<div id="inventoryList" class="formGroup"></div>'+
+    '<div class="formGroup"><strong>Сверка каталога</strong><vetka-segments id="syncMode" aria-label="Сверка каталога">'+
+    modes.map(([key,label])=>'<button type="button" value="'+key+'" aria-pressed="'+(mode===key)+'">'+label+'</button>').join('')+
+    '</vetka-segments><p class="help" id="modeHint">'+hints[mode]+'</p></div>',
+    'Сохранить режим',async()=>{
+      if(mode!==node.discovery.mode)await query('mode',{mode});
+      await complete('Режим сверки сохранён');
+    });
+  const list=$('inventoryList'), info=$('scanInfo'), scan=$('scanModels');
+  const submit=$('submit');
+  submit.disabled=true;
+  $('cancel').textContent='Закрыть';
+  $('syncMode').addEventListener('select-option',e=>{
+    mode=e.detail;
+    $('modeHint').textContent=hints[mode];
+    submit.disabled=mode===node.discovery.mode;
+    list.querySelectorAll('button').forEach(b=>b.disabled=!submit.disabled);
+  });
+  const labels={unknown:'Не сверяли',active:'Подключена',new:'Новая',missing:'Нет у провайдера',changed:'Новая ревизия'};
+  async function load(action){
+    scan.disabled=true;
+    info.textContent=action==='scan'?'Запрашиваем список у провайдера…':'Загружаем каталог…';
+    try{
+      const {rows,summary}=await query(action);
+      if(!list.isConnected)return;
+      const date=summary.checked?new Date(summary.checked*1000).toLocaleString('ru-RU'):'';
+      info.textContent=(summary.error==='catalog'?'Каталог недоступен. Последние данные сохранены. ':
+        summary.error==='check'?'Автообновление не прошло проверку. ':'')+
+        (date?'Сверка · '+date:'Нажмите «Сверить», чтобы запросить список моделей.');
+      const render=(filter='')=>{
+        const found=rows.filter(r=>(r.id+' '+(r.next||'')).toLowerCase().includes(filter));
+        const markup=found.slice(0,40).map((r,i)=>{
+          const selectable=['new','changed'].includes(r.status);
+          const action=selectable&&r.chat?'<button type="button" class="ui-button secondary" data-check="'+i+'">Проверить '+(r.status==='new'?'Chat':'ревизию')+'</button>':'';
+          const vectors=selectable&&r.vectors?'<button type="button" class="ui-button secondary" data-vectors="'+i+'">Проверить векторы</button>':'';
+          return '<div class="inset"><div class="detailAction">'+state(labels[r.status],r.status==='active'?'ok':r.status==='unknown'?'':'warn')+action+vectors+'</div>'+
+            inventoryName(r.next||r.id)+(r.next?'<small>Было · '+esc(short(r.id))+'</small>':'')+
+            (r.status==='missing'?'<small>Запросы остановлены. После возврата модели выполните сверку.</small>':'')+
+            (selectable&&!r.chat&&!r.vectors?'<small>Нужен отдельный проверенный пакет. Для новых векторов используйте новое имя.</small>':'')+'</div>';
+        }).join('');
+        $('inventoryRows').innerHTML=markup||'<p class="help">Нет совпадений</p>';
+        $('inventoryRows').querySelectorAll('button').forEach(b=>{
+          b.disabled=mode!==node.discovery.mode;
+          b.onclick=()=>check(found[Number(b.dataset.check??b.dataset.vectors)],b.hasAttribute("data-vectors"));
+        });
+        $('inventoryCount').textContent=found.length>40?'Первые 40 из '+found.length+'. Уточните поиск.':'';
+      };
+      list.innerHTML=(rows.length>6?'<input id="inventorySearch" type="search" class="ui-control" aria-label="Поиск модели" placeholder="Найти модель">':'')+
+        '<div class="formGroup" id="inventoryRows"></div><small id="inventoryCount"></small>';
+      if($('inventorySearch'))$('inventorySearch').oninput=e=>render(e.target.value.trim().toLowerCase());
+      render();
+    }catch(error){
+      if(list.isConnected)info.textContent=error.message==='412'?'Конфигурация изменилась. Откройте узел заново.':'Сверка недоступна. Проверьте состояние узла и повторите.';
+    }finally{scan.disabled=false}
+  }
+  function check(row,vectors){
+    const id=row.next||row.id;
+    form('Проверить модель','pulse','<div class="inset">'+code(node.id)+code(id)+'</div>'+
+      (vectors?'<p>Проверим размерность, одиночный текст и пакет в float и base64. Будет создана отдельная модель. Для неё нужен новый индекс.</p>'+
+      '<label class="switchRow"><input type="checkbox" required><span>Создать отдельное пространство векторов</span></label>':
+      '<p>Шлюз отправит короткие тестовые запросы «Reply with pong.» и сверит формат ответа и ID модели.</p>'+
+      '<p>'+(row.next?'Проверим все подключённые режимы этой модели. Публичное имя сохранится.':'Проверим Chat по профилю этого узла. Для доступа потребуется выдать права.')+'</p>')+
+      (node.external?'<label class="switchRow"><input type="checkbox" required><span>Разрешаю запросы внешнему провайдеру. Возможна оплата.</span></label>':'')+
+      '<p class="help">Изменения вступят в силу только после применения пакета.</p>',
+      'Проверить',async()=>{
+        try{
+          const {digest}=await query('prepare',{id,vectors,external:node.external});
+          const next=await api(admin+'console/inspect',{digest});
+          if($('modal').open)reviewPackage(revision,digest,next);
+        }catch(error){
+          if(error.message==='412')throw error;
+          feedback(error.message==='503'?'Узел занят или отключён. Повторите позже.':'Модель не прошла проверку каталога, ID или формата ответа. Активная конфигурация сохранена.');
+        }
+      });
+    $('cancel').textContent='Назад';
+    $('cancel').onclick=()=>inventory(node);
+  }
+  scan.onclick=()=>load('scan');
+  load('view');
 }
