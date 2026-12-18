@@ -3,7 +3,9 @@
 //! credential cache: an unavailable store fails closed immediately.
 mod backup;
 pub mod jobs;
+mod publication;
 mod spaces;
+pub use publication::Publication;
 mod tenants;
 
 use crate::{hex, registry::Bundle, selection::Policy};
@@ -112,6 +114,7 @@ impl NodeSettings {
 }
 
 pub enum Mutation {
+    Publish(Publication),
     Activate,
     Drain(String, String),
     Settings(String, String),
@@ -441,6 +444,17 @@ impl Store {
             spaces::check(db, &bundle)?;
             let mut details = json!(state);
             let action = match change {
+                Mutation::Publish(plan) => {
+                    let report = plan.report(db, &bundle, expected)?;
+                    if (report["required"] == true || plan.confirmation.is_some())
+                        && plan.confirmation.as_deref() != report["confirmation"].as_str()
+                    {
+                        return Err(Error::Conflict);
+                    }
+                    details["publication"] =
+                        json!({"resets":plan.resets,"confirmation":report["confirmation"]});
+                    "config.activate"
+                }
                 Mutation::Activate => "config.activate",
                 Mutation::Drain(id, reason) => {
                     details["id"] = id.into();

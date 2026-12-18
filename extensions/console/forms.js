@@ -552,11 +552,14 @@ function packageForm() {
 function reviewPackage(revision,digest,next) {
   const eligible=chatKeys().flatMap(k=>snapshot.models.filter(m=>k.policy.models.includes(m.id)&&m.offers.some(isChat)).map(m=>[k,m]));
   const prev=snapshot.nodes;
+  const impact=next.impact;
+  const settings=n=>[n.name||n.id,'мест '+n.max_inflight,'таймаут '+n.timeout_secs+' с'].join(' · ');
   const rows=next.nodes.map(n=>{
     const before=prev.find(x=>x.id===n.id);
-    const status=!before?state('Новый','ok'):before.provider!==n.provider?state('Изменён','warn'):
-      before.state==='draining'?state('Вернётся','ok'):state('Остаётся');
-    return '<div class="detailAction">'+code(n.id+' · '+n.provider+(n.external?' · внешний':''))+status+'</div>';
+    const status=!before?state('Новый','ok'):impact.resets.includes(n.id)?state('Сброс настроек','warn'):
+      next.state.drained.includes(n.id)?state('Останется отключён','warn'):state('Остаётся');
+    return '<div class="detailAction">'+code(n.id+' · '+n.provider+(n.external?' · внешний':''))+status+'</div>'+
+      '<p>'+(before&&settings(before)!==settings(n)?esc(settings(before))+' → ':'')+esc(settings(n))+'</p>';
   });
   for(const n of prev.filter(x=>!next.nodes.some(y=>x.id===y.id)))
     rows.push('<div class="detailAction">'+code(n.id)+state('Отключится','warn')+'</div>');
@@ -568,7 +571,13 @@ function reviewPackage(revision,digest,next) {
       (old&&v!==old?'<small class="warn">Было · '+esc(old)+'</small>':'')+'</div>';
   });
   for(const k of previous.keys())routes.push('<div class="detailAction">'+code(k)+state('Удалится','warn')+'</div>');
-  const cleared=prev.filter(n=>n.state==='draining').map(n=>n.id);
+  const right=r=>esc([r.model,...r.aliases,r.operation,r.provider,
+    r.private?'частная обработка':'внешняя обработка'].join(' · '));
+  const changes=impact.changes.map(c=>'<details class="metricDetails"><summary>'+
+    esc(c.tenant+' · '+short(c.key)+(c.enabled?'':' · приостановлен'))+
+    ' · +'+c.added.length+' / −'+c.removed.length+'</summary>'+code(c.key)+
+    c.added.map(r=>'<p class="warn">Добавится · '+right(r)+'</p>').join('')+
+    c.removed.map(r=>'<p>Исчезнет · '+right(r)+'</p>').join('')+'</details>').join('');
   form('Применить конфигурацию','settings',
     '<div class="detailAction">'+state('Пакет проверен','ok')+code('r'+revision+' → '+short(digest))+'</div>'+
     '<div class="inset"><h3>Узлы</h3>'+rows.join('')+'</div>'+
@@ -578,10 +587,15 @@ function reviewPackage(revision,digest,next) {
       options(eligible.map(([k,m],i)=>[String(i),keyName(k)+' · '+(m.aliases[0]||m.id)]),'0')+
       '</select></label><button type="button" class="secondary" id="rehearse">Сравнить 20 примеров</button>'+
       '<p id="trialResult" role="status">Без сетевых вызовов модели и временных ограничений узлов.</p></div>':'')+
-    (cleared.length?'<p class="warn">Все отключённые узлы из нового пакета снова начнут принимать запросы после проверки. Сейчас отключены '+esc(cleared.join(', '))+'.</p>':'')+
-    '<p>Пакет заменит конфигурацию и сбросит названия, лимиты и таймауты узлов. Открытые потоки продолжат работу на прежней ревизии.</p>',
+    '<div class="inset"><h3>Права доступа</h3>'+(changes||'<p>Без изменений</p>')+'</div>'+
+    (impact.jobs.length?'<details class="metricDetails"><summary>Недоступные задания · '+impact.jobs.length+
+      '</summary>'+impact.jobs.map(j=>'<p>'+esc(j.tenant)+' · '+code(j.id)+'</p>').join('')+'</details>':'')+
+    (impact.resets.length?'<p class="warn">Настройки и блокировка сбросятся для узлов '+esc(impact.resets.join(', '))+'.</p>':'')+
+    '<p>Открытые потоки продолжат работу на прежней ревизии.</p>'+
+    (impact.required?'<label class="switchRow"><input type="checkbox" required id="acceptChanges">'+
+      '<span>Подтверждаю перечисленные изменения доступа и настроек</span></label>':''),
     'Применить',async()=>{
-      const result=await api(admin+'config/activate',{digest},revision);
+      const result=await api(admin+'config/activate',{digest,confirmation:impact.confirmation},revision);
       await complete('Активна конфигурация r'+result.revision);
     });
   if(!eligible.length)return;

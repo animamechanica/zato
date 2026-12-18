@@ -162,8 +162,10 @@ def test(root, a, b):
         reset = change(admin, op, final["revision"], A, dict(EDIT, name=""))
         assert call(admin, NODES, op)[0]["name"] == ""
         change(admin, op, reset["revision"], CONFIG + "/activate", dict(digest=digest))
-        wait_until(lambda: all(n["state"] == "ready" for n in call(admin, NODES, op)))
-        defaults(call(admin, NODES, op))
+        wait_until(lambda: call(admin, NODES, op)[0]["state"] == "ready")
+        n1, n2 = call(admin, NODES, op)
+        assert n1["max_inflight"] == n1["timeout_secs"] == 1
+        assert n2["name"] == other["name"] and n2["state"] == "draining"
         change(admin, op, final["revision"], A, EDIT, 412)
 
 

@@ -38,13 +38,22 @@ const PENDING: Fault = Fault(409, "job_not_ready");
 const UNKNOWN: Fault = Fault(503, "submission_indeterminate");
 
 fn owner(s: &Shared, target: &Candidate<'_>) -> Result<Owner, Fault> {
+    binding_owner(&s.bundle, &s.upstreams, &s.store, target)
+}
+
+pub(crate) fn binding_owner(
+    bundle: &zato::registry::Bundle,
+    upstreams: &std::collections::HashMap<String, crate::transport::Upstream>,
+    store: &zato::auth::Store,
+    target: &Candidate<'_>,
+) -> Result<Owner, Fault> {
     let d = target.deployment;
     let o = target.offer;
-    let r = &s.bundle.registry;
+    let r = &bundle.registry;
     let provider = r.provider(&d.provider).ok_or(UNREACHABLE)?;
     let model = r.model(&o.model).ok_or(UNREACHABLE)?;
-    let binding = s.bundle.binding(d, o).ok_or(UNREACHABLE)?;
-    let upstream = s.upstreams.get(&d.id).ok_or(UNREACHABLE)?;
+    let binding = bundle.binding(d, o).ok_or(UNREACHABLE)?;
+    let upstream = upstreams.get(&d.id).ok_or(UNREACHABLE)?;
     // Both a deployment name and a credential path can be reused. Bind the
     // actual loaded authorization to the endpoint without reopening the file.
     let mut hash = hmac_sha256::Hash::new();
@@ -63,7 +72,7 @@ fn owner(s: &Shared, target: &Candidate<'_>) -> Result<Owner, Fault> {
         .to_string()
         .as_bytes(),
     );
-    if let Some(tag) = upstream.job_credential_tag(&s.store) {
+    if let Some(tag) = upstream.job_credential_tag(store) {
         hash.update(tag);
     }
     Ok(Owner {

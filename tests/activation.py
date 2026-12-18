@@ -27,7 +27,14 @@ def serve(root, db, env):
         proc.communicate(timeout=5)
 
 
+def reviewed(admin, op, body):
+    impact = call(admin, ADMIN + "/console/inspect", op, body)["impact"]
+    return dict(body, confirmation=impact["confirmation"])
+
+
 def change(admin, op, revision, path, body, status=200):
+    if status == 200 and path == CONFIG + "/activate":
+        body = reviewed(admin, op, body)
     match = {"If-Match": f'"{revision}"'}
     return call(admin, path, op, body, status, match)
 
@@ -91,6 +98,7 @@ def test(root, a, b):
         assert current["nodes"][0]["state"] == "draining"
         assert current["nodes"][0]["inflight"] == 1
         rev = current["config"]["revision"]
+        change(admin, op, rev, CONFIG+"/activate", {"digest":replacement}, 412)
         swapped = change(admin, op, rev, CONFIG+"/activate", {"digest": replacement})
         wait_until(lambda: read()["nodes"][0]["state"] == "ready")
         call(data, ROUTE, other, chat(), 503)
@@ -106,6 +114,10 @@ def test(root, a, b):
         snapshot = root / "backup.db"
         report = json.loads(subprocess.check_output([BIN, "backup", db, snapshot], env=env))
         assert report == dict(swapped, revoked=0)
+        review = reviewed(admin, op, {"digest":digest})
+        change(admin, op, swapped["revision"], CONFIG+"/activate", {"digest":digest}, 412)
+        issue(admin, op, providers=["b"])
+        change(admin, op, swapped["revision"], CONFIG+"/activate", review, 412)
         restored = change(admin, op, swapped["revision"], CONFIG+"/activate", {"digest": digest})
         assert restored["revision"] > swapped["revision"] > rev > old
         change(admin, op, old, DRAIN, {"reason": "stale"}, 412)

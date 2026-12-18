@@ -42,6 +42,76 @@ pub struct Prepared {
     upstreams: Arc<HashMap<String, Upstream>>,
 }
 
+impl Prepared {
+    pub fn transition(
+        &self,
+        old: &Shared,
+        confirmation: Option<String>,
+    ) -> Result<(Activation, zato::auth::Publication), Fault> {
+        let mut state = Activation::default();
+        let mut resets = Vec::new();
+        let before = &old.bundle.registry;
+        let after = &self.bundle.registry;
+        for d in &before.deployments {
+            let settings = old.activation.settings.get(&d.id);
+            let drained = old.activation.drained.contains(&d.id);
+            let replacement = after
+                .deployments
+                .iter()
+                .find(|new| new.id == d.id && self.upstreams.contains_key(&new.id));
+            let same = replacement.is_some_and(|new| {
+                new.provider == d.provider
+                    && new.base_url == d.base_url
+                    && new.app == d.app
+                    && new.auth.mode == d.auth.mode
+                    && new.auth.reference == d.auth.reference
+                    && old.upstreams.get(&d.id).is_some_and(|old_up| {
+                        old_up.peer == self.upstreams[&d.id].peer
+                            && old_up.job_credential_tag(&old.store)
+                                == self.upstreams[&d.id].job_credential_tag(&old.store)
+                    })
+            });
+            if !same || settings.is_some_and(|v| !valid_settings(&self.bundle, &d.id, v)) {
+                if drained || settings.is_some() || replacement.is_some() {
+                    resets.push(d.id.clone());
+                }
+                continue;
+            }
+            if drained {
+                state.drained.push(d.id.clone());
+            }
+            if let Some(value) = settings {
+                state.settings.insert(d.id.clone(), value.clone());
+            }
+        }
+        let mut owners = std::collections::BTreeSet::new();
+        for deployment in after.deployments.iter().filter(|d| d.enabled) {
+            for offer in deployment
+                .offerings
+                .iter()
+                .filter(|o| o.approved && o.features.iter().any(|f| f == "durable_jobs"))
+            {
+                let owner = crate::resources::binding_owner(
+                    &self.bundle,
+                    &self.upstreams,
+                    &old.store,
+                    &Candidate { deployment, offer },
+                )?;
+                owners.insert(owner);
+            }
+        }
+        Ok((
+            state,
+            zato::auth::Publication {
+                previous: old.bundle.clone(),
+                resets,
+                owners,
+                confirmation,
+            },
+        ))
+    }
+}
+
 pub struct Server {
     pub bundle: Arc<Bundle>,
     pub sharing: Arc<crate::sharing::Sharing>,
@@ -458,11 +528,11 @@ impl Runtime {
                 return Err(Fault(412, "revision_conflict"));
             }
             let (next, activation, mutation) = match change {
-                Change::Activate(id) => (
-                    self.stage(id).await?,
-                    Activation::default(),
-                    Mutation::Activate,
-                ),
+                Change::Activate(id, confirmation) => {
+                    let next = self.stage(id).await?;
+                    let (state, plan) = next.transition(&old, confirmation)?;
+                    (next, state, Mutation::Publish(plan))
+                }
                 Change::Node {
                     id,
                     reason,
@@ -540,7 +610,7 @@ impl Runtime {
 }
 
 pub enum Change {
-    Activate(String),
+    Activate(String, Option<String>),
     Node {
         id: String,
         reason: String,

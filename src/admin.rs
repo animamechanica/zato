@@ -226,19 +226,35 @@ async fn packages(State(app): State<Runtime>) -> Result<Json<Value>, Fault> {
     .map_err(|_| crate::http::UNAVAILABLE)
 }
 
-async fn inspect(State(app): State<Runtime>, req: Request) -> Result<Json<Value>, Fault> {
+async fn inspect(
+    State(app): State<Runtime>,
+    State(old): State<Shared>,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
     let (Digest { digest }, _) = read_json(req, 512).await?;
     let candidate = app.stage(digest).await?;
+    let (state, plan) = candidate.transition(&old, None)?;
+    let impact = old
+        .store
+        .impact(plan, candidate.bundle.clone(), old.revision)
+        .await?;
     let nodes: Vec<_> = candidate
         .bundle
         .registry
         .deployments
         .iter()
         .filter(|d| d.enabled && d.offerings.iter().any(|o| o.approved))
-        .map(|d| json!({"id":d.id,"provider":d.provider,"external":candidate.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external")}))
+         .map(|d| {
+            let settings=state.settings.get(&d.id);
+            json!({"id":d.id,"provider":d.provider,
+                "name":settings.map_or("",|v| v.name.as_str()),
+                "max_inflight":settings.map_or(candidate.bundle.registry.capacity_groups[&d.capacity_group],|v|v.max_inflight),
+                "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT,|v|v.timeout_secs),
+                "external":candidate.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external")})
+        })
         .collect();
     Ok(Json(
-        json!({"nodes":nodes,"aliases":candidate.bundle.registry.aliases}),
+        json!({"nodes":nodes,"aliases":candidate.bundle.registry.aliases,"state":state,"impact":impact}),
     ))
 }
 
@@ -248,9 +264,21 @@ async fn activate(
     req: Request,
 ) -> Result<Json<Value>, Fault> {
     let rev = expected(&h)?;
-    let (Digest { digest }, _) = read_json(req, 512).await?;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Activate {
+        digest: String,
+        confirmation: Option<String>,
+    }
+    let (
+        Activate {
+            digest,
+            confirmation,
+        },
+        _,
+    ) = read_json(req, 512).await?;
     let s = app
-        .publish(bearer(&h)?, rev, Change::Activate(digest))
+        .publish(bearer(&h)?, rev, Change::Activate(digest, confirmation))
         .await?;
     Ok(Json(revision(&s)))
 }
