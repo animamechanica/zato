@@ -94,6 +94,8 @@ pub struct Activation {
     pub settings: BTreeMap<String, NodeSettings>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub discovery: BTreeMap<String, DiscoveryMode>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reserve_for: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_digest: Option<String>,
 }
@@ -185,6 +187,9 @@ fn sqlite_files_present(path: &Path) -> io::Result<bool> {
 }
 
 impl Store {
+    pub fn node_path(&self) -> PathBuf {
+        self.path.with_added_extension("nodes")
+    }
     pub fn history_path(&self) -> PathBuf {
         self.path.with_added_extension("history.db")
     }

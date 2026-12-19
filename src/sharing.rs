@@ -6,7 +6,7 @@ use std::{
 };
 use zato::selection::Observations;
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sharing {
     pub tenants: HashMap<String, Limits>,
@@ -15,7 +15,7 @@ pub struct Sharing {
     pub affinity: bool,
 }
 
-#[derive(Default, Deserialize, serde::Serialize)]
+#[derive(Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub parallel: Option<usize>,
@@ -23,7 +23,7 @@ pub struct Limits {
     pub music_per_day: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Window {
     // Monday = 0, UTC. The end hour is exclusive.
@@ -41,7 +41,14 @@ pub fn now() -> i64 {
 }
 
 impl Window {
-    fn next(&self, at: i64) -> Option<i64> {
+    pub fn valid(&self) -> bool {
+        self.start >= 0
+            && self.end <= 24
+            && self.start < self.end
+            && !self.days.is_empty()
+            && self.days.iter().all(|d| (0..7).contains(d))
+    }
+    pub fn next(&self, at: i64) -> Option<i64> {
         let today = at.div_euclid(86400);
         for day in today..=today + 7 {
             let start = (day * 86400 + self.start * 3600).max(at);
@@ -62,16 +69,11 @@ impl Sharing {
             return Ok(Self::default());
         };
         let rules: Self = serde_json::from_slice(&std::fs::read(path)?)?;
-        if rules.windows.values().any(|w| {
-            w.start < 0
-                || w.end > 24
-                || w.start >= w.end
-                || w.days.is_empty()
-                || w.days.iter().any(|d| !(0..7).contains(d))
-        }) || rules
-            .tenants
-            .values()
-            .any(|t| t.output == Some(0) || t.parallel == Some(0))
+        if rules.windows.values().any(|w| !w.valid())
+            || rules
+                .tenants
+                .values()
+                .any(|t| t.output == Some(0) || t.parallel == Some(0))
         {
             return Err("invalid sharing limits or UTC hours".into());
         }

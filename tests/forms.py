@@ -48,7 +48,7 @@ gufo_request_queue_seconds_sum 0.1
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path == "/engine/chat":
+        if self.path in ("/engine/chat","/v1/chat/completions"):
             return App.do_POST(self)
         return super().do_POST()
 
@@ -78,6 +78,21 @@ def run_browser(args, admin, data, op, digest, source=None):
         if os.environ.get("ZATO_BROWSER_NODE_PATH"):
             remote.append("NODE_PATH=" + os.environ["ZATO_BROWSER_NODE_PATH"])
         command.extend([host, shlex.join(remote + ["node", "-e", source.read_text()])])
+    if getattr(args, "walk", False):
+        assert shots
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True) as child:
+            line = json.dumps(dict(op=op, admin=admin, browser=args.browser,
+                                   origin=args.origin))
+            while line != "quit":
+                print(line, file=child.stdin, flush=True)
+                payload = child.stdout.readline().strip()
+                if not payload:
+                    raise RuntimeError("Browser closed")
+                (Path(shots) / "walk.png").write_bytes(base64.b64decode(payload))
+                line = input("walk> ")
+            print("quit", file=child.stdin, flush=True)
+        return
     output = subprocess.check_output(
         command, input=json.dumps({"op": op, "admin": admin, "data": data,
                                    "digest": digest, "browser": args.browser}),
@@ -95,6 +110,7 @@ def run_browser(args, admin, data, op, digest, source=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--remote", metavar="SSH_HOST")
+    parser.add_argument("--walk", action="store_true")
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
@@ -121,6 +137,10 @@ def main():
             stage.mkdir(parents=True)
             digest = bundle(stage, {"a": a, "b": b}, configure, extra=operations, app_id="gufo")
             stage.rename(stage.with_name(digest))
+            if args.walk:
+                args.origin = f"http://127.0.0.1:{a.server_port}"
+                run_browser(args, admin, data, op, digest, Path(__file__).with_name("walk.cjs"))
+                return
             run_browser(args, admin, data, op, digest)
             state = call(admin, CONSOLE, op)
             assert not state["logging"]["local"] and not state["logging"]["otel"]

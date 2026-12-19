@@ -525,3 +525,10 @@ th:has(.scanAll) {text-align:right;padding-bottom:8px}
   }
   table:has(.scanNode) :is(th,td):last-child {grid-area:1/2/3/3;width:auto}
 }
+.timeline {max-height:240px;overflow:auto}
+.timeline>div {display:grid;gap:4px;padding-block:9px;border-bottom:1px solid var(--border-subtle)}
+#limits[open]>*+*,.insights[open]>*+*,.insights p {margin-top:12px}
+.insights .warn {color:var(--danger);font-weight:750}
+.insights dl>div {grid-template-columns:1fr 1.2fr}
+.plot g:focus .zone {stroke:var(--ink);stroke-width:1}
+.plot g {touch-action:pan-y}

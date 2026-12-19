@@ -89,6 +89,7 @@ const charts={
   gateway_p95_ms:['ZATO · p95',ms],gateway_p50_ms:['ZATO · p50',ms],
   upstream_p95_ms:[msg("Ожидание узла · p95"),ms],upstream_p50_ms:[msg("Ожидание узла · p50"),ms],
   ttfb_ms:[msg("Первый байт · p50"),ms],
+  ttft_p95_ms:[msg("Первый токен SSE · p95"),ms],
   ttft_ms:[msg("Первый токен SSE · p50"),ms],input:[msg("Входные токены"),number],
   output:[msg("Выходные токены"),number],cached:[msg("Токены из кеша"),number]
 };
@@ -99,14 +100,23 @@ const interval=step=>step>=86400000?number(step/86400000)+" "+msg("дн."):
   step>=3600000?number(step/3600000)+" "+msg("ч"):number(step/60000)+" "+msg("мин");
 function chart(report,field) {
   const [title,format]=charts[field];
-  const values=report.series.map(row=>field==='cached'&&!row.cache_samples?null:row[field]);
+  const values=report.series.map((row,i)=>{
+    if(!row.requests&&report.covered_ms[i]<report.step)return null;
+    return field==='cached'&&!row.cache_samples?null:row[field];
+  });
   const max=field==='hit_rate'?1:Math.max(...values.filter(Number.isFinite),0)||1;
   const x=i=>stamp(report.start+i*report.step,report.step);
   const width=300/values.length;
   const bars=values.map((n,i)=>{
     const y=n==null?0:Math.min(96,Math.max(2,96*n/max));
-    const text=x(i)+' – '+x(i+1)+' · '+format(n);
-    return '<g data-info="'+esc(text)+'"><title>'+esc(text)+'</title>'+
+    const row=report.series[i];
+    const count=field.startsWith('ttft')?row.ttft_samples:
+      ['hit_rate','cached'].includes(field)?row.cache_samples:
+      field.startsWith('gateway')?row.gateway_samples:field.startsWith('upstream')?row.upstream_samples:row.requests;
+    const quality=report.covered_ms[i]===report.step?'':i===values.length-1?msg(" · текущий"):msg(" · неполные данные");
+    const text=x(i)+' – '+x(i+1)+' · '+(n==null?msg('Нет замеров'):format(n))+
+      ' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests+quality;
+    return '<g tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'"><title>'+esc(text)+'</title>'+
       '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
       (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+'</g>';
   }).join('');
@@ -170,7 +180,7 @@ function drawReport(data) {
     const tabs=Object.entries(dimensions).map(([id,title])=>
       '<button type="button" value="'+id+'" data-group="'+id+'" aria-pressed="'+(statsQuery.group===id)+'">'+title+'</button>').join('');
     const select=Object.entries(charts).map(([field,[title]])=>[field,title]);
-    root.innerHTML='<div data-part="warning"></div><div data-part="summary"></div><div data-part="notes"></div>'+
+    root.innerHTML='<div data-part="warning"></div><div data-part="summary"></div><details class="sheet insights"><summary>' + msg("Что изменилось и где задержка") + '</summary><div data-part="insights"></div><details><summary>' + msg("Как читать показатели") + '</summary><div data-part="notes"></div></details></details>'+
       '<section class="plots"><div id="requestsPlot"></div><div id="cachePlot"></div>'+
       "<div class=\"selectPlot\"><label><select class=\"ui-control\" id=\"chooseMetric\" aria-label=\""+msg("Метрика на графике")+"\">"+
       options(select,t.gateway_samples?'gateway_p95_ms':'p95_ms')+'</select></label><div id="thirdPlot"></div></div></section>'+
@@ -182,7 +192,15 @@ function drawReport(data) {
       statsQuery.group=e.detail;
       renderAnalytics();
     });
-    root.onpointerover=e=>{
+    root.onkeydown=e=>{
+      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+      const bar=e.target.closest('g[data-info]');
+      if(!bar)return;
+      e.preventDefault();
+      const next=e.key==='ArrowRight'?bar.nextElementSibling:bar.previousElementSibling;
+      if(next?.matches('g[data-info]')){bar.tabIndex=-1;next.tabIndex=0;next.focus()}
+    };
+    root.onfocusin=root.onpointerover=root.onpointerdown=e=>{
       const bar=e.target.closest('g[data-info]');
       if(bar)bar.closest('.plot').querySelector('p').textContent=bar.dataset.info;
     };
@@ -202,6 +220,7 @@ function drawReport(data) {
   update(part('warning'),warning);
   update(part('summary'),summary);
   update(part('notes'),notes);
+  update(part('insights'),insights(data));
   update($('requestsPlot'),chart(data,'requests'));
   update($('cachePlot'),chart(data,'hit_rate'));
   const plot=()=>update($('thirdPlot'),chart(data,$('chooseMetric').value));
@@ -271,4 +290,52 @@ async function renderAnalytics() {
   }finally{
     if(id===reportId)root.removeAttribute('aria-busy');
   }
+}
+
+function insights(data){
+  const c=data.comparison,t=data.total;
+  const coverage=data.covered_ms.reduce((a,b)=>a+b,0)/(data.end-data.start);
+  const mean=(metrics,id)=>{
+    const sample=metrics[id];
+    return sample?.[1]?sample[0]/sample[1]:null;
+  };
+  const queue=mean(data.metrics,'gufo.queue_ms')??mean(data.metrics,'service.api_queue_ms');
+  const details='<p>'+msg("Время наблюдения")+' · '+pct(coverage)+' · '+msg('Кеш')+' '+t.cache_samples+' / '+t.requests+
+    ' · TTFT '+t.ttft_samples+' / '+t.requests+'</p>'+
+    '<p>'+msg('Обработка в ZATO')+' · '+ms(t.gateway_p95_ms)+' · '+msg('Узел · p95')+' · '+ms(t.upstream_p95_ms)+'</p>'+
+    (queue!=null?'<p>'+msg("Среднее в очереди")+' · '+ms(queue)+'</p>':'')+
+    (t.ttft_samples?'<p>TTFT · p95 · '+ms(t.ttft_p95_ms)+'</p>':'');
+  const labels=[
+    ['requests',msg('Запросы'),number],['p95_ms',msg('Ответ · p95'),elapsed],
+    ['upstream_p95_ms',msg('Узел · p95'),ms],['gateway_p95_ms','ZATO · p95',ms],
+    ['ttft_p95_ms','TTFT · p95',ms],['queue',msg("Среднее в очереди"),ms],
+    ['tokens',msg("Средний вход в токенах"),number],
+    ['hit_rate',msg('Кеш'),pct],['failures',msg("Доля ошибок"),pct]
+  ];
+  const stats=(totals,metrics)=>({...totals,failures:totals.requests?totals.errors/totals.requests:null,
+    tokens:mean(metrics,'prompt_tokens'),queue:mean(metrics,'gufo.queue_ms')??mean(metrics,'service.api_queue_ms')});
+  if(!c)return details+'<p>'+msg("Для сравнения выберите период до 30 дней.")+'</p>';
+  const after=stats(c.current,c.current_metrics),before=stats(c.previous,c.previous_metrics);
+  const middle=(c.from+c.until)/2;
+  if(!before.requests&&!after.requests&&!c.covered_ms.some(Boolean))
+    return details+'<p>'+msg("Пока нет данных за два завершённых периода.")+'</p>';
+  const complete=c.covered_ms.every(n=>n===middle-c.from);
+  if(!before.requests&&c.covered_ms[0]<middle-c.from)before.requests=null;
+  if(!after.requests&&c.covered_ms[1]<middle-c.from)after.requests=null;
+  const format=n=>new Date(n).toLocaleString(uiLocale,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  const header='<p>'+msg("Завершённые периоды")+' · '+format(c.from)+' – '+format(middle)+'<br>'+format(middle)+' – '+format(c.until)+'</p>';
+  const ok=complete&&Math.min(before.requests,after.requests)>=20;
+  const diff=labels.flatMap(([field,label,fmt])=>{
+    const a=before[field],b=after[field];
+    if(a==null&&b==null)return [];
+    const samples=field==='ttft_p95_ms'?'ttft_samples':field==='hit_rate'?'cache_samples':
+      field.startsWith('upstream')?'upstream_samples':field.startsWith('gateway')?'gateway_samples':'requests';
+    const alert=ok&&Math.min(before[samples],after[samples])>=(field.endsWith('_ms')?100:20)&&a!=null&&b!=null&&(field==='hit_rate'?a-b>=0.1:field==='failures'?b-a>=0.05:
+      field.endsWith('_ms')&&b>=1.25*a&&b-a>=10);
+    return ['<div><dt>'+label+'</dt><dd'+(alert?' class="warn"':'')+'>'+
+      esc(fmt(a))+' → '+esc(fmt(b))+(alert?' ⚠':'')+'</dd></div>'];
+  });
+  const hint=ok?msg("Отмечены рост задержки от 25% и 10 мс, рост ошибок от 5 п. п. и падение кеша от 10 п. п."):
+    msg("Для подсветки нужны два полных периода. Минимум 20 наблюдений в каждом, для p95 — 100.");
+  return details+header+'<dl>'+diff.join('')+'</dl><p class="help">'+hint+'</p>';
 }

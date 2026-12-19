@@ -23,6 +23,7 @@ use zato::{
 pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
     Router::new()
         .route("/admin/v1/status", get(status))
+        .route("/admin/v1/connect", post(crate::discovery::connect))
         .route("/admin/v1/discovery", post(crate::discovery::handle))
         .route("/admin/v1/config", get(config))
         .route("/admin/v1/config/validate", post(validate))
@@ -325,6 +326,7 @@ async fn drain(
         reason,
         draining: true,
         settings: None,
+        reserve_for: None,
     };
     let s = app.publish(bearer(&h)?, rev, change).await?;
     Ok(Json(revision(&s)))
@@ -360,6 +362,7 @@ async fn node_details(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EditNode {
+    reserve_for: Option<String>,
     #[serde(default)]
     name: String,
     draining: bool,
@@ -377,6 +380,7 @@ async fn edit_node(
     let rev = expected(&h)?;
     let (
         EditNode {
+            reserve_for,
             name,
             draining,
             max_inflight,
@@ -389,6 +393,7 @@ async fn edit_node(
         id,
         reason,
         draining,
+        reserve_for,
         settings: Some(NodeSettings {
             name,
             max_inflight,
@@ -447,6 +452,10 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
                 let max_allowed = s.bundle.registry.capacity_groups[&d.capacity_group];
                 let settings = s.activation.settings.get(&d.id);
                 json!({"id":d.id,"provider":d.provider,"capacity_group":d.capacity_group,
+              "reserve_for":s.sharing.reserve_for.get(&d.capacity_group),
+              "owner":s.bundle.document["registry.yaml"]["providers"].as_array().and_then(|p|p.iter().find(|r|r["id"]==d.provider)).map(|r|&r["label"]),
+              "fixed_reserve":s.rules.reserve_for.contains_key(&d.capacity_group),
+              "window":s.sharing.windows.get(&d.id),
               "app":d.app, "name":settings.map_or("", |n| n.name.as_str()),
               "max_allowed":max_allowed, "max_inflight":settings.map_or(max_allowed, |n| n.max_inflight),
               "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs),

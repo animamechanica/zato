@@ -1,5 +1,6 @@
 //! Operator-only inventory. Only an independently checked, exact revision
 //! replacement can enter the automatic publication path.
+mod connect;
 mod package;
 use crate::{
     http::{self, Fault, INVALID, UNAVAILABLE, UPSTREAM},
@@ -11,6 +12,7 @@ use axum::{
     extract::{Request, State},
     http::HeaderMap,
 };
+pub use connect::connect;
 use package::prepare;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +35,7 @@ struct Scan {
     attempted: i64,
     checked: i64,
     ids: BTreeSet<String>,
+    profiles: HashMap<String, Vec<String>>,
     error: Option<&'static str>,
     missing: HashSet<String>,
     updated: Option<String>,
@@ -124,7 +127,7 @@ fn diff(d: &Deployment, scan: &Scan) -> Vec<Value> {
         {
             continue;
         }
-        rows.push(json!({"id":id,"status":"new","vectors":vectors,"chat":d.offerings.iter().any(|o|supported(o)&&o.operation==CHAT)}));
+        rows.push(json!({"id":id,"status":"new","profiles":scan.profiles.get(id),"vectors":vectors && scan.profiles[id].iter().any(|p|p==EMBED),"chat":scan.profiles[id].iter().any(|p|p==CHAT)&&d.offerings.iter().any(|o|supported(o)&&o.operation==CHAT)}));
     }
     rows
 }
@@ -196,6 +199,9 @@ async fn read(
         .send()
         .await
         .map_err(|_| UPSTREAM)?;
+    if matches!(res.status().as_u16(), 401 | 403) {
+        return Err(Fault(502, "provider_denied"));
+    }
     if res.status() != 200 || !http::content_type(res.headers(), mime) {
         return Err(UPSTREAM);
     }
@@ -208,9 +214,9 @@ async fn read(
     }
     Ok(bytes)
 }
-async fn inventory(s: &Server, d: &Deployment) -> Result<BTreeSet<String>, Fault> {
+async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault> {
     let bytes = read(
-        s.upstreams[&d.id].request(reqwest::Method::GET, "/v1/models"),
+        upstream.request(reqwest::Method::GET, "/v1/models"),
         "application/json",
         5,
     )
@@ -224,18 +230,21 @@ async fn inventory(s: &Server, d: &Deployment) -> Result<BTreeSet<String>, Fault
     {
         return Err(UPSTREAM);
     }
-    let mut ids = BTreeSet::new();
+    let mut catalog = Scan::default();
     for row in data {
         let id = row["id"].as_str().ok_or(UPSTREAM)?;
         if id.is_empty()
             || id.len() > 256
             || id.chars().any(char::is_control)
-            || !ids.insert(id.to_owned())
+            || !catalog.ids.insert(id.to_owned())
         {
             return Err(UPSTREAM);
         }
+        catalog
+            .profiles
+            .insert(id.to_owned(), connect::profiles(row));
     }
-    Ok(ids)
+    Ok(catalog)
 }
 fn missing(d: &Deployment, ids: &BTreeSet<String>) -> HashSet<String> {
     d.offerings
@@ -244,6 +253,14 @@ fn missing(d: &Deployment, ids: &BTreeSet<String>) -> HashSet<String> {
         .map(|o| o.id.clone())
         .collect()
 }
+async fn events(s: &Shared, d: &Deployment, ids: Option<BTreeSet<String>>) -> Option<Vec<Value>> {
+    let history = s.recent.history.clone()?;
+    let node = d.id.clone();
+    tokio::task::spawn_blocking(move || history.catalog(&node, ids.as_ref()))
+        .await
+        .ok()?
+        .ok()
+}
 async fn scan(s: &Shared, d: &Deployment) -> Result<Scan, Fault> {
     let at = now();
     if s.sharing.next(&d.id, at) != Some(at) || s.activation.drained.contains(&d.id) {
@@ -251,11 +268,14 @@ async fn scan(s: &Shared, d: &Deployment) -> Result<Scan, Fault> {
     }
     let mut result = s.discovery.get(&d.id);
     result.attempted = at;
-    match inventory(s, d).await {
-        Ok(ids) => {
+    match inventory(&s.upstreams[&d.id]).await {
+        Ok(catalog) => {
+            let ids = catalog.ids;
+            result.profiles = catalog.profiles;
             result.checked = now();
             result.error = None;
             result.missing = missing(d, &ids);
+            events(s, d, Some(ids.clone())).await;
             result.ids = ids;
         }
         Err(_) => result.error = Some("catalog"),
@@ -392,7 +412,7 @@ pub async fn handle(
     }
     let current = s.discovery.get(&d.id);
     Ok(Json(
-        json!({"rows":diff(d,&current),"summary":s.discovery.summary(&s,&d.id)}),
+        json!({"rows":diff(d,&current),"summary":s.discovery.summary(&s,&d.id),"history":events(&s,d,None).await}),
     ))
 }
 pub async fn poll(app: Runtime) {

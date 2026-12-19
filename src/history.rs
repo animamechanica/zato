@@ -1,4 +1,5 @@
 //! Bounded background aggregation and separately authorized logging.
+mod catalog;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -273,10 +274,13 @@ fn worker(
     exporter: Option<&Exporter>,
 ) {
     let mut hour = now() / HOUR;
+    let mut first = now();
+    let mut last = first;
+    let mut lost = dropped.load(Relaxed);
     let mut batch = Vec::with_capacity(128);
     loop {
         let mut change = None;
-        match rx.recv_timeout(Duration::from_secs(60)) {
+        match rx.recv_timeout(Duration::from_secs(20)) {
             Ok(Message::Request(row)) => batch.push(row),
             Ok(msg) => change = Some(msg),
             Err(RecvTimeoutError::Disconnected) => break,
@@ -297,6 +301,21 @@ fn worker(
             dropped.fetch_add(batch.len() as u64, Relaxed);
         } else {
             hour = clock / HOUR;
+        }
+        let losses = dropped.load(Relaxed);
+        if clock - last > 60_000 || clock < last || losses != lost {
+            first = clock;
+            lost = losses;
+        }
+        if (clock - last >= 20_000 || change.is_some() || first > last)
+            && db
+                .execute(
+                    "INSERT OR REPLACE INTO uptime(first,last) VALUES(?1,?2)",
+                    [first, clock],
+                )
+                .is_ok()
+        {
+            last = clock;
         }
         batch.clear();
         if let Some(Message::Flush(reply)) = &change {

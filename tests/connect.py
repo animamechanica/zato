@@ -1,0 +1,113 @@
+"""Private setup, probe, inspect, activate, restart and use only a scoped key."""
+from pathlib import Path
+import json
+import os
+import secrets
+import subprocess
+import tempfile
+
+from activation import serve, CONFIG
+from core import ADMIN, CONSOLE, call, chat, issue, wait_until
+from discovery import Catalog, models, DISC, OLD, NEW
+from mock_chat import BIN, ROUTE, backend, bundle
+from decisions import ANSWERS
+from text import Text
+
+CONNECT = ADMIN + "/connect"
+
+
+class Provider(Catalog):
+    def do_POST(self):
+        if self.path == "/v1/embeddings":
+            self.path = "/engine/embed"
+            return Text.do_POST(self)
+        if self.path == "/v1/systemone":
+            req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reply = dict(model=req["model"], answers=dict(
+                received=ANSWERS["refund"], team=dict(type="choice", choice="order",
+                    probabilities=dict(order=0.9, other=0.1), confidence=0.8),
+                urgency=dict(ANSWERS["urgency"], legend={"0":"Low","1":"Medium","2":"High"})),
+                usage=dict(input_tokens=42, output_tokens=0))
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(reply).encode())
+            return
+        super().do_POST()
+
+
+def test(root, app, peer):
+    db = root / "control.db"
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
+    bundle(root, {"a":app})
+    op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
+    for service in [app,peer]:
+        service.scans = 0
+        service.wrong = False
+        service.catalog = models("a-internal","tiny","vec","choice")
+        service.catalog["data"][-1]["capabilities"]=["decisions"]
+    secret = secrets.token_hex(24)
+    card = dict(node="peer",owner="Alex",origin=f"http://127.0.0.1:{peer.server_port}/v1",
+                key=secret,slots=2,window=dict(days=list(range(7)),start=0,end=24))
+    with serve(root,db,env) as (admin,data):
+        def post(body,status=200,path=CONNECT):
+            rev = call(admin, CONFIG, op)["revision"]
+            return call(admin,path,op,body,status,{"If-Match":f'"{rev}"'})
+
+        def publish(body):
+            before=call(admin, CONFIG, op)
+            preview=post(body)
+            assert preview["elapsed_ms"] >= 0
+            assert secret not in json.dumps(preview)
+            assert call(admin, CONFIG, op)==before
+            info=post(dict(digest=preview["digest"]),path=ADMIN+"/console/inspect")
+            assert not info["impact"]["required"]
+            post(dict(digest=preview["digest"]),path=CONFIG+"/activate")
+            wait_until(lambda:all(n["state"]=="ready" for n in call(admin,CONSOLE,op)["nodes"]))
+
+        call(admin,CONNECT,op,card,428)
+        post(dict(card,origin=card["origin"]+"/other"),400)
+        post(dict(card,node="a-01"),400)
+        post(dict(card,window=dict(days=[],start=0,end=10)),400)
+        assert post(card)["models"][1]["profiles"]==["decision.evaluate"]
+        post(dict(card,model="choice",operation="llm.chat"),400)
+        peer.wrong=True
+        post(dict(card,model="tiny",operation="llm.chat"),502)
+        peer.wrong=False
+        publish(dict(card,model="tiny",operation="llm.chat",stream=True))
+        assert not any(secret.encode() in p.read_bytes() for p in (root/"staged").rglob("*") if p.is_file())
+        assert peer.calls[0][1]["Authorization"]=="Bearer "+secret
+        key=issue(admin,op,providers=["peer"],models=["tiny"])["secret"]
+        assert call(data,ROUTE,key,chat(model="tiny"))["model"]=="tiny"
+        post(dict(reason="test",reserve_for="owner",max_inflight=2,timeout_secs=30,
+                  draining=False),path=ADMIN+"/deployments/peer/settings")
+        publish(dict(node="a-01",model="choice",operation="decision.evaluate"))
+        publish(dict(node="a-01",model="vec",operation="text.embed"))
+        client=issue(admin,op,operations=["decision.evaluate"],providers=["a"],
+                     models=["choice"])["secret"]
+        fp=call(data,"/v1/models",client)["data"][0]["output_fingerprint"]
+        body=dict(model="choice",state="The order arrived.",questions=dict(
+            received=dict(type="noul",instructions="Delivered?"),
+            team=dict(type="choice",instructions="Topic",criteria=dict(order="Order",other="Other")),
+            urgency=dict(type="score",instructions="Urgency",criteria=["Low","Medium","High"])))
+        assert call(data,"/v1/systemone",client,body,200,
+                    {"X-Zato-Output-Fingerprint":fp})["answers"]["team"]["choice"]=="order"
+        scan=dict(node="peer",action="scan")
+        peer.catalog=models("tiny","vec",OLD)
+        post(scan,path=DISC)
+        peer.catalog=models("tiny","another",NEW)
+        events=post(scan,path=DISC)["history"]
+        assert {(e["kind"],e["model"],e["previous"]) for e in events[:3]}=={
+            ("changed",NEW,OLD),("removed","vec",None),("added","another",None)}
+        assert post(scan,path=DISC)["history"]==events
+    with serve(root,db,env) as (admin,data):
+        wait_until(lambda:all(n["state"]=="ready" for n in call(admin,CONSOLE,op)["nodes"]))
+        assert call(admin,CONSOLE,op)["nodes"][1]["reserve_for"]=="owner"
+        assert post(dict(node="peer",action="view"),path=DISC)["history"]==events
+        assert call(data,ROUTE,key,chat(model="tiny"))["model"]=="tiny"
+
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as work, backend(handler=Provider) as app, backend(handler=Provider) as peer:
+        test(Path(work),app,peer)
+    print("PASS connection, scoped key, schedule, reservation, three profiles, restart")

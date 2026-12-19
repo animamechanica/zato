@@ -91,9 +91,18 @@ async fn probe_vectors(
         offer: o,
     })?;
     let path = &s.bundle.binding(d, o).ok_or(INVALID)?.path;
+    vector_test(&s.upstreams[&d.id], path, &d.provider, &d.id, id).await
+}
+pub(super) async fn vector_test(
+    up: &crate::transport::Upstream,
+    path: &str,
+    provider: &str,
+    node: &str,
+    id: &str,
+) -> Result<(usize, String), Fault> {
     let mut width = 0;
     let mut hash = hmac_sha256::Hash::new();
-    hash.update(&serde_json::to_vec(&(&d.provider, &d.id, id)).map_err(|_| INVALID)?);
+    hash.update(&serde_json::to_vec(&(provider, node, id)).map_err(|_| INVALID)?);
     for format in ["float", "base64"] {
         let input = if format == "float" {
             json!("test")
@@ -104,9 +113,7 @@ async fn probe_vectors(
         let query: crate::text::Embeddings =
             serde_json::from_value(body.clone()).map_err(|_| INVALID)?;
         let bytes = read(
-            s.upstreams[&d.id]
-                .request(reqwest::Method::POST, path)
-                .json(&body),
+            up.request(reqwest::Method::POST, path).json(&body),
             "application/json",
             30,
         )
@@ -242,6 +249,15 @@ pub(super) async fn prepare(
             o["upstream_model"] = json!(id);
         }
     }
+    finish(app, s, doc, changed, None).await
+}
+pub(super) async fn finish(
+    app: &Runtime,
+    s: &Shared,
+    doc: Value,
+    changed: HashSet<String>,
+    draft: Option<crate::transport::Draft>,
+) -> Result<String, Fault> {
     if app.current.read().unwrap().revision != s.revision {
         return Err(CONFLICT);
     }
@@ -251,13 +267,16 @@ pub(super) async fn prepare(
         .await
         .map_err(|_| UNAVAILABLE)?
         .map_err(|_| Fault(400, "invalid_bundle"))?;
+    if let Some(pending) = draft {
+        pending.persist().map_err(|_| UNAVAILABLE)?
+    }
     app.stage(digest.clone()).await?;
     Ok(digest)
 }
 
 // Keep the active directory immutable. Reuse evidence only for unchanged
 // bindings, preserving its original date, runtime and suite.
-fn stage(
+pub(super) fn stage(
     root: &Path,
     before: &str,
     doc: Value,

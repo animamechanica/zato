@@ -120,6 +120,10 @@ pub(super) fn initialize(db: &mut Connection, target: Option<&str>) -> Result<(i
     } else if version != 1 {
         return Err(Error::InvalidQuery);
     }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS catalogs(node TEXT PRIMARY KEY,ids TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS catalog_events(node TEXT,at INTEGER,kind TEXT,model TEXT,previous TEXT);
+        CREATE INDEX IF NOT EXISTS event_node ON catalog_events(node);
+        CREATE TABLE IF NOT EXISTS uptime(first INTEGER PRIMARY KEY,last INTEGER);")?;
     // Changing or removing a destination invalidates its previous consent.
     tx.execute(
         "UPDATE logging SET revision=revision+1,otel=0,target=?1
@@ -170,6 +174,7 @@ pub(super) fn configure(
 }
 
 fn prune(db: &Connection, now: i64, local: bool) -> Result<()> {
+    db.execute("DELETE FROM uptime WHERE last<?1", [now - 730 * DAY])?;
     if local {
         db.execute(
             "DELETE FROM requests WHERE at<?1 OR rowid <=

@@ -108,7 +108,7 @@ async function run(page) {
   await shot('nodes-en-390');
   await page.focus('.scanNode');
   await page.keyboard.press('Enter');
-  await shown('#inventoryRows [data-check]');
+  await shown('#inventoryRows [data-link]');
   assert.match(await page.innerText('#scanInfo'),/Checked/);
   await shot('catalog-en-390');
   await page.keyboard.press('Escape');
@@ -119,7 +119,7 @@ async function run(page) {
   }}));
   await page.click('.scanNode');
   await shown('#manualModels');
-  assert.match(await page.innerText('#manualModels'),/Nodes → Connect node/);
+  assert.match(await page.innerText('#manualModels'),/request type/);
   assert.equal(await page.locator('#inventoryRows .inset').count(),2);
   assert.equal(await page.locator('#inventoryRows button').count(),0);
   await shot('manual-models-390');
@@ -268,6 +268,25 @@ async function run(page) {
   await page.check('#probeSSE');
   await page.keyboard.press('Escape');
   await click('action');
+  await page.setViewportSize({width:390,height:844});
+  const importCard=card=>page.setInputFiles('#cardFile',{
+    name:'friend.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(card))
+  });
+  const friend={node:'friend',origin:'http://127.0.0.1',external:false,slots:2,
+    window:{days:[0,2,4],start:8,end:18}};
+  await importCard({...friend,key:'reject'});
+  await page.getByText(/не должно быть ключа/).waitFor();
+  await importCard(friend);
+  await shown('#hours');
+  assert.equal(await page.inputValue('#serverId'),'friend');
+  assert.equal(await page.locator('.days input:checked').count(),3);
+  await page.focus('#scheduled');
+  await page.keyboard.press('Space');
+  assert(await page.isHidden('#hours'));
+  await page.keyboard.press('Space');
+  await shot('friend-390');
+  await page.setViewportSize({width:1366,height:800});
+  await click('staged');
   await page.selectOption('#package',digest);
   await click('submit');
   await click('rehearse');
@@ -314,7 +333,7 @@ async function run(page) {
   await click('openInventory');
   await shown('#inventoryRows .inset');
   await click('scanModels');
-  await shown('#inventoryRows [data-check]');
+  await shown('#inventoryRows [data-link]');
   await shot('catalog');
   await page.setViewportSize({width:390,height:844});
   await shot('catalog-390');
@@ -322,11 +341,11 @@ async function run(page) {
   await page.keyboard.press('ArrowRight');
   assert.match(await page.innerText('#modeHint'),/5 минут/);
   await page.keyboard.press('ArrowLeft');
-  await page.locator('#inventoryRows [data-check]').first().click();
+  await page.locator('#inventoryRows [data-link]').first().click();
   await shown('#submit');
   await shot('catalog-check');
   await click('submit');
-  await page.getByText('Изменения моделей',{exact:true}).waitFor();
+  await page.getByText('Проверка пройдена',{exact:true}).waitFor();
   await shot('catalog-approve');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1366,height:800});
@@ -352,6 +371,7 @@ async function run(page) {
   await click('submit');
   await shown('tbody .ok');
   await click('action');
+  await click('staged');
   await page.fill('#digest','0'.repeat(64));
   await click('submit');
   await shown('#feedback');
@@ -525,7 +545,7 @@ async function run(page) {
   await shown('#report:not([aria-busy])');
   for(const field of ['gateway_p50_ms','gateway_p95_ms','upstream_p50_ms','upstream_p95_ms']){
     await page.selectOption('#chooseMetric',field);
-    assert.equal(await page.locator('#thirdPlot g[data-info$=" мс"]').count(),1);
+    assert.equal(await page.locator('#thirdPlot g[data-info*=" мс ·"]').count(),1);
   }
   await page.selectOption('#chooseMetric','ttfb_ms');
   assert.equal(await page.locator('.plot svg').count(),3);

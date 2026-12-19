@@ -77,6 +77,20 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         _ => 30,
     };
     let step = span / columns;
+    // Compare closed windows aligned to the coarsest stored resolution.
+    let compare_unit = match q.hours {
+        1 | 6 => 60_000,
+        24 | 168 => 3_600_000,
+        _ => 86_400_000,
+    };
+    let compare_end = (now / compare_unit) * compare_unit;
+    let compare_start = if q.hours <= 720 {
+        compare_end - 2 * span
+    } else {
+        start
+    };
+    let mut earlier = Summary::default();
+    let mut later = Summary::default();
     let mut total = Summary::default();
     let mut buckets: Vec<_> = (0..columns).map(|_| Totals::default()).collect();
     let mut groups = BTreeMap::<String, Totals>::new();
@@ -86,13 +100,13 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         .iter()
         .position(|k| *k == q.group)
         .ok_or(rusqlite::Error::InvalidQuery)?;
-    history.visit(start, end, |at, labels, summary| {
+    history.visit(compare_start, end, |at, labels, summary| {
         let mut matches = true;
         for (field, label) in DIMENSIONS.into_iter().zip(&labels) {
             if q.filters.get(field).is_some_and(|filter| filter != label) {
                 matches = false
             }
-            if label.is_empty() {
+            if at < start || label.is_empty() {
                 continue;
             }
             let set = options.entry(field).or_default();
@@ -105,6 +119,14 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         if !matches {
             return;
         }
+        if at < compare_end - span {
+            earlier.merge(&summary)
+        } else if at < compare_end {
+            later.merge(&summary)
+        }
+        if at < start {
+            return;
+        }
         let bucket = ((at - start) / step) as usize;
         buckets[bucket].merge(&summary.totals);
         groups
@@ -113,6 +135,17 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
             .merge(&summary.totals);
         total.merge(&summary);
     })?;
+    let covered = history.coverage(start, end, step)?;
+    let comparison = if q.hours <= 720 {
+        let seen = history.coverage(compare_start, compare_end, span)?;
+        Some(
+            json!({"from":compare_start,"until":compare_end,"covered_ms":seen,
+          "previous":earlier.totals.result(),"current":later.totals.result(),
+          "previous_metrics":earlier.metrics,"current_metrics":later.metrics}),
+        )
+    } else {
+        None
+    };
     let mut ranked = groups.into_iter().collect::<Vec<_>>();
     ranked.sort_by_key(|(_, t)| std::cmp::Reverse(t.requests));
     let group_count = ranked.len();
@@ -122,7 +155,7 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         .map(|(label, t)| json!({"label":label,"stats":t.result()}))
         .collect::<Vec<_>>();
     Ok(json!({
-        "start":start,"end":end,"step":step,"dropped":history.dropped(),
+        "start":start,"end":end,"step":step,"covered_ms":covered,"comparison":comparison,"dropped":history.dropped(),
         "total":total.totals.result(),"series":buckets.into_iter().map(Totals::result).collect::<Vec<_>>(),
         "filters":options,"filters_truncated":truncated,"groups":rows,"group_count":group_count,
         "metrics":total.metrics

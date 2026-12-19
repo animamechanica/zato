@@ -92,6 +92,13 @@ def reports(admin, op, ids, rows):
 
     full = report()
     total = full["total"]
+    assert len(full["covered_ms"]) == len(full["series"])
+    assert all(0 <= n <= full["step"] for n in full["covered_ms"])
+    c = full["comparison"]
+    assert c["until"] - c["from"] == 2 * 3600000
+    assert len(c["covered_ms"]) == 2
+    assert c["previous"]["requests"] == 0
+    assert report(hours=720)["comparison"] is not None
     assert full["dropped"] == 0 and not full["filters_truncated"]
     assert total["requests"] == 21 and total["errors"] == 1 and total["complete"] == 3
     assert (total["input"], total["output"]) == (200, 12)
@@ -122,6 +129,7 @@ def reports(admin, op, ids, rows):
     assert total["ttfb_ms"] == first_bytes[9] and total["ttfb_ms"] >= 4
     assert total["ttft_samples"] == 1 and total["ttft_ms"] == first_tokens[0]
     assert metrics["ttfb_ms"] == [sum(first_bytes), len(first_bytes)]
+    assert total["ttft_p95_ms"] == first_tokens[0]
     assert metrics["ttft_ms"] == [first_tokens[0], 1]
 
     groups = dict(tenant={"alpha": 2, "beta": 19}, key_id=dict(zip(ids, [1, 1, 19])),

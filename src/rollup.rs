@@ -201,7 +201,7 @@ impl Totals {
             "upstream_p95_ms":self.upstream_us.fractional_ms(95),
             "upstream_samples":self.upstream_us.count(),
             "ttfb_ms":self.ttfb.percentile(50), "ttft_ms":self.ttft.percentile(50),
-            "ttft_samples":self.ttft.count()
+            "ttft_p95_ms":self.ttft.percentile(95),"ttft_samples":self.ttft.count()
         })
     }
 }

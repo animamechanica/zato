@@ -46,3 +46,11 @@ class VetkaSegments extends HTMLElement {
   }
 }
 customElements.define('vetka-segments',VetkaSegments);
+
+function weekDays(){
+  return Array.from({length:7},(_,i)=>new Date(2024,0,i+1).toLocaleDateString(uiLocale,{weekday:'short'}));
+}
+function dayInputs(days=[0,1,2,3,4,5,6]){
+  return weekDays().map((day,i)=>'<label><input type="checkbox" value="'+i+'"'+
+    (days.includes(i)?' checked':'')+'>'+day+'</label>').join('');
+}

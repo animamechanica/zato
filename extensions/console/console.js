@@ -81,9 +81,13 @@ async function api(url, body, revision) {
   if(body) headers['Content-Type']='application/json';
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
-    signal:AbortSignal.timeout(url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
+    signal:AbortSignal.timeout(url===admin+"connect"?90000:url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
   if(response.status===401 && token===sentToken)logout(token?msg("Ключ оператора недействителен."):'');
-  if(!response.ok) throw new Error(String(response.status));
+  if(!response.ok){
+    const failure=new Error(String(response.status));
+    if(url===admin+'connect')failure.code=(await response.json().catch(()=>null))?.error?.code;
+    throw failure;
+  }
   return response.json();
 }
 

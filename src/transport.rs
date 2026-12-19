@@ -12,7 +12,7 @@ use std::{
 };
 use zato::registry::{Bundle, Deployment};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pin {
     deployment: String,
@@ -489,5 +489,164 @@ mod tests {
             assert!(!allowed(ip.parse().unwrap()));
             assert!(!public_v4(ip.parse().unwrap()));
         }
+    }
+}
+
+// A bundle can reference a previously approved connection, never choose
+// a secret path, a trust root, a redirect or a new address for that key.
+#[derive(Deserialize, serde::Serialize)]
+struct Managed {
+    pin: Pin,
+    window: Option<crate::sharing::Window>,
+}
+const BAD_CARD: &str = "invalid operator connection";
+
+impl Origins {
+    pub fn managed(
+        &mut self,
+        store: &zato::auth::Store,
+        bundle: &Bundle,
+        rules: &mut crate::sharing::Sharing,
+    ) -> Result<(), &'static str> {
+        for d in &bundle.registry.deployments {
+            let Some(tag) = d.app.strip_prefix("linked-") else {
+                continue;
+            };
+            if tag.len() != 32 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(BAD_CARD);
+            }
+            let base = store.node_path();
+            let dir = base.join(&d.app);
+            for folder in [&base, &dir] {
+                if !folder.symlink_metadata().map_err(|_| BAD_CARD)?.is_dir() {
+                    return Err(BAD_CARD);
+                }
+            }
+            let mut record: Managed = serde_json::from_slice(&read_file(
+                &dir.canonicalize()
+                    .map_err(|_| BAD_CARD)?
+                    .join("connection.json"),
+            )?)
+            .map_err(|_| BAD_CARD)?;
+            if record.pin.deployment != d.id
+                || d.provider != d.id
+                || self.0.iter().any(|p| p.deployment == d.id)
+            {
+                return Err(BAD_CARD);
+            }
+            if record.pin.bearer_file.is_some() {
+                record.pin.bearer_file =
+                    Some(dir.canonicalize().map_err(|_| BAD_CARD)?.join("key"));
+            }
+            if let Some(window) = record.window
+                && (!window.valid() || rules.windows.insert(d.id.clone(), window).is_some())
+            {
+                return Err(BAD_CARD);
+            }
+            self.0.push(record.pin);
+        }
+        Ok(())
+    }
+}
+
+pub struct Draft {
+    pub target: Upstream,
+    temp: tempfile::TempDir,
+    dest: PathBuf,
+}
+impl Draft {
+    pub fn persist(self) -> Result<(), &'static str> {
+        fs::rename(self.temp.path(), self.dest).map_err(|_| BAD_CARD)
+    }
+    pub fn open(
+        store: &zato::auth::Store,
+        d: &Deployment,
+        key: &str,
+        external: bool,
+        window: Option<crate::sharing::Window>,
+    ) -> Result<Self, &'static str> {
+        use std::net::ToSocketAddrs;
+        let origin = d.base_url.clone();
+        let url = Url::parse(&origin).map_err(|_| BAD_CARD)?;
+        let host = url.host_str().ok_or(BAD_CARD)?;
+        if origin != url.origin().ascii_serialization()
+            || Origins::load()?.0.iter().any(|p| p.deployment == d.id)
+        {
+            return Err(BAD_CARD);
+        }
+        let ip = (host, url.port_or_known_default().ok_or(BAD_CARD)?)
+            .to_socket_addrs()
+            .map_err(|_| BAD_CARD)?
+            .map(|s| s.ip())
+            .find(|ip| {
+                if external {
+                    public_v4(*ip)
+                } else {
+                    allowed(*ip)
+                }
+            })
+            .ok_or(BAD_CARD)?;
+        let root = store.node_path();
+        if !root.exists() {
+            let mut dir = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                dir.mode(0o700);
+            }
+            dir.create(&root).map_err(|_| BAD_CARD)?;
+        }
+        if !root.symlink_metadata().map_err(|_| BAD_CARD)?.is_dir() {
+            return Err(BAD_CARD);
+        }
+        let root = root.canonicalize().map_err(|_| BAD_CARD)?;
+        let temp = tempfile::Builder::new()
+            .prefix("probe-")
+            .tempdir_in(&root)
+            .map_err(|_| BAD_CARD)?;
+        let write = |name: &str, bytes: &[u8]| -> Result<(), &'static str> {
+            use std::io::Write;
+            let mut file = fs::OpenOptions::new();
+            file.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                file.mode(0o600);
+            }
+            let mut f = file.open(temp.path().join(name)).map_err(|_| BAD_CARD)?;
+            f.write_all(bytes)
+                .and_then(|_| f.sync_all())
+                .map_err(|_| BAD_CARD)
+        };
+        if !key.is_empty() {
+            write("key", key.as_bytes())?
+        }
+        let pin = Pin {
+            deployment: d.id.clone(),
+            origin,
+            ip,
+            ca_file: None,
+            bearer_file: (!key.is_empty()).then(|| temp.path().join("key")),
+            external_provider: external.then(|| d.provider.clone()),
+            tunnel_port: None,
+            unix_socket: None,
+            tailnet_interface: (tailnet(ip) && url.scheme() == "http")
+                .then(|| "tailscale0".to_string()),
+            allow_loopback_bearer: !key.is_empty() && ip.is_loopback() && url.scheme() == "http",
+        };
+        let target = Upstream::new(d, Some(&pin))?;
+        let mut pin = pin;
+        if pin.bearer_file.is_some() {
+            pin.bearer_file = Some("key".into());
+        }
+        write(
+            "connection.json",
+            &serde_json::to_vec(&Managed { pin, window }).map_err(|_| BAD_CARD)?,
+        )?;
+        Ok(Self {
+            target,
+            temp,
+            dest: root.join(&d.app),
+        })
     }
 }

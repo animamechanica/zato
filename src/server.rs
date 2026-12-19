@@ -29,6 +29,7 @@ pub struct Runtime {
     pub(crate) current: Arc<RwLock<Shared>>,
     pub root: Arc<PathBuf>,
     writer: Arc<tokio::sync::Mutex<()>>,
+    base_rules: Arc<crate::sharing::Sharing>,
 }
 
 impl axum::extract::FromRef<Runtime> for Shared {
@@ -38,6 +39,7 @@ impl axum::extract::FromRef<Runtime> for Shared {
 }
 
 pub struct Prepared {
+    rules: Arc<crate::sharing::Sharing>,
     pub bundle: Arc<Bundle>,
     upstreams: Arc<HashMap<String, Upstream>>,
 }
@@ -109,6 +111,11 @@ impl Prepared {
                 state.settings.insert(d.id.clone(), value.clone());
             }
         }
+        for (group, owner) in &old.activation.reserve_for {
+            if after.capacity_groups.contains_key(group) {
+                state.reserve_for.insert(group.clone(), owner.clone());
+            }
+        }
         let mut owners = std::collections::BTreeSet::new();
         for deployment in after.deployments.iter().filter(|d| d.enabled) {
             for offer in deployment
@@ -140,6 +147,7 @@ impl Prepared {
 pub struct Server {
     pub bundle: Arc<Bundle>,
     pub sharing: Arc<crate::sharing::Sharing>,
+    pub rules: Arc<crate::sharing::Sharing>,
     pub store: Store,
     pub revision: i64,
     pub recent: Recent,
@@ -488,7 +496,12 @@ async fn monitor(server: Weak<Server>, index: usize) {
     }
 }
 
-fn prepare(root: &Path, expected: Option<&str>) -> Result<Prepared, String> {
+fn prepare(
+    root: &Path,
+    store: &Store,
+    base: &crate::sharing::Sharing,
+    expected: Option<&str>,
+) -> Result<Prepared, String> {
     let staged = root.join("staged");
     let path = match expected {
         Some(id) if staged.join(id).is_dir() => {
@@ -508,8 +521,12 @@ fn prepare(root: &Path, expected: Option<&str>) -> Result<Prepared, String> {
     if bundle.routes.is_empty() || bundle.routes.iter().any(|r| !http::supported(r)) {
         return Err("unsupported route".into());
     }
-    let upstreams = Origins::load()?.compile(&bundle)?;
+    let mut rules = base.clone();
+    let mut origins = Origins::load()?;
+    origins.managed(store, &bundle, &mut rules)?;
+    let upstreams = origins.compile(&bundle)?;
     Ok(Prepared {
+        rules: Arc::new(rules),
         bundle: Arc::new(bundle),
         upstreams: Arc::new(upstreams),
     })
@@ -528,10 +545,13 @@ impl Runtime {
             return Err(INVALID);
         }
         let root = self.root.clone();
-        let prepared = tokio::task::spawn_blocking(move || prepare(&root, Some(&digest)))
-            .await
-            .map_err(|_| UNAVAILABLE)?
-            .map_err(|_| Fault(400, "invalid_bundle"))?;
+        let store = self.current.read().unwrap().store.clone();
+        let base = self.base_rules.clone();
+        let prepared =
+            tokio::task::spawn_blocking(move || prepare(&root, &store, &base, Some(&digest)))
+                .await
+                .map_err(|_| UNAVAILABLE)?
+                .map_err(|_| Fault(400, "invalid_bundle"))?;
         Ok(prepared)
     }
     pub async fn stage(&self, digest: String) -> Result<Prepared, Fault> {
@@ -563,6 +583,7 @@ impl Runtime {
                     state.discovery.insert(id.clone(), mode);
                     (
                         Prepared {
+                            rules: old.rules.clone(),
                             bundle: old.bundle.clone(),
                             upstreams: old.upstreams.clone(),
                         },
@@ -587,6 +608,7 @@ impl Runtime {
                     reason,
                     draining,
                     settings,
+                    reserve_for,
                 } => {
                     if !old.upstreams.contains_key(&id)
                         || reason.trim().is_empty()
@@ -600,6 +622,31 @@ impl Runtime {
                     } else if !activation.drained.contains(&id) {
                         activation.drained.push(id.clone());
                     }
+                    if let Some(owner) = reserve_for {
+                        let d = old
+                            .bundle
+                            .registry
+                            .deployments
+                            .iter()
+                            .find(|d| d.id == id)
+                            .ok_or(INVALID)?;
+                        let group = &d.capacity_group;
+                        if old.rules.reserve_for.contains_key(group)
+                            || owner.len() > 128
+                            || owner.chars().any(char::is_control)
+                        {
+                            return Err(INVALID);
+                        }
+                        if owner.trim().is_empty() {
+                            activation.reserve_for.remove(group);
+                        } else if old.bundle.registry.capacity_groups[group] < 2 {
+                            return Err(INVALID);
+                        } else {
+                            activation
+                                .reserve_for
+                                .insert(group.clone(), owner.trim().into());
+                        }
+                    }
                     let mutation = match settings {
                         Some(mut settings) => {
                             if !valid_settings(&old.bundle, &id, &settings) {
@@ -612,6 +659,7 @@ impl Runtime {
                         None => Mutation::Drain(id, reason),
                     };
                     let prepared = Prepared {
+                        rules: old.rules.clone(),
                         bundle: old.bundle.clone(),
                         upstreams: old.upstreams.clone(),
                     };
@@ -632,7 +680,8 @@ impl Runtime {
                 bundle: next.bundle.clone(),
                 upstreams: next.upstreams,
                 revision,
-                sharing: old.sharing.clone(),
+                sharing: effective(&next.rules, &activation),
+                rules: next.rules,
                 store: old.store.clone(),
                 live: old.live.clone(),
                 recent: old.recent.clone(),
@@ -663,6 +712,16 @@ impl Runtime {
     }
 }
 
+fn effective(rules: &crate::sharing::Sharing, state: &Activation) -> Arc<crate::sharing::Sharing> {
+    let mut merged = rules.clone();
+    for (group, owner) in &state.reserve_for {
+        merged
+            .reserve_for
+            .entry(group.clone())
+            .or_insert_with(|| owner.clone());
+    }
+    Arc::new(merged)
+}
 pub enum Change {
     Sync(String),
     Discovery(String, zato::auth::DiscoveryMode),
@@ -672,6 +731,7 @@ pub enum Change {
         reason: String,
         draining: bool,
         settings: Option<NodeSettings>,
+        reserve_for: Option<String>,
     },
 }
 
@@ -720,8 +780,14 @@ pub async fn serve(
     {
         return Err("invalid active digest".into());
     }
-    let prepared = prepare(root, committed.as_ref().map(|(digest, ..)| digest.as_str()))?;
-    let sharing = Arc::new(crate::sharing::Sharing::load()?);
+    let base_rules = Arc::new(crate::sharing::Sharing::load()?);
+    let prepared = prepare(
+        root,
+        &store,
+        &base_rules,
+        committed.as_ref().map(|(digest, ..)| digest.as_str()),
+    )?;
+
     let ip = match std::env::var("ZATO_TAILNET_IP") {
         Ok(value) => value.parse::<Ipv4Addr>()?,
         Err(std::env::VarError::NotPresent) => Ipv4Addr::LOCALHOST,
@@ -746,7 +812,8 @@ pub async fn serve(
         None => Activation::default(),
     };
     let server = Arc::new(Server {
-        sharing,
+        sharing: effective(&prepared.rules, &activation),
+        rules: prepared.rules,
         revision,
         recent: Recent::with_history(zato::history::History::open(
             store.history_path(),
@@ -768,6 +835,7 @@ pub async fn serve(
     let live = server.live.clone();
     server.monitor();
     let runtime = Runtime {
+        base_rules,
         current: Arc::new(RwLock::new(server)),
         root: Arc::new(root.into()),
         writer: Arc::new(tokio::sync::Mutex::new(())),

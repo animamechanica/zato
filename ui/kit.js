@@ -27,6 +27,13 @@ $('client').oninput=()=>{
   $('hint').classList.toggle('bad',!valid);
   $('hint').textContent=valid?hint:msg("Проверьте символы в названии клиента.");
 };
+const weekdays=$('sampleDays');
+weekdays.innerHTML=dayInputs([0,1,2,3,4]);
+weekdays.onchange=()=>{
+  const selected=weekdays.querySelectorAll('input:checked').length;
+  $('daysResult').textContent=selected+' / 7';
+};
+weekdays.onchange();
 const reason=document.querySelector('textarea');
 reason.oninput=()=>{
   const valid=!!reason.value.trim();
@@ -40,6 +47,7 @@ $('resetKit').onclick=()=>{
     else field.value=field.defaultValue;
   });
   for(const group of document.querySelectorAll('vetka-segments'))group.querySelector('button').click();
+  weekdays.onchange();
   filterSamples();
   reason.oninput();
   $('client').oninput();

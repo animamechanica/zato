@@ -325,3 +325,6 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
 .ui-bars button::before {content:"";width:85%;max-width:48px;height:var(--height);background:var(--accent);
   border:2px solid var(--ink);border-radius:var(--radius-xs) var(--radius-xs) 0 0}
 .ui-bars button:is(:hover,:focus-visible)::before {background:var(--foreground)}
+
+.days {display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.days label {display:grid;min-height:44px;min-width:28px;gap:4px;justify-items:center;cursor:pointer}
