@@ -4,7 +4,7 @@ const {op,admin,digest,browser:engine}=JSON.parse(require('node:fs').readFileSyn
 (async()=>{
   const browser=await require('playwright')[engine].launch();
   try{
-    const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'});
+    const page=await browser.newPage({locale:'ru-RU',viewport:{width:390,height:844},reducedMotion:'reduce'});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(10000);

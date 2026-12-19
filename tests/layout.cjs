@@ -11,6 +11,35 @@ const aliases=[['asr/studio'],['chat/default'],['speaker/wespeaker'],['speaker/r
 const nodeNames=['speech','workstation','scoring','embeddinggemma','sample-cloud','mini-pc'];
 const policy={models:ids.slice(0,4),providers:['home','studio'],operations:['llm.chat','audio.transcribe'],
   private_only:true,max_inflight:2};
+
+async function checkLanguagePreferences(browser){
+  const page=await browser.newPage({locale:'de-AT',viewport:{width:390,height:840}});
+  const expectLanguage=async (path,lang)=>{
+    await page.goto(admin+path);
+    await page.waitForSelector(path.startsWith('/ui')?'#sampleHours button':'#token');
+    assert.equal(await page.inputValue('#language'),lang,path);
+  };
+  await expectLanguage('/','de');
+  await page.addInitScript(()=>{
+    const prefs=sessionStorage.getItem('test.languages');
+    if(prefs)Object.defineProperty(navigator,'languages',{value:JSON.parse(prefs)});
+  });
+  const preferences=langs=>page.evaluate(list=>
+    sessionStorage.setItem('test.languages',JSON.stringify(list)),langs);
+  await preferences(['it-IT','es-MX','fr-CA']);
+  await expectLanguage('/ui','es');
+  await preferences(['it-IT','nl-NL']);
+  await expectLanguage('/?lang=invalid','en');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),null);
+  await Promise.all([page.waitForEvent('load'),page.selectOption('#language','ru')]);
+  await page.waitForSelector('#token');
+  assert.equal(await page.inputValue('#language'),'ru');
+  await expectLanguage('/ui?lang=fr-CA','fr');
+  await expectLanguage('/ui','ru');
+  await expectLanguage('/','ru');
+  await page.close();
+}
+
 function fixture(data){
   data.keys=[{tenant:'local-private',id:'zk_'+'a'.repeat(32),policy},
     {tenant:'upstream-testing',id:'zk_'+'b'.repeat(32),expires:2000000000,
@@ -28,7 +57,8 @@ function fixture(data){
 (async()=>{
   const browser=await require('playwright')[engine].launch();
   try{
-    const page=await browser.newPage({reducedMotion:'reduce'});
+    await checkLanguagePreferences(browser);
+    const page=await browser.newPage({locale:'ru-RU',reducedMotion:'reduce'});
     const failures=[];
     page.on('pageerror',e=>failures.push(e.message));
     page.setDefaultTimeout(5000);

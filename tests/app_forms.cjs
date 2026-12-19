@@ -301,7 +301,7 @@ async function run(page){
 (async()=>{
   const browser=await playwright[engine].launch();
   try{
-    await run(await browser.newPage({viewport:{width:1366,height:844}}));
+    await run(await browser.newPage({locale:'ru-RU',viewport:{width:1366,height:844}}));
   }finally{await browser.close()}
 })().catch(err=>{
   console.error((err.stack||err.message).replaceAll(op,'[operator]').replaceAll(key,'[data]'));

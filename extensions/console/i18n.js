@@ -18,7 +18,16 @@ function languageCode(value){
 function preferredLanguage(){
   const requested=languageCode(new URL(location.href).searchParams.get('lang'));
   if(requested)return requested;
-  try{return languageCode(localStorage.getItem(languageKey))||'ru'}catch{return 'ru'}
+  try{
+    const saved=languageCode(localStorage.getItem(languageKey));
+    if(saved)return saved;
+  }catch{} // Browser preferences still work when storage is disabled.
+  const preferences=navigator.languages?.length?navigator.languages:[navigator.language];
+  for(const locale of preferences){
+    const code=languageCode(locale);
+    if(code)return code;
+  }
+  return 'en';
 }
 let language=preferredLanguage();
 let uiLocale;
@@ -54,8 +63,7 @@ function languagePicker(){
   picker.onchange=()=>{
     const url=new URL(location.href);
     try{
-      if(picker.value==='ru')localStorage.removeItem(languageKey);
-      else localStorage.setItem(languageKey,picker.value);
+      localStorage.setItem(languageKey,picker.value);
       url.searchParams.delete('lang');
     }catch{url.searchParams.set('lang',picker.value)}
     if(url.href===location.href)location.reload();

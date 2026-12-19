@@ -18,9 +18,10 @@ async function run(page) {
   const storage=async signedIn=>{
     // Keep credentials out of assertion diagnostics, even on failure.
     const correct=await page.evaluate(expected=>
-      localStorage.length===0 && sessionStorage.length===(expected?1:0) &&
+      localStorage.length===1 && localStorage.getItem('zato.language')==='ru' &&
+      sessionStorage.length===(expected?1:0) &&
       sessionStorage.getItem('zato.operator')===expected,signedIn?op:null);
-    assert(correct,signedIn?'expected only the operator in session storage':'expected empty storage');
+    assert(correct,signedIn?'expected only the operator in session storage':'expected only the language preference');
   };
   const restore=async()=>{
     await shown('#workspace');
@@ -749,9 +750,10 @@ async function run(page) {
   await shown('#workspace');
   const saved=async()=>assert(await page.evaluate(key=>{
     const stored=localStorage.getItem('zato.console.session');
-    return !sessionStorage.length&&localStorage.length===1&&!stored.includes(key)&&
+    return !sessionStorage.length&&localStorage.length===2&&localStorage.getItem('zato.language')==='ru'&&
+      !stored.includes(key)&&
       JSON.parse(stored).session.startsWith('zs_');
-  },op),'expected only a saved session, without the operator key');
+  },op),'expected only language and saved session, without the operator key');
   await saved();
   await page.reload();
   await shown('#workspace');
@@ -818,7 +820,7 @@ async function run(page) {
 (async()=>{
   const browser=await playwright[engine].launch();
   try {
-    const context=await browser.newContext({viewport:{width:1366,height:800}});
+    const context=await browser.newContext({locale:'ru-RU',viewport:{width:1366,height:800}});
     await run(await context.newPage());
   } finally {await browser.close()}
 })().catch(err=>{
