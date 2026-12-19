@@ -118,11 +118,29 @@ def run_browser(args, admin, data, op, digest, source=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--remote", metavar="SSH_HOST")
+    parser.add_argument("--peers",action="store_true")
     parser.add_argument("--walk", action="store_true")
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
+        if args.peers:
+            from peers import Engine, MODELS, OPS
+            from core import issue
+            peer = root / "remote"
+            peer.mkdir()
+            with backend(handler=Engine) as engine, gateway(peer, {"a":engine}, extra=text) as remote, gateway(root, {"a":a}) as local:
+                data,admin,op,_=local
+                def grant(gateway_key):
+                    return issue(remote[1],remote[2],providers=["a"],operations=OPS,models=MODELS,
+                                 gateway=gateway_key)["secret"]
+                setup=dict(origin=remote[0],key=grant(True),replacement=grant(True),regular=grant(False))
+                run_browser(args,admin,data,op,setup,Path(__file__).with_name("peer_forms.cjs"))
+                view=call(admin,CONSOLE,op)
+                assert view["nodes"][-1]["kind"]=="zato"
+                assert view["keys"][0]["policy"]["gateway"]
+                assert all(k not in json.dumps(view) for k in (setup["key"],setup["replacement"]))
+            return
         origin = f"https://local-app.invalid:{b.server_port}"
         secret = root / "synthetic"
         secret.write_text(secrets.token_hex(32))

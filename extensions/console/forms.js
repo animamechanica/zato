@@ -100,7 +100,7 @@ function configureActions() {
   }
   $('test').className='ui-button secondary';
   $('test').hidden=!chatKeys().length||!chatModels().length;
-  const modes=Object.keys(textOperations).filter(op=>snapshot.keys.some(k=>k.policy.operations.includes(op))&&
+  const modes=Object.keys(textOperations).filter(op=>snapshot.keys.some(k=>!k.policy.gateway&&k.policy.operations.includes(op))&&
     snapshot.models.some(m=>m.offers.some(o=>o.operation===op)));
   const action=page==='nodes'||!snapshot.models.length
     ?['plus',msg("Подключить узел"),()=>addServer()]
@@ -238,8 +238,12 @@ async function complete(message) {
   $('modal').close();
   if(snapshot)toast(message);
 }
+function modelTools(){
+  return '<div class="modelTools"><button type="button" class="ui-button secondary" id="selectAllModels" data-select-models>'+
+    msg("Выбрать все модели")+'</button><output aria-live="polite"></output></div>';
+}
 function choices(title,name,items) {
-  return '<fieldset><legend>'+title+'</legend><div class="pickList">'+
+  return '<fieldset><legend>'+title+'</legend>'+(name==='models'?modelTools():'')+'<div class="pickList">'+
     items.map(([id,note],i)=>'<label><input type="checkbox" name="'+name+'" value="'+esc(id)+'"'+
       (i===0?' checked':'')+'>'+code(id)+'<small>'+esc(note)+'</small></label>').join('')+
     '</div></fieldset>';
@@ -333,6 +337,8 @@ function issueKey(existing='') {
     choices(msg("Провайдеры"),'providers',providers.map(p=>[p,(external.has(p)?msg("Внешний ·")+" ":'')+nodes(p).join(', ')]))+
     (external.size?'<label class="switchRow" id="externalRow" hidden><input type="checkbox" role="switch" id="externalAccess">'+
       "<span>"+msg("Внешняя обработка")+"<small>"+msg("Выбранные внешние провайдеры смогут получать содержимое запросов и IP клиента.")+"</small></span></label>":'')+
+    '<label class="switchRow"><input type="checkbox" role="switch" id="gatewayKey"><span>'+msg('Для другого ZATO')+
+      '<small>'+msg('Этот ключ работает только между шлюзами. Для приложений оставьте переключатель выключенным.')+'</small></span></label>'+
     '<label class="switchRow"><input type="checkbox" role="switch" id="fallback">'+
     "<span>"+msg("Резервный маршрут")+"<small>"+msg("Разрешить клиенту другой узел при сбое.")+"</small></span></label>",
     msg("Выдать ключ"),async()=>{
@@ -356,7 +362,7 @@ function issueKey(existing='') {
       const days=Number($('expiry').value);
       const tenant=$('tenant').value;
       const expires=weekend?weekendEnd:days?Math.floor(Date.now()/1000)+days*86400:null;
-      const policy={operations:ops,models:ids,providers:allowed,private_only:!outside,
+      const policy={gateway:$('gatewayKey').checked,operations:ops,models:ids,providers:allowed,private_only:!outside,
         allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber};
       let key;
       try{
@@ -368,8 +374,11 @@ function issueKey(existing='') {
         return feedback(msg("Такой клиент уже есть. Его дополнительные ключи могут видеть общие задания."),$('tenant'));
       }
       selectedKey=key.key_id;
-      savedKey(tenant,key,chosen.find(m=>m.offers.some(o=>(isText(o)||isApp(o))&&eligible(o)))?.id,ops,allowed);
-      connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
+      savedKey(tenant,key,!policy.gateway&&chosen.find(m=>m.offers.some(o=>(isText(o)||isApp(o))&&eligible(o)))?.id,ops,allowed);
+      if(policy.gateway){
+        $('secret').closest('label').insertAdjacentHTML('beforebegin','<div class="inset"><strong>'+msg("Для другого ZATO")+
+          '</strong><small>'+msg("Адрес API")+'</small>'+code('http://'+location.hostname+':'+Number(snapshot.data_port))+'</div>');
+      }else connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
       refresh(true);
     },{note:external.size?msg("По умолчанию только частная сеть"):(operations.length===1?operations[0]+' · ':'')+msg("Только частная сеть")});
   const monday=new Date();
@@ -396,12 +405,14 @@ function issueKey(existing='') {
     alignChoices();
   };
   const editor=$('edit');
+  const updateModels=modelSelection($('selectAllModels').closest('fieldset'));
   function consent(){
     if(!external.size)return;
     $('externalAccess').checked=false;
     $('externalRow').hidden=!new FormData(editor).getAll('providers').some(p=>external.has(p));
   }
   function alignChoices(event){
+    updateModels();
     const chosen=new FormData(editor).getAll('models');
     const groups=models.filter(m=>chosen.includes(m.id)).map(m=>m.offers);
     // Keep explicit choices, otherwise suggest the only private match.
@@ -512,6 +523,7 @@ async function editNode(item) {
   const models=[...new Set(info.offerings.map(o=>o.upstream_model))];
   const wasOff=item.state==='draining';
   const bindings=[
+    [msg("Тип узла"),item.kind==='zato'?'ZATO':'OpenAI Compatible'],
     [msg("Приложение"),info.app.startsWith('linked-')?'HTTP API':info.app],
     ...(item.owner?[[msg("Владелец"),item.owner]]:[]),
     ...(item.window?[[msg("Расписание"),scheduleLabel(item.window)]]:[]),[msg("Доступ"),info.auth_mode==='file'?msg("Ключ на шлюзе"):msg("Без ключа")],
@@ -520,7 +532,10 @@ async function editNode(item) {
   form(msg("Изменить узел"),'pencil',
     '<div class="inset nodeInfo"><div class="detailAction"><h3>'+esc(item.id)+'</h3>'+
     state(item.external?msg("Внешний"):msg("Частный"),item.external?'warn':'ok')+'</div>'+
-    code(info.base_url)+"<details><summary>"+msg("Подключение и модели")+"</summary><dl>"+bindings+'</dl>'+
+    code(info.base_url)+
+    (item.can_set_key?'<button type="button" class="secondary" id="replaceKey">'+icon('key')+
+       (info.auth_mode==='file'?msg("Заменить ключ"):msg("Добавить ключ"))+'</button>':'')+
+    "<details><summary>"+msg("Подключение и модели")+"</summary><dl>"+bindings+'</dl>'+
     '<button type="button" class="secondary" id="changePackage">'+icon('settings')+msg("Сменить пакет")+"</button></details>"+discoveryButton(item)+'</div>'+
     "<label>"+msg("Название в консоли")+"<input id=\"nodeName\" maxlength=\"80\" placeholder=\""+esc(item.id)+'" value="'+esc(item.name)+'"></label>'+
     '<div class="formGroup"><div class="'+(chat?'fields':'formGroup')+'">'+
@@ -560,6 +575,7 @@ async function editNode(item) {
       msg("Клиенты с привязкой к этому узлу потеряют доступ.");
   };
   if(item.max_allowed===1)$('nodeLimit').parentElement.querySelectorAll('input,button').forEach(el=>el.disabled=true);
+  if($('replaceKey'))$('replaceKey').onclick=()=>nodeKey(item,info);
   $('changePackage').onclick=()=>packageForm();
   if(item.discovery)$('openInventory').onclick=()=>inventory(item);
 }
@@ -760,7 +776,8 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
           const errors={400:msg("Проверьте модель и лимит токенов."),401:msg("Ключ недействителен или отозван."),
             403:msg("Недостаточно прав у ключа."),404:msg("Модель недоступна с этим ключом."),
             413:msg("Слишком длинное сообщение."),429:msg("Достигнут лимит запросов."),
-            502:msg("Узел вернул ошибку."),503:msg("Нет свободных подходящих узлов."),504:msg("Узел не ответил вовремя.")};
+            502:msg("Узел вернул ошибку."),503:msg("Нет свободных подходящих узлов."),504:msg("Узел не ответил вовремя."),
+            508:msg("Обнаружен цикл или превышен лимит в четыре шлюза.")};
           $('response').hidden=true;
           feedback('HTTP '+res.status+' · '+(errors[res.status]||msg("Ошибка запроса.")));
           return;
@@ -873,7 +890,7 @@ function connectionCard(item,inline=false){
         [m.aliases[0]||m.id,o.operation,o.provider,o.external||!o.processing_chain_private?msg("внешняя обработка"):msg("частная обработка"),
           o.tokens?msg("токены")+" "+o.tokens.join('–'):''].filter(Boolean).join(' · ')));
     const limits=item.limits||{};
-    const text=[...new Set(rows),
+    const text=[...(policy.gateway?[msg('Для другого ZATO')]:[]),...new Set(rows),
       ...(limits.parallel?[msg("Одновременно у клиента —")+" "+limits.parallel]:[]),
       ...(limits.output?[msg("Предел ответа Chat и Responses —")+" "+limits.output+" "+msg("токенов")]:[]),
       msg("Параллельных запросов ключа —")+" "+policy.max_inflight,
@@ -968,7 +985,7 @@ function inventory(node,initial='view'){
   const revision=snapshot.config.revision;
   const query=(action,body={})=>api(admin+'discovery',{node:node.id,action,...body},revision);
   const modes=[['manual',msg("Вручную")],['notify',msg("Сообщать")]];
-  if(!node.external&&snapshot.models.some(m=>m.offers.some(o=>o.node===node.id&&isChat(o))))modes.push(['auto',msg("Авто")]);
+  if(node.kind!=='zato'&&!node.external&&snapshot.models.some(m=>m.offers.some(o=>o.node===node.id&&isChat(o))))modes.push(['auto',msg("Авто")]);
   const hints=node.discovery.monitor_only?{
     manual:msg("Сверка по кнопке. Список для справки, маршруты не меняются."),
     notify:msg("Сверка каждые 5 минут. Изменения видны в списке узлов. Маршруты не меняются.")
@@ -1023,7 +1040,8 @@ function inventory(node,initial='view'){
             '<button type="button" class="ui-button secondary" data-link="'+i+'">'+
               (r.status==='linked'?msg("Подключить здесь"):msg("Подключить"))+'</button>':'';
           let hint=r.linked?'<small>'+msg("Уже подключена на узле")+' '+code(r.linked.node)+' · '+code(r.linked.model)+'</small>':'';
-          if(manual){
+          if(r.peer)hint=peerDetails(r);
+          if(manual&&!r.peer){
             const reason=r.audio==='diarization'?msg("Разделение по говорящим недоступно отдельно."):
               r.audio==='vad'?msg("ZATO пока не поддерживает поиск участков речи в записи."):
               msg("ZATO пока не поддерживает этот тип запроса.");
@@ -1052,7 +1070,14 @@ function inventory(node,initial='view'){
             return;
           }
           if(b.hasAttribute('data-link')){
-            b.onclick=()=>chooseModel({node:node.id,external:node.external},[found[Number(b.dataset.link)]],revision,()=>inventory(node));
+            b.onclick=async()=>{
+              const row=found[Number(b.dataset.link)],card={node:node.id,external:node.external};
+              if(!row.peer)return chooseModel(card,[row],revision,()=>inventory(node));
+              try{
+                const catalog=await api(admin+'connect',card,revision);
+                if(list.isConnected)peerModels(card,catalog,revision,()=>inventory(node),row.id);
+              }catch{if(list.isConnected)feedback(msg("Не удалось получить каталог ZATO."))}
+            };
             return;
           }
           b.onclick=()=>check(found[Number(b.dataset.check??b.dataset.vectors)],b.hasAttribute("data-vectors"));
@@ -1123,13 +1148,17 @@ function scheduleLabel(w){
 }
 function addServer(values={}){
   const revision=snapshot.config.revision;
+  let kind=values.kind||'openai';
   const w=values.window;
   const hours=Array.from({length:25},(_,i)=>[i,String(i).padStart(2,'0')+':00']);
   form(msg('Подключить узел'),'server',
     '<div class="detailAction"><button type="button" class="secondary" id="importCard">'+icon('file')+msg("Из карточки")+'</button>'+
     '<input type="file" id="cardFile" accept=".json" hidden><button type="button" class="secondary" id="staged">'+msg("Готовый пакет")+'</button></div>'+
+    '<div class="formGroup"><strong>'+msg("Тип узла")+'</strong><vetka-segments id="serverKind" aria-label="'+msg('Тип узла')+'">'+
+      ['openai','zato'].map(k=>'<button type="button" value="'+k+'" aria-pressed="'+(kind===k)+'">'+
+         (k==='zato'?'ZATO':'OpenAI Compatible')+'</button>').join('')+'</vetka-segments></div>'+
     '<label>'+msg("Адрес API")+'<input id="serverUrl" autofocus required type="url" maxlength="512" placeholder="http://127.0.0.1:11434/v1" value="'+esc(values.origin||'')+'"></label>'+
-    '<label>'+msg("Ключ провайдера")+'<input id="serverKey" type="password" maxlength="4096" autocomplete="new-password" placeholder="'+msg('Необязательно')+'"></label>'+
+    '<label><span id="serverKeyLabel"></span><input id="serverKey" type="password" maxlength="4096" autocomplete="new-password" placeholder="'+msg('Необязательно')+'"><small id="serverKeyHelp" hidden></small></label>'+
     '<div class="fields"><label>'+msg("Имя узла")+'<input id="serverId" required maxlength="64" placeholder="office" value="'+esc(values.node||'')+'"></label>'+
     '<label>'+msg("Владелец")+'<input id="serverOwner" maxlength="128" value="'+esc(values.owner||'')+'" placeholder="'+msg('Необязательно')+'"></label></div>'+
     '<label>'+msg("Где обрабатываются данные")+'<select id="serverPolicy">'+options([['private',msg('Частная сеть')],['external',msg("Внешний провайдер · HTTPS")]],values.external?'external':'private')+'</select></label>'+
@@ -1148,9 +1177,9 @@ function addServer(values={}){
       if(snapshot.nodes.some(n=>[n.id,n.provider,n.capacity_group].includes(node)))return feedback(msg("Имя уже занято. Выберите другое."),$('serverId'));
       if(!/^https?:\/\/[^/?#@\s]+(?:\/v1)?\/?$/.test(origin))return feedback(msg("Укажите адрес без пароля и параметров, с /v1 или без него."),$('serverUrl'));
       const external=$('serverPolicy').value==='external';
-      if(external&&!origin.startsWith('https://'))return feedback(msg("Для внешнего сервера нужен HTTPS."),$('serverUrl'));
-      if((external&&!key)||/^(op|zk|zs)_|[^!-~]/.test(key))return feedback(msg("Нужен ключ провайдера."),$('serverKey'));
-      const card={node,origin,key,external,slots:$('slots').valueAsNumber,owner:$('serverOwner').value.trim()||node};
+      if(external&&kind!=='zato'&&!origin.startsWith('https://'))return feedback(msg("Для внешнего сервера нужен HTTPS."),$('serverUrl'));
+      if(!validNodeKey(kind,key,external))return feedback(keyHint(kind),$('serverKey'));
+      const card={kind,node,origin,key,external,slots:$('slots').valueAsNumber,owner:$('serverOwner').value.trim()||node};
       if($('scheduled').checked){
         const days=[...document.querySelectorAll('.days input:checked')].map(el=>Number(el.value));
         const start=Number($('startHour').value),end=Number($('endHour').value);
@@ -1162,16 +1191,37 @@ function addServer(values={}){
         card.window={days,start,end,until};
       }
       try{
-        const {models}=await api(admin+'connect',card,revision);
+        const catalog=await api(admin+'connect',card,revision);
+        if(kind==='zato')return peerModels(card,catalog,revision,()=>addServer(card));
+        const {models}=catalog;
         if(!models.some(m=>m.profiles.length))return feedback(msg("Сервер ответил, но совместимых моделей нет."));
         chooseModel(card,models,revision,()=>addServer(card));
       }catch(e){
         if(e.message==='412')throw e;
-        if(e.code==='provider_denied')return feedback(msg("Сервер отклонил ключ. Проверьте право читать каталог."),$('serverKey'));
+        if(nodeError(e))return feedback(nodeError(e),$('serverKey'));
+        if(kind==='zato'&&e.message==='502')return feedback(msg("Не удалось получить каталог ZATO."));
         feedback(e.message==='400'?msg("Проверьте адрес, тип сети и ключ. Для HTTP доступны loopback и Tailscale."):
           msg("Не удалось прочитать /v1/models. Проверьте доступ с узла ZATO и права ключа."));
       }
     });
+  function updateKind(){
+    const peer=kind==='zato';
+    $('serverPolicy').options[1].textContent=peer?msg('Разрешить внешнюю обработку'):msg("Внешний провайдер · HTTPS");
+    $('serverKeyLabel').textContent=peer?msg('Ключ другого ZATO'):msg('Ключ провайдера');
+    $('serverKeyHelp').textContent=keyHint('zato');
+    $('serverKeyHelp').hidden=!peer;
+    $('serverKey').placeholder=peer?'zk_…':msg('Необязательно');
+    $('serverKey').required=peer;
+    $('serverUrl').placeholder=peer?'http://127.0.0.1:8080':'http://127.0.0.1:11434/v1';
+  }
+  $('serverKind').addEventListener('select-option',e=>{
+    kind=e.detail;
+    $('serverKey').value='';
+    $('serverKey').removeAttribute('aria-invalid');
+    feedback('');
+    updateKind();
+  });
+  updateKind();
   $('staged').onclick=packageForm;
   $('serverKey').value=values.key||'';
   $('serverUrl').oninput=()=>{$('serverKey').value=''};
@@ -1186,7 +1236,8 @@ function addServer(values={}){
       if(file.size>8192)throw Error();
       const c=JSON.parse(await file.text());
       if(!e.target.isConnected)return;
-      if(!c||Object.keys(c).some(k=>!['node','origin','owner','window','external','slots'].includes(k))||
+      if(!c||Object.keys(c).some(k=>!['node','origin','owner','window','external','slots','kind'].includes(k))||
+        c.kind!=null&&!['openai','zato'].includes(c.kind)||
         typeof c.origin!=='string'||typeof c.node!=='string'||typeof c.external!=='boolean'||
         c.owner!=null&&typeof c.owner!=='string'||c.slots!=null&&(!Number.isInteger(c.slots)||c.slots<1||c.slots>64))throw Error();
       const w=c.window;
@@ -1275,7 +1326,10 @@ function chooseModel(card,models,revision,back){
   };
   model.onchange();
 }
-function probeSummary({offer,elapsed_ms,card}){
+function probeSummary({offer,offers,elapsed_ms,card}){
+  if(offers)return '<div class="inset">'+state(msg("Проверка пройдена"),'ok')+code(card.node)+
+    offers.map(o=>'<div>'+code(o.model)+' · '+esc(textOperations[o.operation]?.[0]||appTypes[o.operation]?.label||o.operation)+(o.features.includes('sse')?' · SSE':'')+'</div>').join('')+
+    '<small>'+msg("Время проверки")+' · '+ms(elapsed_ms)+'</small></div>';
   return '<div class="inset">'+state(msg("Проверка пройдена"),'ok')+
     '<h3>'+esc(offer.model)+'</h3>'+
     '<p>'+esc(card.node)+' · '+esc((textOperations[offer.operation]||['Decisions'])[0])+'</p>'+
@@ -1287,4 +1341,135 @@ function probeSummary({offer,elapsed_ms,card}){
     (offer.domains?.dimensions?'<small>'+msg('Размерность')+' · '+offer.domains.dimensions.min+'</small>':'')+'</details>'+
     (card.origin?code(card.origin)+'<small>'+esc(card.owner)+' · '+msg('Параллельность')+' '+card.slots+'</small>':'')+
     (card.window?'<small>'+esc(scheduleLabel(card.window))+'</small>':'')+'</div>';
+}
+
+function validNodeKey(kind,key,required){
+  if(kind==='zato')return /^zk_[a-f0-9]{32}\.[a-f0-9]{64}$/.test(key);
+  return (!required||key)&&!/^(op|zk|zs)_|[^!-~]/.test(key);
+}
+function keyHint(kind){
+  return kind==='zato'?msg('На удалённом шлюзе создайте ключ с опцией «Для другого ZATO».'):msg("Нужен ключ провайдера.");
+}
+function nodeError(error){
+  return ({
+    gateway_key_required:msg('Обычный клиентский ключ не подходит для подключения шлюза.'),
+    local_key:msg('Этот ключ выдан здесь. Нужен ключ удалённого ZATO.'),
+    routing_loop:msg('Обнаружен цикл или превышен лимит в четыре шлюза.'),
+    peer_changed:msg('Удалённый шлюз изменился. Получите каталог заново.'),
+    missing_models:msg('Новый ключ не даёт доступа ко всем подключённым моделям.'),
+    provider_denied:msg('Сервер отклонил ключ. Проверьте право читать каталог.')
+  })[error.code];
+}
+function nodeKey(item,info){
+  const peer=item.kind==='zato';
+  form(info.auth_mode==='file'?msg('Заменить ключ'):msg('Добавить ключ'),'key',
+    '<div class="inset"><strong>'+esc(item.id)+'</strong>'+code(info.base_url)+'</div>'+
+    '<label>'+msg(peer?'Ключ другого ZATO':'Ключ провайдера')+
+    '<input type="password" id="replacement" required autofocus maxlength="4096" autocomplete="new-password" spellcheck="false">'+
+    (peer?'<small>'+keyHint('zato')+'</small>':'')+'</label>'+
+    '<p class="help">'+msg('Сначала проверим каталог с новым ключом. При ошибке настройки сохранятся без изменений.')+'</p>',
+    msg('Проверить и сохранить'),async()=>{
+      const input=$('replacement'),key=input.value.trim();
+      if(!validNodeKey(item.kind,key,true))return feedback(keyHint(item.kind),input);
+      try{
+        await api(admin+'deployments/'+encodeURIComponent(item.id)+'/key',{key},info.revision);
+        input.value='';
+        await complete(msg("Ключ узла сохранён"));
+      }catch(e){
+        if(e.message==='412')throw e;
+        feedback(nodeError(e)||msg('Не удалось подтвердить замену ключа. Проверьте доступ к каталогу.'),input);
+      }
+    });
+  $('cancel').textContent=msg('Назад');
+  $('cancel').onclick=()=>editNode(item);
+}
+function peerDetails(row){
+  const aliases=(row.aliases||[]).map(esc).join(', ');
+  return (aliases?'<small>'+aliases+'</small>':'')+
+    (row.capabilities||[]).map(o=>{
+      const tokens=o.domains?.max_tokens||o.domains?.max_output_tokens;
+      const title=textOperations[o.operation]?.[0]||appTypes[o.operation]?.label||o.operation;
+      const lines=[title,...(o.features||[]).map(f=>f==='sse'?'SSE':f),
+        tokens?.max?msg('токены')+' '+tokens.min+'–'+tokens.max:'',
+        o.domains?.dimensions?msg('Размерность')+' '+o.domains.dimensions.min:'',
+        !o.private?msg('Внешняя обработка'):'',
+        !o.supported?msg('Только в каталоге'):!o.ready?msg('Сейчас недоступна'):'',
+        !o.supported&&!o.private?msg('Требуется внешняя обработка'):'',
+        !o.ready&&o.next_open?new Date(o.next_open*1000).toLocaleString(uiLocale):''];
+      return '<small>'+esc(lines.filter(Boolean).join(' · '))+'</small>';
+    }).join('');
+}
+function peerModels(card,catalog,revision,back,focus){
+  const models=focus?catalog.models.filter(m=>m.id===focus):catalog.models;
+  if(!models.length)return feedback(msg('По этому ключу нет доступных моделей.'));
+  const used=new Set(snapshot.models.flatMap(m=>[m.id,...m.aliases]));
+  const prefix=snapshot.nodes.map(n=>n.provider);
+  const taken=name=>used.has(name)||prefix.some(p=>name.startsWith(p+'/')&&used.has(name.slice(p.length+1)));
+  function suggested(id){
+    const base=(taken(id)?card.node+'/':'')+id;
+    let name=base.slice(0,256);
+    for(let i=2;taken(name);i++)name=base.slice(0,255-String(i).length)+'-'+i;
+    used.add(name);
+    return name;
+  }
+  const eligible=m=>m.capabilities.some(c=>c.available);
+  const ready=m=>m.capabilities.filter(c=>c.available).every(c=>c.ready);
+  const selected=focus||models.find(m=>eligible(m)&&ready(m))?.id;
+  const rows=models.map((m,i)=>{
+    const checked=m.id===selected;
+    const label=eligible(m)?'<label class="switchRow"><input name="import" type="checkbox" value="'+i+'"'+
+      (checked?' checked':'')+'><span>'+esc(m.id)+'</span></label>':code(m.id);
+    return '<div class="inset">'+label+peerDetails(m)+
+      (eligible(m)?'<label class="importName"'+(checked?'':' hidden')+'>'+msg('Имя в ZATO')+
+        '<input maxlength="256" id="peerName'+i+'" value="'+esc(suggested(m.id))+'"></label>':'')+'</div>';
+  });
+  form(msg('Импорт из ZATO'),'box',
+    '<div class="detailAction">'+code(card.node)+state(card.external?msg('Внешний'):msg('Частный'),card.external?'warn':'ok')+'</div>'+
+    (models.length>8?'<input id="peerSearch" type="search" aria-label="'+msg('Найти модель')+'" placeholder="'+msg('Найти модель')+'">':'')+
+    '<fieldset id="peerModels"><legend>'+msg('Модели')+'</legend>'+modelTools()+
+    '<div class="formGroup">'+rows.join('')+'</div></fieldset>'+
+    '<p class="help">'+msg('Проверим Chat, Responses и векторы тестовыми запросами. Остальные операции сверим с каталогом.')+'</p>'+
+    (card.external?'<label class="switchRow"><input type="checkbox" required><span>'+msg('Разрешаю запросы внешнему провайдеру. Возможна оплата.')+'</span></label>':'')+
+    '<p id="progress" role="status" hidden>'+msg("Проверяем ответ сервера…")+'</p>',msg("Проверить"),async()=>{
+      const imports=[],names=new Set();
+      for(const field of $('peerModels').querySelectorAll('input:checked')){
+        const input=$('peerName'+field.value),name=input.value.trim();
+        if(!/^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]{0,255}$/.test(name))
+          return feedback(msg("Начните с латинской буквы или цифры. Допустимы также _ . / : @ + -"),input);
+        if(names.has(name))return feedback(msg("Имя уже занято. Выберите другое."),input);
+        names.add(name);
+        imports.push({model:models[Number(field.value)].id,public:name});
+      }
+      if(!imports.length)return feedback(msg('Выберите модель.'));
+      const progress=$('progress');
+      progress.hidden=false;
+      try{
+        const probe=await api(admin+'connect',{...card,imports,gateway:catalog.gateway,remote_revision:catalog.remote_revision},revision);
+        const next=await api(admin+'console/inspect',{digest:probe.digest});
+        if(progress.isConnected)reviewPackage(revision,probe.digest,next,{...probe,card});
+      }catch(e){
+        if(e.message==='412')throw e;
+        if(e.code==='model_name_taken')return feedback(msg("Имя уже занято. Выберите другое."));
+        feedback(nodeError(e)||msg('Проверка не прошла. Проверьте доступность выбранных моделей и права ключа.'));
+      }finally{progress.hidden=true}
+    });
+  const group=$('peerModels');
+  modelSelection(group);
+  if($('peerSearch'))$('peerSearch').oninput=e=>{
+    const term=e.target.value.toLowerCase().trim();
+    group.querySelectorAll('.inset').forEach((el,i)=>{
+      const m=models[i];
+      el.hidden=![m.id,...(m.aliases||[])].join(' ').toLowerCase().includes(term);
+    });
+    $('selectAllModels').disabled=!!term||!group.querySelector('[name=import]');
+  };
+  group.onchange=()=>{
+    for(const field of group.querySelectorAll('[name=import]'))
+      $('peerName'+field.value).closest('label').hidden=!field.checked;
+    if($('peerSearch'))$('peerSearch').oninput({target:$('peerSearch')});
+    $('submit').disabled=!group.querySelector('input:checked');
+  };
+  group.onchange();
+  $('cancel').textContent=msg('Назад');
+  $('cancel').onclick=back;
 }

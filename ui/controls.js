@@ -54,3 +54,24 @@ function dayInputs(days=[0,1,2,3,4,5,6]){
   return weekDays().map((day,i)=>'<label><input type="checkbox" value="'+i+'"'+
     (days.includes(i)?' checked':'')+'>'+day+'</label>').join('');
 }
+
+// Scope selection to this fieldset. Notify the parent form once per batch.
+function modelSelection(fieldset){
+  const button=fieldset.querySelector('[data-select-models]');
+  const fields=[...fieldset.querySelectorAll('input[type=checkbox]')];
+  const count=fieldset.querySelector('output');
+  function update(){
+    const n=fields.filter(input=>input.checked).length;
+    count.textContent=n+' / '+fields.length;
+    button.textContent=msg(n===fields.length&&n>0?'Снять выбор':'Выбрать все модели');
+    button.disabled=fields.length===0;
+  }
+  button.onclick=()=>{
+    const checked=fields.some(input=>!input.checked);
+    for(const input of fields)input.checked=checked;
+    fields[0]?.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  fieldset.addEventListener('change',update);
+  update();
+  return update;
+}

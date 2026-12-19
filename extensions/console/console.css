@@ -532,3 +532,9 @@ th:has(.scanAll) {text-align:right;padding-bottom:8px}
 .insights dl>div {grid-template-columns:1fr 1.2fr}
 .plot g:focus .zone {stroke:var(--ink);stroke-width:1}
 .plot g {touch-action:pan-y}
+.modelTools {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.modelTools output {font:650 13px var(--font-mono);white-space:nowrap}
+.modelTools .secondary {font-size:14px}
+#peerModels .inset {min-width:0}
+#peerModels .switchRow span {overflow-wrap:anywhere;min-width:0}
+#serverKind button {flex-grow:1}

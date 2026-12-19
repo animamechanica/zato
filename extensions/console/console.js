@@ -44,7 +44,7 @@ function routesFor(op) {
   }
   return routes;
 }
-const chatKeys = () => snapshot.keys.filter(k=>k.policy.operations.includes('llm.chat'));
+const chatKeys = () => snapshot.keys.filter(k=>!k.policy.gateway&&k.policy.operations.includes('llm.chat'));
 const keyCount = () => snapshot.keys.length+(snapshot.more_keys?'+':'');
 const operatorSession='zato.operator';
 const operatorPattern=/^op_[a-f0-9]{32}\.[a-f0-9]{64}$/;
@@ -96,12 +96,12 @@ async function api(url, body, revision) {
   if(body) headers['Content-Type']='application/json';
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
-    signal:AbortSignal.timeout(url===admin+"connect"?135000:url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
+    signal:AbortSignal.timeout(url.endsWith("/key")?15000:url===admin+"connect"?135000:url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
   if(response.status===401 && token===sentToken)logout(sessionPattern.test(token)
     ?msg("Сессия завершена. Войдите снова."):token?msg("Ключ оператора недействителен."):'');
   if(!response.ok){
     const failure=new Error(String(response.status));
-    if(url===admin+'connect')failure.code=(await response.json().catch(()=>null))?.error?.code;
+    if(url===admin+'connect'||url.endsWith('/key'))failure.code=(await response.json().catch(()=>null))?.error?.code;
     throw failure;
   }
   return response.json();
@@ -246,7 +246,7 @@ function cells(section,item) {
       item.inflight+(item.max_inflight?' / '+item.max_inflight:'')];
     case 'models': return [code(item.id),code(item.aliases.join(', ')||'—'),
       '<code title="'+esc(item.revision)+'">'+esc(short(item.revision))+'</code>',new Set(item.offers.map(o=>o.node)).size];
-    case 'keys': return ['<strong>'+esc(snapshot.stand?keyName(item):item.tenant)+'</strong><small>'+esc(short(item.id))+'</small>',
+    case 'keys': return ['<strong>'+esc(snapshot.stand?keyName(item):item.tenant)+'</strong><small>'+esc(short(item.id))+(item.policy.gateway?' · ZATO':'')+'</small>',
       code(item.policy.providers.join(', ')),code(item.policy.models.join(', ')),
       item.policy.max_inflight,item.expires?esc(new Date(item.expires*1000).toLocaleString(uiLocale)):msg("Бессрочно")];
     case 'requests': return [code(time(item.at)),code(item.model),code(item.node),
@@ -387,7 +387,7 @@ function inspect(section,v) {
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
     const probe=c=>[({timeout:msg("Таймаут"),connect:msg("Нет соединения"),transport:msg("Ошибка сети")})[c.result]||c.result,
       ms(c.ms),c.age+" "+msg("с назад")].join(' · ');
-    details(nodeLabel(v.id),[[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],[msg("Группа"),v.capacity_group],
+    details(nodeLabel(v.id),[[msg("Тип узла"),v.kind==="zato"?"ZATO":"OpenAI Compatible"],[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],[msg("Группа"),v.capacity_group],
       ...(v.state==='closed'?[[msg("Ближайшее открытие"),v.next_open?new Date(v.next_open*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Срок истёк")]]:[]),
       [msg("Проверка"),v.check?probe(v.check):msg("Нет данных")],
       ...(v.last_error?[[msg("Последний сбой проверки"),probe(v.last_error)]]:[]),
@@ -402,7 +402,7 @@ function inspect(section,v) {
           o.features.includes('sse')?msg("JSON и SSE"):'JSON')])]);
   }else if(section==='keys'){
     const p=v.policy;
-    details(keyName(v),[['ID',v.id],[msg("Клиент"),v.tenant],[msg("Модели"),p.models.join(', ')],
+    details(keyName(v),[['ID',v.id],...(p.gateway?[[msg('Тип узла'),'ZATO']]:[]),[msg("Клиент"),v.tenant],[msg("Модели"),p.models.join(', ')],
       [msg("Провайдеры"),p.providers.join(', ')],[msg("Операции"),p.operations.join(', ')],
       [msg("Частная сеть"),p.private_only?msg("Обязательна"):msg("По выбору")],[msg("Параллельных"),p.max_inflight],
       [msg("Резервный узел"),p.allow_fallbacks?msg("Разрешён"):msg("Запрещён")]]);

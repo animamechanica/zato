@@ -113,6 +113,21 @@
       <label class="switchRow"><input type="checkbox" role="switch" disabled><span>Внешняя обработка<small>Запрещена для этого ключа.</small></span></label>
     </section>
     <section class="kit-card kit-fields">
+      <h3>Выбор моделей</h3>
+      <fieldset id="sampleModels">
+        <legend>Модели</legend>
+        <div class="modelTools">
+          <button type="button" class="ui-button secondary" data-select-models>Выбрать все модели</button>
+          <output aria-live="polite"></output>
+        </div>
+        <div class="pickList">
+          <label><input type="checkbox" checked><code>chat/default</code></label>
+          <label><input type="checkbox"><code>chat/unlim</code></label>
+          <label><input type="checkbox"><code>embed/local</code></label>
+        </div>
+      </fieldset>
+    </section>
+    <section class="kit-card kit-fields">
       <h3>Кнопки</h3>
       <p>Выделяйте одно главное действие. Для необратимого действия запрашивайте подтверждение.</p>
       <div class="ui-row" id="sampleActions">

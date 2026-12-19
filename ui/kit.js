@@ -40,6 +40,7 @@ reason.oninput=()=>{
   reason.setAttribute('aria-invalid',String(!valid));
   $('required').hidden=valid;
 };
+const updateModels=modelSelection($('sampleModels'));
 $('resetKit').onclick=()=>{
   document.querySelectorAll('input,textarea,select').forEach(field=>{
     if(field.type==='checkbox')field.checked=field.defaultChecked;
@@ -48,6 +49,7 @@ $('resetKit').onclick=()=>{
   });
   for(const group of document.querySelectorAll('vetka-segments'))group.querySelector('button').click();
   weekdays.onchange();
+  updateModels();
   filterSamples();
   reason.oninput();
   $('client').oninput();
