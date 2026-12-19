@@ -6,6 +6,7 @@ use crate::{
     http::{self, Fault, INVALID, UNAVAILABLE},
     transport::{Origins, Upstream},
 };
+use axum::serve::ListenerExt;
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -852,7 +853,10 @@ pub async fn serve(
     let serving = async move {
         tokio::try_join!(
             axum::serve(
-                data,
+                // SSE headers and first event can be separate short writes.
+                data.tap_io(|tcp| {
+                    let _ = tcp.set_nodelay(true);
+                }),
                 http::router(runtime.clone(), origin)
                     .layer(axum::Extension(proxies))
                     .into_make_service_with_connect_info::<std::net::SocketAddr>()

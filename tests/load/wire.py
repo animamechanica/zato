@@ -117,7 +117,7 @@ def compare(root, app, live):
                  ("binary", audio_client, "binary"), ("multipart", audio_client, "multipart")]
     mock_chat.bundle(root, {"a": app}, setup, extra=realtime.realtime if live else media.audio)
     with tempfile.TemporaryFile() as logs, chat.router(
-            root, logs, models=models, operations=operations) as (proc, url, key), \
+            root, logs, models=models, operations=operations) as (proc, url, key, _, _), \
             realtime.ingress(root, url) as edge:
         expected = 0
         for label, fn, param in cases:
