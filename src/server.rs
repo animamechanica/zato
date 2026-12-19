@@ -521,7 +521,9 @@ fn prepare(
         return Err("package digest mismatch".into());
     }
     bundle.check_reports(&path)?;
-    if bundle.routes.is_empty() || bundle.routes.iter().any(|r| !http::supported(r)) {
+    if (bundle.routes.is_empty() && !bundle.registry.deployments.is_empty())
+        || bundle.routes.iter().any(|r| !http::supported(r))
+    {
         return Err("unsupported route".into());
     }
     let mut rules = base.clone();

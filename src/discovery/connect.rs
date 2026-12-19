@@ -9,6 +9,9 @@ use crate::{
 use zato::registry::{CHAT_PROFILE, DECISION};
 
 pub(super) fn profiles(row: &Value, external: bool) -> Vec<String> {
+    if row["task"] == "tts" {
+        return vec!["audio.speak".into()];
+    }
     let Some(caps) = row["capabilities"].as_array().filter(|v| !v.is_empty()) else {
         return [CHAT, EMBED, DECISION].map(str::to_string).to_vec();
     };
@@ -19,6 +22,7 @@ pub(super) fn profiles(row: &Value, external: bool) -> Vec<String> {
                 "chat" | "chat_completion" | "chat.completions" | "chat_completions" | "completion",
             ) => CHAT,
             Some("embedding" | "embeddings" | "text_embedding") => EMBED,
+            Some("tts" | "audio.speak") => "audio.speak",
             Some("diarization") if !external => DIARIZE,
             Some("vad") if !external => VAD,
             Some("decisions" | "decision") => DECISION,
@@ -46,6 +50,7 @@ struct RequestBody {
     window: Option<Window>,
     model: Option<String>,
     operation: String,
+    voice: Option<String>,
     stream: bool,
     public: Option<String>,
     owner: Option<String>,
@@ -179,6 +184,9 @@ pub async fn connect(
     let slots = q.slots.unwrap_or(1);
     let kind = q.kind.unwrap_or_default();
     let gateway = kind == credential::Kind::Zato;
+    if (q.operation == "audio.speak") != q.voice.is_some() {
+        return Err(INVALID);
+    }
     if q.origin.is_some() {
         credential::validate(&s, &q.key, gateway, q.external).await?;
     }
@@ -344,6 +352,7 @@ pub async fn connect(
         CHAT => (CHAT_PROFILE, "/v1/chat/completions", "json-or-sse"),
         EMBED => ("openai.embeddings.v1", "/v1/embeddings", "json"),
         DIARIZE if !up.external => ("zato.diarization.v1", "/v1/audio/diarize", "json"),
+        "audio.speak" => ("openai.speech.v1", "/v1/audio/speech", "binary"),
         VAD if !up.external => ("zato.vad.v1", "/v1/audio/vad", "json"),
         DECISION => ("typesafe.evaluate.v1", "/v1/systemone", "json"),
         _ => return Err(INVALID),
@@ -405,6 +414,32 @@ pub async fn connect(
             offer["domains"] =
                 json!({"dimensions":{"min":n,"max":n},"encoding_format":["float","base64"]});
             offer["output_fingerprint"] = json!(fp);
+        }
+        "audio.speak" => {
+            let voice = q
+                .voice
+                .as_deref()
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 128
+                        && v.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                })
+                .ok_or(INVALID)?;
+            let body = json!({"model":id,"input":"Hello.","voice":voice,"response_format":"wav"});
+            let wav = read(
+                up.request(reqwest::Method::POST, endpoint).json(&body),
+                "audio/wav",
+                90,
+            )
+            .await?;
+            if !wav.starts_with(b"RIFF") || wav.get(8..12) != Some(b"WAVE") || wav.len() <= 44 {
+                return Err(UPSTREAM);
+            }
+            offer["parameters"] = json!(["input", "voice", "response_format"]);
+            offer["features"] = json!(["wav"]);
+            offer["domains"] = json!({"voice":[voice],"response_format":["wav"]});
+            offer["limits"]["max_input_bytes"] = json!(16384);
         }
         DIARIZE | VAD => {
             test_segments(up, endpoint, &id, operation).await?;

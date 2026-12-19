@@ -1,6 +1,7 @@
 'use strict';
 // Only translate interface copy. Never pass provider or operator data here.
 const english = {
+  "Укажите ID голоса на сервере. Проверим синтез слова Hello в WAV.": "Enter a server voice ID. We’ll synthesize Hello and check the WAV file.",
   "Разрешить внешнюю обработку": "Allow external processing",
   "Обычный клиентский ключ не подходит для подключения шлюза.": "A standard client key cannot connect gateways.",
   "Требуется внешняя обработка": "Requires external processing",

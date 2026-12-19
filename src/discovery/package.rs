@@ -323,6 +323,7 @@ pub(super) fn stage(
                     _ if o.relay.is_some() => {
                         "ZATO peer catalog, certified route and capability validation"
                     }
+                    "audio.speak" => "voice, short speech request and WAV container",
                     crate::audio::DIARIZE | crate::audio::VAD => {
                         "model identity, silent multipart WAV and segment format"
                     }

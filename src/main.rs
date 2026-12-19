@@ -58,8 +58,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 
+#[cfg(unix)]
+fn init(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::{
+        io::Write,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    };
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|_| "randomness unavailable")?;
+    let master = zato::hex(&random);
+    // One new directory. No overwrites or stdout credentials on retry.
+    fs::DirBuilder::new().mode(0o700).create(root)?;
+    let write = |name: &str, data: &[u8]| {
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(root.join(name))?
+            .write_all(data)
+    };
+    write("master.key", master.as_bytes())?;
+    let store = zato::auth::Store::new(root.join("control.db"), master)?;
+    let key = store.operator_key(false)?;
+    write(
+        "operator.key",
+        key["secret"].as_str().ok_or("missing operator")?.as_bytes(),
+    )?;
+    write("zato.setup", b"zato.setup/v1\n")?;
+    println!(
+        "Operator key saved in {}. Run zato start {}.",
+        root.join("operator.key").display(),
+        root.display()
+    );
+    Ok(())
+}
+
 async fn run(shutdown: &mut Option<server::Shutdown>) -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(unix)]
+    if let [cmd, root] = args.as_slice()
+        && cmd == "init"
+    {
+        return init(root.as_ref());
+    }
+    if let [cmd, root, ports @ ..] = args.as_slice()
+        && cmd == "start"
+    {
+        let path = std::path::Path::new(root);
+        let (data, admin) = match ports {
+            [] => (8080, 9091),
+            [d, a] => (d.parse()?, a.parse()?),
+            _ => return Err("usage: zato start DIR [DATA_PORT ADMIN_PORT]".into()),
+        };
+        let master = fs::read_to_string(path.join("master.key"))?;
+        let store = zato::auth::Store::new(path.join("control.db"), master.trim().into())?;
+        return server::serve(path, store, data, admin, shutdown).await;
+    }
     if let [cmd, source, destination] = args.as_slice()
         && matches!(cmd.as_str(), "backup" | "restore")
     {

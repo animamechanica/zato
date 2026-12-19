@@ -1266,6 +1266,7 @@ function chooseModel(card,models,revision,back){
     '<label>'+msg('Модель')+'<select id="linkModel" required>'+options(list.map(r=>[r.id,r.id]))+'</select></label>'+
     '<label>'+msg('Операция')+'<select id="linkOperation"></select></label>'+
     '<label>'+msg("Имя в ZATO")+'<input id="publicModel" required maxlength="256"></label>'+
+    '<label id="voiceRow" hidden>'+msg("Голос")+'<input id="probeVoice" maxlength="128" required disabled></label>'+
     '<small id="nameHint" hidden></small>'+
     '<label class="switchRow" id="streamRow"><input id="linkStream" type="checkbox" checked role="switch"><span>'+msg("Проверить и включить поток SSE")+'</span></label>'+
     '<p class="help" id="linkHint"></p>'+
@@ -1279,7 +1280,8 @@ function chooseModel(card,models,revision,back){
       const progress=$('progress');
       progress.hidden=false;
       try{
-        const probe=await api(admin+'connect',{...card,operation,model,public:name,stream:operation==='llm.chat'&&$('linkStream').checked},revision);
+        const probe=await api(admin+'connect',{...card,operation,model,public:name,
+          voice:operation==='audio.speak'?$('probeVoice').value.trim():undefined,stream:operation==='llm.chat'&&$('linkStream').checked},revision);
         const next=await api(admin+'console/inspect',{digest:probe.digest});
         if(progress.isConnected)reviewPackage(revision,probe.digest,next,{...probe,card});
       }catch(e){
@@ -1296,9 +1298,11 @@ function chooseModel(card,models,revision,back){
   const model=$('linkModel'),op=$('linkOperation');
   const occupied=m=>msg("Уже подключена на узле")+' '+[...new Set(m.offers.map(o=>o.node))].join(', ')+' · '+m.id;
   op.onchange=()=>{
+    $('voiceRow').hidden=$('probeVoice').disabled=op.value!=='audio.speak';
     $('streamRow').hidden=op.value!=='llm.chat';
     $('linkHint').textContent=({'llm.chat':msg("Тестовый запрос «Reply with pong.» с лимитом 512 токенов. Публикация на следующем шаге."),
       'text.embed':msg("Проверим размерность, одиночный текст и пакет. Для новой модели нужен отдельный индекс."),
+      'audio.speak':msg("Укажите ID голоса на сервере. Проверим синтез слова Hello в WAV."),
       'audio.diarize':msg("Проверим разметку говорящих на двух секундах тишины."),
       'audio.vad':msg("Проверим поиск речи на двух секундах тишины."),
       'decision.evaluate':msg("Проверим выбор, ответ да/нет и шкалу на тестовом тексте.")})[op.value]||'';

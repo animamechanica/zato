@@ -240,6 +240,29 @@ fn unique<'a>(ids: impl Iterator<Item = &'a str>, kind: &str) -> Result<(), Stri
 
 impl Bundle {
     pub fn load(root: &Path, allow_fixtures: bool) -> Result<Self, String> {
+        // The installer creates a single fixed, route-free starting point.
+        // Staged packages always have to pass the normal schema and reports.
+        if !root
+            .join("registry.yaml")
+            .try_exists()
+            .map_err(|_| "invalid registry path")?
+            && root.join("zato.setup").is_file()
+            && read(&root.join("zato.setup"))? == b"zato.setup/v1\n"
+        {
+            let document = json!({
+              "registry.yaml":{"api_version":"zato.registry/v1alpha1","fixture_only":false,
+                  "providers":[],"deployments":[],"models":[],"capacity_groups":{},"aliases":{}},
+              "routes.yaml":{"api_version":"zato.routes/v1alpha1","routes":[]}
+            });
+            return Ok(Self {
+                registry: serde_json::from_value(document["registry.yaml"].clone())
+                    .expect("fixed setup registry"),
+                apps: BTreeMap::new(),
+                routes: Vec::new(),
+                digest: crate::hex(&Hash::hash(document.to_string().as_bytes())),
+                document,
+            });
+        }
         let mut files = vec!["registry.yaml".to_owned(), "routes.yaml".to_owned()];
         let entries = fs::read_dir(root.join("apps")).map_err(|_| "missing apps directory")?;
         for entry in entries {
