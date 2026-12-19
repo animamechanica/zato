@@ -55,6 +55,59 @@ impl TrustedProxies {
     }
 }
 
+/// Restrict the two direct listeners by their TCP peer, before looking at
+/// forwarded headers. Guests can still come through the HTTPS reverse proxy.
+pub fn direct(router: axum::Router, allow: &str) -> Result<axum::Router, &'static str> {
+    use axum::{
+        extract::{ConnectInfo, Request},
+        middleware::{self, Next},
+    };
+    fn list(name: &str) -> Result<Option<Vec<IpAddr>>, &'static str> {
+        match env::var(name) {
+            Err(env::VarError::NotPresent) => Ok(None),
+            Ok(raw) => raw
+                .split(',')
+                .map(|ip| {
+                    ip.trim()
+                        .parse::<IpAddr>()
+                        .map(|ip| ip.to_canonical())
+                        .map_err(|_| "invalid direct listener IP list")
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(Some),
+            _ => Err("invalid direct listener IP list"),
+        }
+    }
+    let guests = list("ZATO_GUEST_IPS")?.unwrap_or_default();
+    let allowed = list(allow)?;
+    if guests.is_empty() && allowed.is_none() {
+        return Ok(router);
+    }
+    let blocked = move |peer: IpAddr| {
+        guests.contains(&peer) || allowed.as_ref().is_some_and(|ips| !ips.contains(&peer))
+    };
+    Ok(router.layer(middleware::from_fn(
+        move |ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request, next: Next| {
+            let deny = blocked(peer.ip().to_canonical());
+            async move {
+                use axum::response::IntoResponse;
+                if deny {
+                    axum::http::StatusCode::FORBIDDEN.into_response()
+                } else {
+                    next.run(req).await
+                }
+            }
+        },
+    )))
+}
+
+pub fn guest_origin() -> Option<String> {
+    let raw = env::var("ZATO_GUEST_ORIGIN").ok()?;
+    let url = reqwest::Url::parse(&raw).ok()?;
+    let origin = url.origin().ascii_serialization();
+    (url.scheme() == "https" && (raw == origin || raw == format!("{origin}/"))).then_some(origin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

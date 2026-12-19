@@ -898,6 +898,11 @@ pub async fn serve(
     let origin = format!("http://{}", admin.local_addr()?);
     let (stop, mut data_stop) = tokio::sync::watch::channel(());
     let mut admin_stop = data_stop.clone();
+    let public = crate::forwarded::direct(
+        http::router(runtime.clone(), origin).layer(axum::Extension(proxies)),
+        "ZATO_DATA_IPS",
+    )?;
+    let control = crate::forwarded::direct(admin::router(runtime, data_addr), "ZATO_ADMIN_IPS")?;
     let serving = async move {
         tokio::try_join!(
             axum::serve(
@@ -905,18 +910,18 @@ pub async fn serve(
                 data.tap_io(|tcp| {
                     let _ = tcp.set_nodelay(true);
                 }),
-                http::router(runtime.clone(), origin)
-                    .layer(axum::Extension(proxies))
-                    .into_make_service_with_connect_info::<std::net::SocketAddr>()
+                public.into_make_service_with_connect_info::<std::net::SocketAddr>()
             )
             .with_graceful_shutdown(async move {
                 let _ = data_stop.changed().await;
             }),
-            axum::serve(admin, admin::router(runtime, data_addr)).with_graceful_shutdown(
-                async move {
-                    let _ = admin_stop.changed().await;
-                }
+            axum::serve(
+                admin,
+                control.into_make_service_with_connect_info::<std::net::SocketAddr>()
             )
+            .with_graceful_shutdown(async move {
+                let _ = admin_stop.changed().await;
+            })
         )
     };
     tokio::pin!(serving);

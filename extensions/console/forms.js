@@ -913,7 +913,10 @@ function connectionCard(item,inline=false){
         copyText(msg("Скопировать без ключа"),url.origin+'/v1\n'+text,card);
       }catch{$('entryError').textContent=msg("Укажите HTTPS-адрес без пути, пароля и параметров.")}
     };
-    input.focus();
+    if(snapshot.guest_origin){
+      input.value=snapshot.guest_origin;
+      input.oninput();
+    }else input.focus();
   };
   $('detail').append(button);
 }

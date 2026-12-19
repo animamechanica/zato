@@ -149,7 +149,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         node["last_error"] = json!(probe.last_error.map(|c| c.view()));
     }
     Ok(Json(
-        json!({"config":revision(&s),"nodes":nodes,"models":models,"data_port":s.data_port,
+        json!({"config":revision(&s),"nodes":nodes,"models":models,"data_port":s.data_port,"guest_origin":crate::forwarded::guest_origin(),
          "streams":s.streams(),"keys":keys,"more_keys":more,"requests":s.recent.snapshot(),
          "logging":s.recent.history.as_ref().map(|h|h.status())}),
     ))
