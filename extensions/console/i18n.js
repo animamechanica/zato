@@ -72,7 +72,6 @@ const english = {
   "Имя в ZATO": "Name in ZATO",
   "Проверить и включить поток SSE": "Check and enable SSE streaming",
   "Проверяем ответ сервера…": "Checking the server response…",
-  "Имя уже занято. Выберите другое.": "This name is taken. Choose another.",
   "Начните с латинской буквы или цифры. Допустимы также _ . / : @ + -": "Start with a Latin letter or digit. You may also use _ . / : @ + -",
   "Проверка не прошла. Проверьте операцию, права ключа и формат ответа. Конфигурация не изменилась.": "Check failed. Verify operation, key permissions and response format. Configuration unchanged.",
   "Тестовый запрос «Reply with pong.» с лимитом 512 токенов. Публикация на следующем шаге.": "Test “Reply with pong.” with a 512-token limit. Review before publishing.",

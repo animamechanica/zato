@@ -10,7 +10,7 @@ async function run(page) {
     const url=new URL(req.url());
     if(!['http:','https:'].includes(url.protocol))return;
     if(![admin,data].includes(url.origin)||url.href.includes(op))errors.push('unexpected URL');
-    if(url.origin===data && req.headers().authorization?.includes(op))errors.push('operator on data');
+    if(url.origin===data && /^Bearer (op|zs)_/.test(req.headers().authorization))errors.push('operator on data');
   });
   const click=id=>page.locator('#'+id).click();
   const shown=selector=>page.locator(selector).first().waitFor();
@@ -290,6 +290,10 @@ async function run(page) {
   await importCard(friend);
   await shown('#hours');
   assert.equal(await page.inputValue('#serverId'),'friend');
+  await page.fill('#serverKey','zs_test');
+  await click('submit');
+  await page.getByText('Нужен ключ провайдера.').waitFor();
+  await page.fill('#serverKey','');
   assert.equal(await page.locator('.days input:checked').count(),3);
   await page.focus('#scheduled');
   await page.keyboard.press('Space');
@@ -398,7 +402,10 @@ async function run(page) {
   await click('submit');
   await page.getByText('Новый',{exact:true}).waitFor();
   await shot('config');
-  if(await page.locator('#acceptChanges').count())await page.check('#acceptChanges');
+  if(await page.locator('#acceptChanges').count()){
+    assert(await page.locator('#acceptChanges').evaluate(el=>!el.validity.valid));
+    await page.check('#acceptChanges');
+  }
   await click('submit');
   await page.locator('tr[data-section=nodes]').nth(1).waitFor();
   await click('theme');
@@ -698,6 +705,31 @@ async function run(page) {
   await shown('#loginError');
   assert.match(await page.innerText('#loginError'),/Сессия завершена/);
   await storage(false);
+  await page.check('#remember');
+  await page.fill('#token',op);
+  await page.press('#token','Enter');
+  await shown('#workspace');
+  await page.route(admin+'/admin/v1/console/logout',route=>route.abort());
+  await click('logout');
+  await shown('#loginError');
+  assert.match(await page.innerText('#loginError'),/не подтвердил выход/);
+  await storage(false);
+  await page.unroute(admin+'/admin/v1/console/logout');
+  await page.evaluate(()=>{
+    const set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(name,value){
+      if(this===localStorage)throw new Error('Disabled');
+      set.call(this,name,value);
+    };
+  });
+  await page.check('#remember');
+  await page.fill('#token',op);
+  await page.press('#token','Enter');
+  await shown('#workspace');
+  await page.getByText(/только в этой вкладке/).waitFor();
+  await storage(true);
+  await click('logout');
+  await storage(false);
   assert.deepEqual(errors,[]);
   console.log('PASS /ui, fonts, sign-in, scope, logging, qualified models, analytics, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, session restore, logout, stale 401');
 }
@@ -709,6 +741,6 @@ async function run(page) {
     await run(await context.newPage());
   } finally {await browser.close()}
 })().catch(err=>{
-  console.error((err.stack||err.message).replace(/(?:op|zk)_[0-9a-f]{32}\.[0-9a-f]{64}/gi,'[redacted]'));
+  console.error((err.stack||err.message).replace(/(?:op|zk|zs)_[0-9a-f]{32}\.[0-9a-f]{64}/gi,'[redacted]'));
   process.exitCode=1;
 });

@@ -70,6 +70,9 @@ def test(root, app, peer):
         post(dict(card,node="a-01"),400)
         post(dict(card,key="op_operator"),400)
         post(dict(card,key="zk_client"),400)
+        post(dict(card,key="zs_session"),400)
+        post(dict(card,key="Bearer zs_session"),400)
+        assert not peer.scans
         post(dict(card,window=dict(days=[0],start=0,end=10,until=1)),400)
         post(dict(card,window=dict(days=[],start=0,end=10)),400)
         assert post(card)["models"][1]["profiles"]==["decision.evaluate"]

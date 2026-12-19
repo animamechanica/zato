@@ -248,7 +248,7 @@ fn label(key: &str, value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_./:@+-".contains(&b))
         && value.parse::<IpAddr>().is_err()
-        && !["zk_", "op_", "sk-"]
+        && !["zk_", "op_", "zs_", "sk-"]
             .iter()
             .any(|prefix| value.starts_with(prefix))
 }
@@ -445,7 +445,7 @@ mod tests {
         let id = "zk_11111111111111111111111111111111";
         let row = json!({
             "at":1700000000123u64, "outcome":"ok", "tenant":"demo", "key_id":id,
-            "node":"192.168.1.1", "model":"chat/default", "provider":"zk_secret.hidden",
+            "node":"192.168.1.1", "model":"chat/default", "provider":"zs_secret.hidden",
             "code":200, "input_bytes":6, "ms":5, "ttft_ms":null,
             "gateway_ms":0.157, "upstream_ms":4.968,
             "ip":"192.168.1.1", "authorization":"Bearer hidden", "body":"hidden",

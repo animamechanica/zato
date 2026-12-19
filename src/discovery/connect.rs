@@ -152,8 +152,10 @@ pub async fn connect(
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
             || !(1..=64).contains(&slots)
             || q.key.len() > 4096
+            || q.key.bytes().any(|b| !b.is_ascii_graphic())
             || q.key.starts_with("op_")
             || q.key.starts_with("zk_")
+            || q.key.starts_with("zs_")
             || q.external && q.key.is_empty()
             || q.window
                 .as_ref()

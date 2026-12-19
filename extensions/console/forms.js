@@ -1149,7 +1149,7 @@ function addServer(values={}){
       if(!/^https?:\/\/[^/?#@\s]+(?:\/v1)?\/?$/.test(origin))return feedback(msg("Укажите адрес без пароля и параметров, с /v1 или без него."),$('serverUrl'));
       const external=$('serverPolicy').value==='external';
       if(external&&!origin.startsWith('https://'))return feedback(msg("Для внешнего сервера нужен HTTPS."),$('serverUrl'));
-      if((external&&!key)||/^(op|zk)_/.test(key))return feedback(msg("Нужен ключ провайдера."),$('serverKey'));
+      if((external&&!key)||/^(op|zk|zs)_|[^!-~]/.test(key))return feedback(msg("Нужен ключ провайдера."),$('serverKey'));
       const card={node,origin,key,external,slots:$('slots').valueAsNumber,owner:$('serverOwner').value.trim()||node};
       if($('scheduled').checked){
         const days=[...document.querySelectorAll('.days input:checked')].map(el=>Number(el.value));
