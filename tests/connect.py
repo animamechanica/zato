@@ -18,6 +18,15 @@ CONNECT = ADMIN + "/connect"
 
 class Provider(Catalog):
     def do_POST(self):
+        if self.path == "/v1/audio/speech":
+            from job_fixture import RESULT
+            req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert req == dict(model="tiny-voice", input="Hello.", voice="test", response_format="wav")
+            self.send_response(200)
+            self.send_header("Content-Type","audio/wav")
+            self.end_headers()
+            self.wfile.write(RESULT)
+            return
         if self.path in ("/v1/audio/diarize","/v1/audio/vad"):
             from media import unpack
             fields = unpack(self.headers["Content-Type"], self.rfile.read(int(self.headers["Content-Length"])))

@@ -118,6 +118,7 @@ def run_browser(args, admin, data, op, digest, source=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--remote", metavar="SSH_HOST")
+    parser.add_argument("--first", action="store_true")
     parser.add_argument("--peers",action="store_true")
     parser.add_argument("--layout", action="store_true")
     parser.add_argument("--walk", action="store_true")
@@ -125,6 +126,24 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
+        if args.first:
+            from connect import Provider
+            from quickstart import EXE, start
+            state = root/"state"
+            subprocess.check_output([EXE,"init",state])
+            with backend(handler=Provider) as model:
+                model.scans, model.wrong = 0, False
+                model.catalog = {"data":[dict(id="tiny",capabilities=["chat"]),
+                    dict(id="tiny-voice",task="tts"),
+                    dict(id="silero-vad",capabilities=["vad"]),
+                    dict(id="nemotron-3-diarization",capabilities=["diarization"])]}
+                with start(state, {"ZATO_GUEST_ORIGIN":"https://guest.invalid:4433"}) as (admin,data):
+                    op=(state/"operator.key").read_text()
+                    run_browser(args,admin,data,op,{"origin":f"http://127.0.0.1:{model.server_port}"},
+                                Path(__file__).with_name("first.cjs"))
+                    view=call(admin,CONSOLE,op)
+                    assert {m["id"] for m in view["models"]}=={m["id"] for m in model.catalog["data"]}
+            return
         if args.peers:
             from peers import Engine, MODELS, OPS
             from core import issue

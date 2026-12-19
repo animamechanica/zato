@@ -1340,12 +1340,13 @@ function probeSummary({offer,offers,elapsed_ms,card}){
     '<small>'+msg("Время проверки")+' · '+ms(elapsed_ms)+'</small></div>';
   return '<div class="inset">'+state(msg("Проверка пройдена"),'ok')+
     '<h3>'+esc(offer.model)+'</h3>'+
-    '<p>'+esc(card.node)+' · '+esc((textOperations[offer.operation]||['Decisions'])[0])+'</p>'+
+    '<p>'+esc(card.node)+' · '+esc(textOperations[offer.operation]?.[0]||appTypes[offer.operation]?.label||offer.operation)+'</p>'+
     '<small>'+msg("Время проверки")+' · '+ms(elapsed_ms)+'</small>'+
     '<details><summary>'+msg("Параметры запроса")+'</summary>'+
     '<p>'+msg('Модель')+' · '+code(offer.upstream_model)+'</p>'+
     '<p>'+msg('Профиль')+' · '+code(offer.profile)+'</p>'+
     '<p>'+esc([...offer.parameters,...offer.features].join(', '))+'</p>'+
+    (offer.domains?.voice?'<small>'+msg('Голос')+' · '+esc(offer.domains.voice.join(', '))+'</small>':'')+
     (offer.domains?.dimensions?'<small>'+msg('Размерность')+' · '+offer.domains.dimensions.min+'</small>':'')+'</details>'+
     (card.origin?code(card.origin)+'<small>'+esc(card.owner)+' · '+msg('Параллельность')+' '+card.slots+'</small>':'')+
     (card.window?'<small>'+esc(scheduleLabel(card.window))+'</small>':'')+'</div>';
