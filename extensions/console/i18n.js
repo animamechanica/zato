@@ -181,8 +181,6 @@ const english = {
   "Здесь появятся завершённые запросы с момента запуска шлюза.": "Completed requests will appear here after the gateway starts.",
   "Действующих ключей пока нет.": "No active keys yet.",
   "Нет опубликованных данных.": "No published data.",
-  "Изменить узел ·": "Edit node ·",
-  "Изменить": "Edit",
   "Подробнее ·": "Details ·",
   "Подробности": "Details",
   "Тестовый шлюз работает локально. Ответы моделей имитируются.": "Local test gateway. Model responses are simulated.",
@@ -1029,7 +1027,7 @@ const english = {
   "· Ошибка сверки ·": "· Scan failed ·",
   "Обновить модели ·": "Refresh models ·",
   "Обновить модели всех узлов": "Refresh models for all nodes",
-  "Обновить все": "Refresh all"
+  "Обновить модели": "Refresh models"
 };
 const languageKey='zato.language';
 const language=new URL(location.href).searchParams.get('lang')||(()=>{

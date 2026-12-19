@@ -50,7 +50,8 @@ const {op,admin,digest:remote,browser:engine}=JSON.parse(readFileSync(0,'utf-8')
     await submit();
     await close();
     const row=page.locator('tbody tr').filter({hasText:'friend'});
-    await row.locator('.editNode').click();
+    await row.locator('td').first().click();
+    await page.click('#manage');
     await page.click('#replaceKey');
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.inputValue('#replacement'),'');

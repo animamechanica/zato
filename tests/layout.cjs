@@ -7,7 +7,7 @@ const ids=['speech/multilingual','qwen3.8-flash-next@ud-q4-k-xl',
   'google/embeddinggemma-2@q8-0','sample-cloud/qwen3.6-unlim-noreason'];
 const aliases=[['asr/studio'],['chat/default'],['speaker/wespeaker'],['speaker/redimnet'],
   ['embed/studio','google/embeddinggemma-2'],['chat/unlim']];
-const nodeNames=['speech','workstation','scoring','embeddinggemma','sample-cloud'];
+const nodeNames=['speech','workstation','scoring','embeddinggemma','sample-cloud','mini-pc'];
 const policy={models:ids.slice(0,4),providers:['home','studio'],operations:['llm.chat','audio.transcribe'],
   private_only:true,max_inflight:2};
 function fixture(data){
@@ -16,7 +16,7 @@ function fixture(data){
       policy:{...policy,models:ids.slice(-1),providers:['sample-cloud'],gateway:true}},
     {tenant:'local-analyst',id:'zk_'+'c'.repeat(32),
       policy:{...policy,models:ids.slice(2),providers:['home','studio','scoring']}}];
-  data.nodes=nodeNames.map((id,i)=>({...data.nodes[0],id,provider:['studio','home','scoring','studio','sample-cloud'][i],
+  data.nodes=nodeNames.map((id,i)=>({...data.nodes[0],id,provider:['studio','home','scoring','studio','sample-cloud','mini-pc'][i],
     capacity_group:id,state:i===1?'closed':'ready',external:i===4,discovery:{changes:i===2?10:0}}));
   data.models=ids.map((id,i)=>({...data.models[0],id,aliases:aliases[i],revision:'r'.repeat(64)}));
   data.requests=ids.map((model,i)=>({model,id:'request-'+i,at:1750000000000,node:nodeNames[i%nodeNames.length],
@@ -85,15 +85,35 @@ function fixture(data){
       }
       for(const section of ['keys','overview','nodes','models','requests','analytics']){
         await page.click('nav a[href="#'+section+'"]');
+        await page.waitForSelector('nav a[aria-current][href="#'+section+'"]');
         if(section==='analytics'){
           await page.click('[data-group=model]');
           await page.waitForSelector('#report:not([aria-busy]) .drill');
           await page.click('#extra summary');
         }else await page.waitForSelector('tr[data-section='+(section==='overview'?'nodes':section)+']');
+        if(section==='overview'){
+          assert.equal(await page.locator('.nodes tbody tr').count(),5);
+          assert.equal(await page.locator('.nodes button').count(),5);
+          assert.equal(await page.locator('.nodes .scanNode,.nodes .editNode,.scanAll:visible').count(),0);
+          assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),lang==='ru'?'Показать все 6':'View all 6');
+        }
+        if(section==='nodes'){
+          assert.equal(await page.locator('.nodes .scanNode.ghost').count(),6);
+          assert.equal(await page.locator('.nodes .editNode').count(),0);
+          assert.equal(await page.locator('.commands button:visible').count(),2);
+          assert.equal(await page.innerText('.commands .scanAll'),lang==='ru'?'Обновить модели':'Refresh models');
+        }
         for(const width of [1440,1234,1024,937,887,768,757,717,712,600,559,480,450,390,370,320]){
           await page.setViewportSize({width,height:840});
           if(section==='analytics')await page.locator('.split').evaluate(e=>e.scrollIntoView({block:'center'}));
           await check(lang+'-'+width+'-'+section);
+          if(section==='overview'||section==='nodes'){
+            const external=page.locator('.nodes tbody tr').filter({hasText:'sample-cloud'});
+            const label=lang==='ru'?'Внешний':'External';
+            assert.equal(await external.locator('small:visible').filter({hasText:label}).count(),1);
+            if(width===1234)assert.equal(await page.locator('.nodes th:nth-child(4)').isVisible(),section==='nodes');
+            if(width===390)assert.equal(await page.locator('.nodes thead').isVisible(),false);
+          }
           if(section==='keys'&&[1234,390].includes(width)){
             const preview=page.locator(width===390?'.modelCount:visible':'.ui-list-preview .ui-badge:visible').first();
             assert.equal(await preview.innerText(),width===390?'4':'+3');

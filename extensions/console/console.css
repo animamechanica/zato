@@ -132,10 +132,22 @@ td strong,td small {overflow-wrap:anywhere}
 tbody tr {cursor:pointer}
 tbody tr:focus-within {background:var(--surface-2)}
 .rowActions {display:flex;align-items:center;gap:4px;width:max-content}
-.rowActions .editNode {min-height:34px;padding:4px 10px;font-size:14px;gap:6px}
-.editNode svg {width:16px;height:16px}
 .more {width:34px;height:34px;border-radius:var(--radius-sm)}
 .more svg {width:17px;height:17px}
+.nodes .more {color:var(--muted-foreground)}
+.nodes .externalNote,.registry .nodes :is(td,th):nth-child(4) {display:none}
+.nodes td:nth-child(5) {font:550 13px/1.5 var(--font-mono)}
+.registry .nodes td:first-child {width:33%}
+.registry .nodes td:nth-child(2) {width:25%}
+.registry .nodes td:nth-child(3) {width:21%}
+.registry .nodes .more {width:26px}
+.nodes button.scanNode {--button-icon:17px}
+.nodes button.scanNode:is(:focus-visible,:hover):not(:disabled) {
+  background:var(--surface-3);color:var(--foreground)}
+.commands:has(.scanAll:not([hidden])) button {font-size:14px;white-space:nowrap}
+.scanAll {position:relative}
+.scanAll:disabled span,.scanAll:disabled svg {visibility:hidden}
+.scanAll output {position:absolute;inset:0;display:grid;place-items:center}
 td .row {gap:10px}
 td .row svg {width:18px}
 .ui-badge {text-transform:none}
@@ -152,12 +164,10 @@ td .row svg {width:18px}
   .nodes :is(td,th):nth-child(4) {display:none}
   .nodes td .row svg {display:none}
 }
-@container(max-width:720px){
-  .rowActions .editNode {min-height:36px;width:36px;padding:0}
-  .editNode .wide {display:none}
-}
 @container(max-width:680px){
   .wide {display:none}
+  .nodes .externalNote {display:block}
+  .registry .nodes td:first-child,.registry .nodes td:nth-child(3) {width:auto}
   .modelCount {display:inline}
   .keys :is(td,th):nth-child(3) {width:1%;padding-right:16px}
   .keys td:first-child small {white-space:normal;overflow-wrap:normal}
@@ -172,16 +182,22 @@ td .row svg {width:18px}
 @container(max-width:449px){.keys :is(td,th):nth-child(2) {display:none}}
 @container(max-width:530px){
   /* Stack metadata under the name. Keep the whole row clickable. */
-  .registryTable table:not(.keys),.registryTable table:not(.keys) :is(thead,tbody) {display:block}
+  .registryTable table:not(.keys),.registryTable table:not(.keys) :where(thead,tbody) {display:block}
   :is(.models,.nodes,.requests) tr {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
   :is(.models,.nodes,.requests) tbody tr {border-top:1px solid var(--border-subtle);padding-block:8px}
   :is(.models,.nodes,.requests) td {height:auto;border:0;padding-block:0}
   :is(.models,.nodes,.requests) :is(th,td):last-child {grid-row:1/3;grid-column:-2;width:auto}
   .models tr {grid-template-columns:minmax(0,1fr) 48px calc(32px + var(--gutter))}
   .models :is(th,td):nth-child(4) {grid-area:1/2/3/3;text-align:center;padding:0}
-  .models th:nth-child(2),.nodes th:nth-child(3),.nodes :is(td,th):nth-child(5) {display:none}
+  .models th:nth-child(2),.registryTable .nodes thead,.nodes td:nth-child(5) {display:none}
   .models td:nth-child(2),.nodes td:nth-child(3) {padding-left:var(--gutter);color:var(--muted-foreground)}
   .nodes td:nth-child(3) {padding-top:2px}
+  .nodes tbody tr:first-child {border-top:none}
+  .nodes button.scanNode {width:44px;min-height:44px}
+  .registry .nodes tbody tr {grid-template-columns:minmax(0,1fr) auto auto;gap:3px}
+  .registry .nodes tbody tr:first-child {border-top:1px solid var(--border-subtle)}
+  .registry .nodes td:nth-child(3) {padding:0}
+  .registry .nodes td:last-child {grid-row:1}
   .requests tr {grid-template-columns:minmax(0,1fr) 68px calc(32px + var(--gutter))}
   .requests :is(th,td):nth-child(6) {grid-area:1/2/3/3;text-align:center;padding:0}
   .requests th:first-child {display:none}
@@ -390,6 +406,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 @media(max-width:460px){
   .fields:has(#grant) {grid-template-columns:1fr}
   .commands svg {display:none}
+  .commands:has(.scanAll:not([hidden])) button {font-size:13px;padding-inline:6px}
   .fields:has(#parallel) {grid-template-columns:1fr 1fr}
   .fields .numeric label {font-size:14px}
 }
@@ -548,17 +565,6 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .directoryKey:hover {background:var(--surface-2)}
 
 #language {font:800 14px var(--font-display)}
-th:has(.scanAll) {text-align:right;padding-bottom:8px}
-.scanAll.secondary {min-height:34px;padding:4px 9px;font-size:14px;white-space:nowrap;letter-spacing:normal}
-.scanNode.secondary {min-height:34px;width:34px;padding:0}
-.scanAll svg,.scanNode svg {width:16px;height:16px}
-@container(max-width:680px){
-  .scanAll.secondary {padding:4px 6px;font-size:13px;gap:4px}
-  .scanNode.secondary {width:36px;min-height:36px}
-}
-@container(max-width:420px){
-  .rowActions:has(.scanNode) {gap:2px}
-}
 @media(max-width:369px){
   .sidebar-brand .square {width:34px}
 }

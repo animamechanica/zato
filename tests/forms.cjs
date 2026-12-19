@@ -104,7 +104,14 @@ async function run(page) {
   await restore();
   assert.equal(await page.innerText('#environment'),'Admin API');
   await shot('home');
-  await nav('nodes');
+  assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),'Все узлы');
+  assert.equal(await page.locator('.nodes button:not(.more),.scanAll:visible').count(),0);
+  await page.click('.nodes tbody td:first-child');
+  await shown('#manage');
+  assert.equal(await page.innerText('#manage'),'Изменить узел');
+  await page.keyboard.press('Escape');
+  await page.click('.sectionHead a[href="#nodes"]');
+  await shown('.commands .scanAll');
   await Promise.all([page.waitForEvent('load'),click('language')]);
   await shown('html[lang=en] .scanAll');
   await page.reload();
@@ -114,11 +121,14 @@ async function run(page) {
   await page.setViewportSize({width:390,height:844});
   await shot('nodes-en-390');
   await page.focus('.scanNode');
+  await page.evaluate(()=>refresh(true));
+  assert(await page.locator('.scanNode').evaluate(el=>document.activeElement===el));
   await page.keyboard.press('Enter');
   await shown('#inventoryRows [data-link]');
   assert.match(await page.innerText('#scanInfo'),/Checked/);
   await shot('catalog-en-390');
   await page.keyboard.press('Escape');
+  await shown('.scanNode:focus');
   const discovery=admin+'/admin/v1/discovery';
   await page.route(discovery,route=>route.fulfill({json:{
     summary:{checked:1700000000,monitor_only:true},
@@ -145,6 +155,7 @@ async function run(page) {
   await page.unroute(discovery);
   await page.click('.scanAll');
   await page.getByText('Nodes refreshed · 1 / 1').waitFor();
+  assert.equal(await page.innerText('.scanAll'),'Refresh models');
   await Promise.all([page.waitForEvent('load'),click('language')]);
   await shown('html[lang=ru] .scanAll');
   await storage(true);
@@ -361,7 +372,10 @@ async function run(page) {
   await click('submit');
   await shown('#view .empty');
   await nav('nodes');
-  await page.locator('tbody .editNode').first().click();
+  await page.locator('.nodes .more').first().press('Enter');
+  await page.keyboard.press('Tab');
+  assert(await page.locator('#manage').evaluate(el=>document.activeElement===el));
+  await page.keyboard.press('Enter');
   await shown('#nodeName');
   await click('openInventory');
   await shown('#inventoryRows .inset');
@@ -389,7 +403,8 @@ async function run(page) {
   await shot('catalog-approve');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1366,height:800});
-  await page.locator('tbody .editNode').first().click();
+  await page.locator('.nodes td:first-child').first().click();
+  await click('manage');
   await page.fill('#nodeName','Демо · Чат');
   await page.fill('#nodeTimeout','12');
   await page.uncheck('#nodeEnabled');
@@ -427,7 +442,8 @@ async function run(page) {
   await click('submit');
   await page.locator('tr[data-section=nodes]').nth(1).waitFor();
   await click('theme');
-  await page.locator('tbody .editNode').nth(1).click();
+  await page.locator('.nodes .more').nth(1).click();
+  await click('manage');
   await shown('#nodeName');
   await page.setViewportSize({width:390,height:844});
   await shot('node-390');
@@ -701,6 +717,8 @@ async function run(page) {
   await page.unroute(discovery);
   await page.click('.scanAll');
   await page.getByText('Обновлено узлов · 1 / 2 · Ошибка сверки · b-01').waitFor();
+  assert.equal(await page.innerText('.scanAll'),'Обновить модели');
+  assert.equal(await page.locator('.scanNode:disabled,.scanAll:disabled').count(),0);
   await page.setViewportSize({width:390,height:844});
   await shot('scan-result-390');
   await click('logout');

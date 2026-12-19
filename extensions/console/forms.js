@@ -85,6 +85,7 @@ function configureActions() {
   $('clients').onclick=()=>directory();
   $('logging').hidden=!!snapshot.stand||!['analytics','requests'].includes(page);
   $('logging').onclick=loggingForm;
+  $('refreshModels').hidden=!!snapshot.stand||page!=='nodes'||!snapshot.nodes.some(n=>n.discovery);
   button.hidden=!!snapshot.stand;
   if(snapshot.stand)return;
   if(page==='analytics'){
@@ -99,7 +100,7 @@ function configureActions() {
     return;
   }
   $('test').className='ui-button secondary';
-  $('test').hidden=!chatKeys().length||!chatModels().length;
+  $('test').hidden=page==='nodes'||!chatKeys().length||!chatModels().length;
   const modes=Object.keys(textOperations).filter(op=>snapshot.keys.some(k=>!k.policy.gateway&&k.policy.operations.includes(op))&&
     snapshot.models.some(m=>m.offers.some(o=>o.operation===op)));
   const action=page==='nodes'||!snapshot.models.length
@@ -170,7 +171,8 @@ function detailActions(section,item) {
   button.className=glyph==='stop'?'secondary bad':'secondary';
   button.innerHTML=icon(glyph)+label;
   button.onclick=open;
-  $('detail').append(button);
+  if(section==='nodes')$('detail').prepend(button);
+  else $('detail').append(button);
 }
 function stepper(id,label,value,max,min=1) {
   return '<div class="formGroup numeric"><label for="'+id+'">'+label+'</label>'+

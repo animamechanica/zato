@@ -211,9 +211,11 @@ async function refresh(force=false) {
   }
 }
 
-function titleLink(section) {
+function titleLink(section,limit) {
+  const count=snapshot[section].length;
+  const label=section==='requests'?msg("Показать все"):count>limit?msg("Показать все")+' '+count:msg("Все узлы");
   return '<div class="sectionHead"><h2>'+(section==='requests'?msg("Последние запросы"):msg("Узлы"))+
-    '</h2><a href="#'+section+"\">"+msg("Показать все")+icon('next')+'</a></div>';
+    '</h2><a href="#'+section+'">'+label+icon('next')+'</a></div>';
 }
 function summary() {
   const ready=snapshot.nodes.filter(n=>n.state==='ready').length;
@@ -243,7 +245,8 @@ function keyExpiry(expires){
 function cells(section,item) {
   switch(section) {
     case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.name||item.id)+'</strong></span>'+
-      (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':''),
+      (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':'')+
+      (item.external?'<small class="externalNote">'+msg("Внешний")+'</small>':''),
       code(item.provider)+(item.external?"<small>"+msg("Внешний")+"</small>":''),nodeState(item)+(item.discovery?.error?"<small>"+msg("Ошибка сверки")+"</small>":item.discovery?.changes?"<small>"+msg("Изменений ·")+" "+item.discovery.changes+'</small>':item.discovery?.updated?"<small>"+msg("Модель обновлена")+"</small>":''),code(item.capacity_group),
       item.inflight+(item.max_inflight?' / '+item.max_inflight:'')];
     case 'models': return [code(item.id),item.aliases.map(code).join('<br>')||'—',
@@ -265,16 +268,17 @@ async function scanAll(){
   const operator=token;
   const nodes=snapshot.nodes.filter(n=>n.discovery);
   const failed=[];
-  const focused=document.activeElement.matches('.scanAll');
+  const button=$('refreshModels'),progress=button.querySelector('output');
+  const focused=document.activeElement===button;
   scanning=true;
-  const buttons=document.querySelectorAll('.scanNode,.scanAll');
-  buttons.forEach(b=>b.disabled=true);
+  button.disabled=true;
+  progress.hidden=false;
+  document.querySelectorAll('.scanNode').forEach(b=>b.disabled=true);
   try{
     // One provider at a time. The gateway serializes catalog changes.
     for(const [index,node] of nodes.entries()){
       if(!snapshot||operator!==token)return;
-      const label=document.querySelector('.scanAll span');
-      if(label)label.textContent=(index+1)+' / '+nodes.length;
+      progress.textContent=(index+1)+' / '+nodes.length;
       try{
         const {summary}=await api(admin+'discovery',{node:node.id,action:'scan'},revision);
         if(summary.error)failed.push(node.id);
@@ -282,12 +286,14 @@ async function scanAll(){
     }
   }finally{
     scanning=false;
-    buttons.forEach(b=>b.disabled=false);
+    progress.hidden=true;
+    button.disabled=false;
+    document.querySelectorAll('.scanNode').forEach(b=>b.disabled=false);
   }
   if(!snapshot||operator!==token)return;
   await refresh(true);
   if(!snapshot||operator!==token)return;
-  if(focused&&document.activeElement===document.body)document.querySelector('.scanAll')?.focus({preventScroll:true});
+  if(focused&&!button.hidden&&document.activeElement===document.body)button.focus({preventScroll:true});
   toast(msg("Обновлено узлов ·")+" "+(nodes.length-failed.length)+' / '+nodes.length+
     (failed.length?" "+msg("· Ошибка сверки ·")+" "+failed.join(', '):''));
 }
@@ -308,21 +314,28 @@ function table(section,limit) {
   const body=records.slice(0,limit).map(({item,i})=>{
     const row=cells(section,item).map((cell,index)=>'<td'+css(index)+'>'+cell+'</td>').join('');
     const label=msg("Обновить модели ·")+" "+esc(item.id);
-    const scan=section==='nodes'&&!snapshot.stand&&item.discovery?
-      '<button class="scanNode secondary" title="'+label+'" aria-label="'+label+'"'+(scanning?' disabled':'')+'>'+icon('reload')+'</button>':'';
-    const edit=section==='nodes'&&!snapshot.stand?
-      "<button class=\"editNode secondary\" aria-label=\""+msg("Изменить узел ·")+" "+esc(item.id)+'">'+icon('pencil')+"<span class=\"wide\">"+msg("Изменить")+"</span></button>":'';
+    const scan=section==='nodes'&&page==='nodes'&&!snapshot.stand&&item.discovery?
+      '<button class="scanNode ui-button ghost icon" title="'+label+'" aria-label="'+label+'"'+(scanning?' disabled':'')+'>'+icon('reload')+'</button>':'';
     return '<tr data-section="'+section+'" data-index="'+i+'">'+row+
-      '<td><div class="rowActions">'+scan+edit+"<button class=\"more\" aria-label=\""+msg("Подробнее ·")+" "+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
+      '<td><div class="rowActions">'+scan+"<button class=\"more\" aria-label=\""+msg("Подробнее ·")+" "+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
   }).join('');
-  const all=section==='nodes'&&!snapshot.stand&&snapshot.nodes.some(n=>n.discovery)?
-    "<button class=\"scanAll secondary\" title=\""+msg("Обновить модели всех узлов")+"\" aria-label=\""+msg("Обновить модели всех узлов")+"\""+
-    (scanning?' disabled':'')+'>'+icon('reload')+"<span>"+msg("Обновить все")+"</span></button>":'';
-  return '<div class="sheet registryTable"><table class="'+section+'"><thead><tr>'+header+'<th'+(all?'':" aria-label=\""+msg("Подробности")+"\"")+'>'+all+'</th></tr></thead><tbody>'+body+'</tbody></table></div>';
+  return '<div class="sheet registryTable"><table class="'+section+'"><thead><tr>'+header+'<th aria-label="'+msg("Подробности")+'"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 function options(items,selected) {
   return items.map(([id,label])=>'<option value="'+esc(id)+'"'+(id===selected?' selected':'')+'>'+esc(label)+'</option>').join('');
+}
+// Reloading the catalog can replace the opener while the dialog is open.
+// Each action label includes the node ID, so a reordered row is still safe.
+let nodeOpener;
+function focusedNodeAction() {
+  return document.activeElement.closest('.nodes button')?.getAttribute('aria-label');
+}
+function restoreNodeAction(label) {
+  const active=document.activeElement;
+  if(!label||$('modal').open||(active!==document.body&&!$('modal').contains(active)))return;
+  const buttons=$('view').querySelectorAll('.nodes button');
+  [...buttons].find(b=>b.getAttribute('aria-label')===label)?.focus({preventScroll:true});
 }
 function render() {
   if(!snapshot)return;
@@ -350,8 +363,9 @@ function render() {
   $('pageTitle').textContent=titles[page]; $('subtitle').textContent=sub[page];
   document.title='ZATO · '+titles[page];
   if(page==='analytics') return renderAnalytics();
+  const focused=focusedNodeAction();
   if(page==='overview') {
-    const registry=(section,n)=>'<section class="registry">'+titleLink(section)+table(section,n)+'</section>';
+    const registry=(section,n)=>'<section class="registry">'+titleLink(section,n)+table(section,n)+'</section>';
     $('view').innerHTML=summary()+registry('nodes',5)+registry('requests',6);
   } else if(page==='requests'){
     if(!$('search')){
@@ -367,6 +381,7 @@ function render() {
     $('filter').innerHTML=options([['',msg("Все узлы")],...Array.from(ids,id=>[id,nodeLabel(id)])],filter);
     $('results').innerHTML=table('requests');
   } else $('view').innerHTML=table(page);
+  restoreNodeAction(focused);
 }
 
 function show(title,html,glyph='list') {
@@ -376,7 +391,10 @@ function show(title,html,glyph='list') {
   $('detail').innerHTML=html;
   $('detail').querySelectorAll('input:not([type=checkbox],[type=file]),textarea,select').forEach(el=>el.classList.add('ui-control'));
   $('detail').querySelectorAll('.primary,.secondary,.danger').forEach(el=>el.classList.add('ui-button'));
-  if(!$('modal').open)$('modal').showModal();
+  if(!$('modal').open){
+    nodeOpener=focusedNodeAction();
+    $('modal').showModal();
+  }
   $('modal').scrollTop=0;
   const first=$('detail').querySelector('[autofocus]');
   (first||$('dismiss')).focus({preventScroll:true});
@@ -446,13 +464,12 @@ function navigate() {
   render();
   window.scrollTo(0,0);
 }
+$('refreshModels').onclick=scanAll;
 $('view').onclick=e=>{
-  if(e.target.closest('.scanAll'))return scanAll();
   const tr=e.target.closest('tr[data-section]');
   if(!tr)return;
   const item=snapshot[tr.dataset.section][Number(tr.dataset.index)];
   if(e.target.closest('.scanNode'))inventory(item,'scan');
-  else if(e.target.closest('.editNode'))editNode(item);
   else inspect(tr.dataset.section,item);
 };
 $('revision').onclick=()=>{
@@ -496,6 +513,8 @@ $('modal').onclose=()=>{
   if($('modal').open)return;
   planSequence++;
   $('detail').replaceChildren();
+  restoreNodeAction(nodeOpener);
+  nodeOpener=undefined;
 };
 $('modal').onclick=e=>{
   if(e.target!==$('modal') || $('dismiss').disabled || $('secret'))return;
