@@ -20,6 +20,10 @@ pub type Metrics = BTreeMap<String, (f64, usize)>;
 pub struct Summary {
     pub totals: Totals,
     pub metrics: Metrics,
+    // Preserve hour-of-day counts when merging hourly summaries into days.
+    // Previously compacted days have no known hours.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hours: BTreeMap<u8, usize>,
 }
 
 impl Summary {
@@ -77,6 +81,9 @@ impl Summary {
 
     pub fn merge(&mut self, source: &Self) {
         self.totals.merge(&source.totals);
+        for (&hour, &count) in &source.hours {
+            *self.hours.entry(hour).or_default() += count;
+        }
         for (field, (sum, count)) in &source.metrics {
             let m = self.metrics.entry(field.clone()).or_default();
             m.0 += sum;
@@ -193,6 +200,9 @@ fn tokens(value: &Value) -> Option<u64> {
 }
 
 impl Totals {
+    pub fn calls(&self) -> usize {
+        self.work.calls
+    }
     pub fn merge(&mut self, other: &Self) {
         self.requests += other.requests;
         self.errors += other.errors;

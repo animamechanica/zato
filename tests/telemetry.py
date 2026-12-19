@@ -87,6 +87,20 @@ if __name__ == "__main__":
         assert b.probes.count("/metrics") >= 2 and "/v1/status" not in b.probes
         assert c.probes.count("/metrics") == c.probes.count("/v1/status") == 1
         assert not any("/props" in s.probes or s.calls for s in servers)
+        query = dict(hours=24, group="node", filters={"tenant":"absent"})
+        view = call(admin, ADMIN + "/analytics", op, query)
+        assert not view["total"]["requests"] and not view["node_dropped"]
+        assert set(view["node_history"]) == {"a-01", "b-01"}
+        metrics = view["node_history"]["a-01"]["metrics"]
+        assert sum(p[2] for p in metrics["records"] if p) >= 2
+        assert all(p[0] == 4 and p[1] == 4 for p in metrics["records"] if p)
+        assert all(abs(p[0] - 1/3) < 1e-8 for p in metrics["error_ratio"] if p)
+        assert all(p is None for p in metrics["active"][:-2])
+        assert "prom.batch_capacity" in view["node_history"]["b-01"]["metrics"]
+        query["filters"] = {"node":"b-01"}
+        assert set(call(admin, ADMIN + "/analytics", op, query)["node_history"]) == {"b-01"}
+        for path in Path(temp).glob("control.db.history.db*"):
+            assert b"hidden-" not in path.read_bytes() and a.token.encode() not in path.read_bytes()
         key = issue(admin, op, providers=["c"])["secret"]
         call(data, ROUTE, key, chat())
     print("PASS automatic status and metrics, authorization, privacy, cached discovery and backoff")

@@ -1,5 +1,6 @@
 //! Bounded background aggregation and separately authorized logging.
 mod catalog;
+mod nodes;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ type Entry = (i64, Value);
 enum Message {
     Flush(SyncSender<()>),
     Request(Entry),
+    Node(nodes::Reading),
     Settings {
         revision: i64,
         local: bool,
@@ -48,6 +50,7 @@ pub struct History {
     path: Arc<Path>,
     queue: SyncSender<Message>,
     dropped: Arc<AtomicU64>,
+    node_dropped: Arc<AtomicU64>,
     settings: Arc<RwLock<Settings>>,
     exporter: Option<Exporter>,
     #[cfg(unix)]
@@ -84,6 +87,7 @@ impl History {
             exporter,
             settings: Arc::default(),
             dropped: Arc::default(),
+            node_dropped: Arc::default(),
             #[cfg(unix)]
             file: Arc::default(),
         };
@@ -93,6 +97,7 @@ impl History {
             if let Ok((revision, local, otel)) = storage::initialize(&mut db, target) {
                 let settings = history.settings.clone();
                 let dropped = history.dropped.clone();
+                let node_dropped = history.node_dropped.clone();
                 let exporter = history.exporter.clone();
                 *settings.write().unwrap() = Settings { revision, local };
                 if let Some(e) = &exporter {
@@ -100,7 +105,16 @@ impl History {
                 }
                 if thread::Builder::new()
                     .name("zato-history".into())
-                    .spawn(move || worker(db, rx, &settings, &dropped, exporter.as_ref()))
+                    .spawn(move || {
+                        worker(
+                            db,
+                            rx,
+                            &settings,
+                            &dropped,
+                            &node_dropped,
+                            exporter.as_ref(),
+                        )
+                    })
                     .is_err()
                 {
                     *history.settings.write().unwrap() = Settings::default();
@@ -271,6 +285,7 @@ fn worker(
     rx: Receiver<Message>,
     settings: &RwLock<Settings>,
     dropped: &AtomicU64,
+    node_dropped: &AtomicU64,
     exporter: Option<&Exporter>,
 ) {
     let mut hour = now() / HOUR;
@@ -295,19 +310,22 @@ fn worker(
             }
         }
         let clock = now();
-        let config = *settings.read().unwrap();
         let maintenance = clock / HOUR != hour;
-        if storage::write(&mut db, &batch, config.local, clock, maintenance).is_err() {
-            dropped.fetch_add(batch.len() as u64, Relaxed);
-        } else {
-            hour = clock / HOUR;
+        let node_only = matches!(change, Some(Message::Node(_)));
+        if !batch.is_empty() || maintenance || !node_only {
+            let config = *settings.read().unwrap();
+            if storage::write(&mut db, &batch, config.local, clock, maintenance).is_err() {
+                dropped.fetch_add(batch.len() as u64, Relaxed);
+            } else {
+                hour = clock / HOUR;
+            }
         }
         let losses = dropped.load(Relaxed);
         if clock - last > 60_000 || clock < last || losses != lost {
             first = clock;
             lost = losses;
         }
-        if (clock - last >= 20_000 || change.is_some() || first > last)
+        if (clock - last >= 20_000 || (change.is_some() && !node_only) || first > last)
             && db
                 .execute(
                     "INSERT OR REPLACE INTO uptime(first,last) VALUES(?1,?2)",
@@ -318,6 +336,11 @@ fn worker(
             last = clock;
         }
         batch.clear();
+        if let Some(Message::Node(row)) = &change
+            && nodes::write(&mut db, row).is_err()
+        {
+            node_dropped.fetch_add(1, Relaxed);
+        }
         if let Some(Message::Flush(reply)) = &change {
             let _ = reply.send(());
         }

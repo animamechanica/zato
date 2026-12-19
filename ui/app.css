@@ -350,3 +350,45 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
   pointer-events:none;overflow-wrap:anywhere;border-radius:var(--radius-sm);
   font:650 12px/1.45 var(--font-sans);font-variant-numeric:tabular-nums;
   background:var(--foreground);color:var(--surface-1);box-shadow:var(--shadow-1)}
+
+/* Metric history, weekly activity and comparison bars. */
+.ui-key,.ui-history .ui-chart-caption,.ui-heat .ui-chart-caption {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;
+  font:550 13px/1.5 var(--font-sans);color:var(--muted-foreground)}
+.ui-key b,.ui-ranking b {font:650 13px/1.5 var(--font-mono);color:var(--foreground)}
+.ui-key span::before {content:"";display:inline-block;width:10px;height:10px;
+  border:1px solid var(--foreground);background:var(--accent);margin-right:5px}
+.ui-key span:nth-child(2)::before {height:3px;vertical-align:middle;background:var(--foreground)}
+.ui-key span:last-child {margin-left:auto}
+.ui-key span:last-child::before {display:none}
+.ui-history svg {display:block;width:100%;height:100px;margin:6px 0;stroke:none}
+.ui-history path {stroke:var(--border-subtle);stroke-width:1;stroke-dasharray:3 3}
+.ui-history .zone {fill:transparent}
+.ui-history .mean {fill:var(--accent);stroke:var(--foreground);stroke-width:1;vector-effect:non-scaling-stroke}
+.ui-history .peak {fill:var(--foreground)}
+.ui-history g:is(:hover,:focus) .zone {fill:var(--surface-3);stroke:var(--focus-ring);stroke-width:1}
+.ui-history .ui-chart-caption {justify-content:space-between;font:12px var(--font-mono);min-height:32px}
+.ui-history .ui-chart-tip,.ui-heat .ui-chart-tip {top:auto;bottom:0;text-wrap:balance}
+.ui-hours {display:grid;grid-template-columns:24px repeat(24,minmax(0,1fr));gap:3px;
+  font:12px/1.5 var(--font-mono);color:var(--muted-foreground);align-items:center;text-align:center}
+.ui-hours button {width:100%;height:24px;border-radius:4px;min-width:0;border:1px solid var(--border-subtle)}
+.ui-hours button:is(:hover,:focus) {outline:2px solid var(--focus-ring);outline-offset:0}
+.ui-heat .level-0 {background:var(--surface-2)}
+.ui-heat .level-1 {background:var(--accent-muted)}
+.ui-heat .level-2 {background:var(--accent)}
+.ui-heat .level-3 {background:var(--chart-orange)}
+.ui-heat .level-4 {background:var(--chart-red)}
+.ui-heat .level-5 {background:var(--foreground)}
+.ui-heat .ui-chart-caption {gap:4px;min-height:32px;justify-content:end;margin-top:8px}
+.ui-heat i {height:12px;width:12px;border-radius:2px;border:1px solid var(--border-subtle)}
+.ui-ranking {display:grid;gap:14px}
+.ui-ranking>div {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  gap:4px 12px;font-weight:750;font-size:14px;overflow-wrap:anywhere}
+.ui-ranking progress.ui-cache {grid-column:1/-1;margin:0;height:10px}
+.ui-ranking small {grid-column:1/-1;font-weight:500;color:var(--muted-foreground)}
+@container(max-width:480px){
+  .ui-hours {gap:2px;font-size:10px}
+  .ui-hours button {height:28px;border-radius:2px}
+  .ui-key {gap:4px 12px;font-size:12px}
+  .ui-history .ui-chart-caption {min-height:44px;font-size:11px;gap:3px}
+}

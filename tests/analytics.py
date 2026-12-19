@@ -31,6 +31,7 @@ class Counters(App):
                          total_tokens=count + output)
             if cached is not None:
                 usage["prompt_tokens_details"] = dict(cached_tokens=cached)
+                usage["completion_tokens_per_second"] = 10 * output
                 usage["gufo"] = dict(cache_hit=bool(cached), queue_ms=output,
                                      private_metric=123, detail=REPLY)
             result["usage"] = usage
@@ -101,6 +102,13 @@ def reports(admin, op, ids, rows):
     assert report(hours=720)["comparison"] is not None
     assert full["dropped"] == 0 and not full["filters_truncated"]
     assert total["requests"] == 21 and total["errors"] == 1 and total["complete"] == 3
+    assert sum(count for _, count in full["heatmap"]["hours"]) == 21
+    assert full["heatmap"]["unplaced"] == 0
+    assert len(full["performance"]) == 1
+    model = full["performance"][0]
+    assert (model["operation"], model["model"], model["revision"], model["calls"]) == (
+        "llm.chat", MODEL, "test-r1", 20)
+    assert model["generation"] == [60, 2]
     assert total["attempts"] == total["model_calls"] == total["work_samples"] == 21
     assert total["generations"] == 20 and total["model_errors"] == 1
     assert (total["input"], total["output"]) == (200, 12)
@@ -151,6 +159,8 @@ def reports(admin, op, ids, rows):
     assert report(node="b-01")["total"]["errors"] == 1
     assert report(model=MODEL)["total"]["hit_rate"] == 0
     hit = report(tenant="alpha", key_id=ids[0], node="a-01", model=ALIAS)
+    assert sum(count for _, count in hit["heatmap"]["hours"]) == 1
+    assert hit["performance"][0]["calls"] == 1
     assert hit["total"]["requests"] == 1 and hit["total"]["hit_rate"] == 1
     assert report(key_id=ids[0], tenant="beta")["groups"] == []
     for hours in (1, 6, 24, 168, 720, 2160, 8760, 17520):
@@ -220,9 +230,18 @@ def test(root, a, b):
     with serve(root, db, env) as (admin, _):
         merged = call(admin, REPORT, op, dict(QUERY, hours=2160))
         assert merged["total"] == result["total"]
+        assert merged["heatmap"]["hours"] == [
+            [at - 35 * day, n] for at, n in result["heatmap"]["hours"]]
+        assert merged["performance"] == result["performance"]
         with sqlite3.connect(history) as sql:
             assert sql.execute("SELECT DISTINCT width FROM rollups").fetchall() == [(day,)]
             assert not sql.execute("SELECT 1 FROM requests").fetchone()
+            for rowid, raw in sql.execute("SELECT rowid, stats FROM rollups").fetchall():
+                stats = json.loads(raw)
+                del stats["hours"]
+                sql.execute("UPDATE rollups SET stats=? WHERE rowid=?", (json.dumps(stats), rowid))
+        old = call(admin, REPORT, op, dict(QUERY, hours=2160))
+        assert old["heatmap"] == {"hours": [], "unplaced": 21}
 
 
 def alias_change(root, a):
@@ -262,9 +281,17 @@ def alias_change(root, a):
         for field, names in [("resolved", {MODEL, new}), ("model_revision", {"test-r1", "test-r2"})]:
             result = report(field)
             assert {g["label"] for g in result["groups"]} == names
+            assert {(m["model"], m["revision"]) for m in result["performance"]} == {
+                (MODEL, "test-r1"), (new, "test-r2")}
             assert result["total"]["model_success"] == 1
             assert result["total"]["hit_rate"] == 0.2
             assert all(g["stats"]["model_calls"] == 1 for g in result["groups"])
+    with sqlite3.connect(root / "control.db.history.db") as sql:
+        sql.execute("UPDATE rollups SET at = at - ?", (35 * 86_400_000,))
+    with serve(root, db, env) as (admin, _):
+        merged = call(admin, REPORT, op, dict(QUERY, hours=2160, filters=dict(model=ALIAS)))
+        assert merged["performance"] == result["performance"]
+        assert sum(count for _, count in merged["heatmap"]["hours"]) == 2
 
 
 if __name__ == "__main__":

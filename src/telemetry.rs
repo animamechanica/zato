@@ -24,6 +24,36 @@ pub struct Sample {
 }
 
 impl Sample {
+    // Whitelist the two numeric maps. Do not copy recent request records,
+    // paths, server labels or credentials into the history database.
+    pub fn record(&self, history: &zato::history::History, scope: String) {
+        let mut points = BTreeMap::new();
+        for (group, prefix) in [("values", ""), ("series", "prom.")] {
+            if let Some(fields) = self.data[group].as_object() {
+                for (field, v) in fields {
+                    if let Some(value) = v.as_f64() {
+                        points.insert(format!("{prefix}{field}"), value);
+                    }
+                }
+            }
+        }
+        // Divide each observation by its actual capacity, not today's limit.
+        for (key, numerator, denominator) in [
+            ("load_ratio", "busy", "lanes"),
+            ("error_ratio", "errors", "completed"),
+        ] {
+            if let (Some(&n), Some(&total)) = (points.get(numerator), points.get(denominator))
+                && total > 0.0
+                && n <= total
+            {
+                points.insert(key.to_owned(), n / total);
+            }
+        }
+        if let Some(format) = self.data["format"].as_str() {
+            history.record_node(scope, format, points);
+        }
+    }
+
     pub fn view(&self) -> Option<Value> {
         let age = self.at.elapsed();
         if age > TTL {

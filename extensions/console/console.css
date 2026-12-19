@@ -597,3 +597,19 @@ th:has(.scanAll) {text-align:right;padding-bottom:8px}
   .workCounts span {white-space:normal}
   .workCounts strong {display:block}
 }
+
+/* Historical charts share the report period. Only node filters apply to gauges. */
+.nodeHistory {border-top:1px solid var(--border-subtle);padding-top:14px;margin-top:16px}
+.nodeHistory .detailAction,.analysis .detailAction {gap:10px;margin-bottom:12px}
+.nodeHistory select,.modelPick select {min-height:36px;font:700 14px var(--font-sans);padding-block:5px;text-overflow:ellipsis}
+.nodeHistory select {width:min(100%,290px)}
+.modelPick {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
+#analysisBody>p {font-size:13px;margin-bottom:14px}
+#analysisBody .metricDetails {margin-top:12px}
+@container(max-width:520px){
+  .analysis .detailAction,.nodeHistory .detailAction {align-items:stretch;flex-direction:column}
+  .nodeHistory select {width:100%}
+  #chartView {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  #chartView button {font-size:clamp(12px,4cqw,14px);padding-inline:1px;min-height:40px}
+  .modelPick {grid-template-columns:1fr}
+}

@@ -301,3 +301,56 @@ fn saturated_queue_accounts_for_every_request_after_flush() {
     assert!(saved > 0);
     assert_eq!(saved as u64 + history.dropped(), 2048);
 }
+
+#[test]
+fn node_gauges_keep_gaps_peaks_and_weighted_means_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.db");
+    let history = History::open(path.clone(), None);
+    let at = now() / DAY * DAY - 42 * DAY;
+    let scopes = [("demo".to_owned(), "scope".to_owned())];
+    {
+        let mut db = history.connect(true).unwrap();
+        // Uneven observation counts: the true mean is 4, not 6.
+        for (minute, readings) in [(0, vec![0.0, 0.0]), (61, vec![12.0])] {
+            for value in readings {
+                history.record_node("scope".into(), "demo", [("busy".to_owned(), value)].into());
+            }
+            assert!(history.flush(Duration::from_secs(2)));
+            db.execute(
+                "UPDATE node_history SET at=?1 WHERE at>=?2",
+                params![at + minute * MINUTE, at + DAY],
+            )
+            .unwrap();
+        }
+        history.record_node("other".into(), "demo", [("busy".to_owned(), 999.0)].into());
+        assert!(history.flush(Duration::from_secs(2)));
+        let v = history
+            .node_series(&scopes, at, at + 3 * HOUR, HOUR)
+            .unwrap();
+        assert_eq!(
+            v["demo"]["metrics"]["busy"],
+            json!([[0.0, 0.0, 2], [12.0, 12.0, 1], null])
+        );
+        storage::write(&mut db, &[], false, now(), true).unwrap();
+    }
+    drop(history);
+    let history = History::open(path, None);
+    let v = history.node_series(&scopes, at, at + 2 * DAY, DAY).unwrap();
+    assert_eq!(v["demo"]["metrics"]["busy"], json!([[4.0, 12.0, 3], null]));
+    assert_eq!(history.node_dropped(), 0);
+    let mut total = 0;
+    history
+        .visit(0, i64::MAX, |_, _, summary| {
+            total += summary.totals.requests
+        })
+        .unwrap();
+    assert_eq!(total, 0);
+    assert_eq!(raw_count(&history.connect(false).unwrap()), 0);
+    let mut db = history.connect(true).unwrap();
+    storage::write(&mut db, &[], false, at + 730 * DAY, true).unwrap();
+    assert_eq!(
+        history.node_series(&scopes, at, at + 2 * DAY, DAY).unwrap(),
+        json!({})
+    );
+}

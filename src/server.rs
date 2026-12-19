@@ -174,7 +174,7 @@ struct Live {
     groups: HashMap<String, usize>,
     owners: HashMap<String, usize>,
     probes: HashMap<String, Probe>,
-    telemetry: HashMap<String, telemetry::Sample>,
+    telemetry: HashMap<String, Arc<telemetry::Sample>>,
 }
 
 enum Scope {
@@ -267,12 +267,24 @@ impl Server {
         live.probes.get(id).cloned()
     }
 
+    // A replacement connection or node credential starts a distinct history.
+    // The operator-visible deployment ID alone is not a stable identity.
+    pub fn telemetry_scope(&self, id: &str) -> String {
+        let scope = &self.upstreams[id].credential_scope;
+        match self.activation.credentials.get(scope) {
+            Some(version) => format!("{scope}.{version}"),
+            None => scope.clone(),
+        }
+    }
+
     pub fn telemetry(&self, id: &str) -> Option<serde_json::Value> {
         let live = self.live.lock().unwrap();
         if self.revision != live.revision {
             return None;
         }
-        live.telemetry.get(id)?.view()
+        let sample = live.telemetry.get(id)?.clone();
+        drop(live);
+        sample.view()
     }
 
     pub fn ready(&self, id: &str) -> bool {
@@ -445,7 +457,12 @@ async fn monitor_telemetry(server: Weak<Server>, index: usize) {
             if live.revision != s.revision {
                 return;
             }
-            live.telemetry.insert(id.clone(), sample);
+            let sample = Arc::new(sample);
+            live.telemetry.insert(id.clone(), sample.clone());
+            drop(live);
+            if let Some(history) = &s.recent.history {
+                sample.record(history, s.telemetry_scope(id));
+            }
         }
         drop(s);
         tokio::time::sleep(Duration::from_secs(5)).await;

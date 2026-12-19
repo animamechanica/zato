@@ -79,21 +79,23 @@ function telemetryDetails(sample){
   return metricDetails(msg("Показатели сервиса")+' · '+sample.source,values,nodeMetrics)+
     (Object.keys(sample.series).length?metricDetails(msg("Счётчики и датчики"),sample.series):'');
 }
-function nodeSummary(node) {
-  const sample=node.telemetry,g=sample.values;
+function nodeSummary(node,history) {
+  const sample=node.telemetry||{values:{},format:history.format},g=sample.values;
   const title=({gufo:'Gufo',llama:'llama.cpp',prometheus:'Prometheus'})[sample.format];
   const name=(title?title+' · ':'')+nodeLabel(node.id);
   const ratio=g.cache_queries&&g.cache_hits<=g.cache_queries?g.cache_hits/g.cache_queries:null;
-  let note=msg("Весь узел, включая запросы вне ZATO. Период отчёта не применяется.");
+  let note=msg("Показатели всего узла, включая запросы вне ZATO.");
   const cards=[];
-  if(sample.format==='status'){
-    note=msg("Последние запросы, видимые ключу узла. Период отчёта не применяется.");
+  if(!node.telemetry){
+    note=msg("Нет свежего замера. История сохранена.");
+  }else if(sample.format==='status'){
+    note=msg("Последние запросы по ключу узла. История показывает, как менялась эта выборка.");
     cards.push(stat(msg("В работе"),number(g.active),msg("Сейчас")),
       stat(msg("Запросы"),number(g.records),msg("Завершено")+' · '+number(g.completed)),
       stat(msg("Ошибки HTTP"),number(g.errors),msg("Доля ошибок")+' · '+pct(g.completed?g.errors/g.completed:null)),
       stat(msg("Ответ · p95"),ms(g.p95_ms),msg("Медиана ·")+' '+ms(g.p50_ms)));
   }else if(sample.format==='prometheus'){
-    note=msg("Текущие показатели всего узла. Период отчёта не применяется.");
+    note=msg("Значения счётчиков и датчиков всего узла.");
   }else{
     if(g.busy!=null||g.lanes!=null||g.queued!=null)cards.push(stat(msg("Лейны"),number(g.busy)+' / '+number(g.lanes),msg("Занято · в очереди")+" "+number(g.queued)));
     if(ratio!=null||g.kv_ratio!=null)cards.push(stat(msg("Кеш префикса"),pct(ratio),msg("Активный KV ·")+" "+pct(g.kv_ratio)));
@@ -101,8 +103,10 @@ function nodeSummary(node) {
     if(g.ttft_ms!=null||g.queue_ms!=null)cards.push(stat(msg("Первый токен"),ms(g.ttft_ms),msg("Очередь ·")+" "+ms(g.queue_ms)));
   }
   return '<section class="sheet telemetry" data-node="'+esc(node.id)+'"><div class="detailAction"><h2>'+esc(name)+'</h2>'+
-    code(number(sample.age_secs)+" "+msg("с назад"))+'</div><p>'+note+'</p>'+
-    '<div class="stats">'+cards.join('')+'</div><div class="readings">'+telemetryDetails(sample)+'</div></section>';
+    code(node.telemetry?number(sample.age_secs)+" "+msg("с назад"):msg("Нет данных"))+'</div><p>'+note+'</p>'+
+    '<div class="stats">'+cards.join('')+'</div><div class="nodeHistory"><div class="detailAction"><h3></h3>'+
+    '<select class="ui-control" aria-label="'+esc(msg("Метрика на графике")+' · '+name)+'"></select></div><div class="nodePlot"></div></div>'+
+    '<div class="readings">'+(node.telemetry?telemetryDetails(sample):'')+'</div></section>';
 }
 const charts={
   model_calls:[msg("Вызовы модели"),number],attempts:[msg("Попытки"),number],
@@ -213,11 +217,132 @@ function metricTable(metrics) {
     "<table><thead><tr><th>"+msg("Показатель")+"</th><th>"+msg("Среднее")+"</th><th>"+msg("Замеры")+"</th></tr></thead><tbody>"+rows+'</tbody></table></details>':'';
 }
 
+const chartViews={heat:msg("Нагрузка"),models:msg("Модели"),latency:msg("Задержка")};
+function analysisPanel(){
+  const tabs=Object.entries(chartViews).map(([field,label])=>
+    '<button type="button" value="'+field+'" aria-pressed="'+(field==='heat')+'">'+label+'</button>').join('');
+  return '<section class="sheet analysis"><div class="detailAction"><h2></h2><vetka-segments id="chartView" aria-label="'+
+    msg("Вид графика")+'">'+tabs+'</vetka-segments></div>'+
+    '<div class="modelPick" hidden><select id="compareOp" class="ui-control" aria-label="'+msg("Операция")+'"></select>'+
+    '<select id="compareMetric" class="ui-control" aria-label="'+msg("Метрика на графике")+'"></select></div>'+
+    '<div id="analysisBody"></div></section>';
+}
+function heatView(data){
+  const cells=Array(168).fill(0);
+  const {hours,unplaced}=data.heatmap;
+  // Whole UTC buckets cannot be split across a fractional local offset.
+  const utc=hours.some(([at])=>new Date(at).getTimezoneOffset()%60!==0);
+  for(const [at,n] of hours){
+    const d=new Date(at);
+    const day=utc?d.getUTCDay():d.getDay();
+    cells[((day+6)%7)*24+(utc?d.getUTCHours():d.getHours())]+=n;
+  }
+  const zone=utc?'UTC':Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const note=unplaced?'<p class="warn">'+msg("Нет данных о часе запроса")+' · '+number(unplaced)+'</p>':'';
+  return '<p>'+msg("Сумма за выбранный период")+' · '+esc(zone)+'</p>'+note+
+    (hours.length?hourGrid(cells):'<p>'+msg("Нет замеров за период")+'</p>');
+}
+function latencyView(data){
+  const stages={
+    gateway_ms:msg("Обработка в ZATO, мс"),upstream_ms:msg("Ожидание узла с сетью, мс"),
+    'gufo.queue_ms':nodeMetrics.queue_ms,'gufo.prefill_ms':nodeMetrics.prefill_ms,'gufo.decode_ms':nodeMetrics.decode_ms,
+    ...Object.fromEntries(['api_queue_ms','normalize_ms','vad_ms','decode_ms','diarization_ms','embedding_ms']
+      .map(k=>['service.'+k,serviceMetrics[k]]))
+  };
+  const rows=[];
+  for(const [key,title] of Object.entries(stages)){
+    const [sum,n]=data.metrics[key]||[];
+    if(n)rows.push({title,value:sum/n,note:msg("Замеры")+' · '+number(n)});
+  }
+  if(!rows.length)return '<p>'+msg("Нет замеров за период")+'</p>';
+  return '<p>'+msg("Среднее по замерам каждого этапа. Время сервиса входит в ожидание узла.")+'</p>'+metricBars(rows,ms);
+}
+function setChoices(field,entries){
+  const html=options(entries);
+  if(field.lastMarkup===html)return;
+  const previous=field.value;
+  field.innerHTML=html;
+  field.lastMarkup=html;
+  if(entries.some(([key])=>key===previous))field.value=previous;
+}
+function performanceView(data){
+  if(!data.performance.length)return '<p>'+msg("Нет успешных вызовов модели за период.")+'</p>';
+  const op=$('compareOp'),metric=$('compareMetric');
+  const ops=[...new Set(data.performance.map(m=>m.operation))];
+  setChoices(op,ops.map(id=>[id,textOperations[id]?.[0]||id]));
+  const models=data.performance.filter(m=>m.operation===op.value);
+  const choices=[['p95_ms',charts.p95_ms[0]],['p50_ms',charts.p50_ms[0]]];
+  if(models.some(m=>m.generation?.[1]))choices.push(['generation',msg("Генерация, ток/с")]);
+  setChoices(metric,choices);
+  const speed=metric.value==='generation';
+  const rows=[];
+  for(const m of models){
+    const n=speed?m.generation?.[1]:m.calls;
+    const value=speed?m.generation?.[0]/n:m[metric.value];
+    if(!n||!Number.isFinite(value))continue;
+    const version=m.revision&&models.some(other=>other.model===m.model&&other.revision!==m.revision)?' · '+m.revision:'';
+    rows.push({title:m.model+version,value,note:msg(speed?'Замеры':'Вызовы')+' · '+number(n)});
+  }
+  rows.sort((a,b)=>speed?b.value-a.value:a.value-b.value);
+  const format=speed?n=>number(n)+' '+msg('ток/с'):elapsed;
+  const max=Math.max(...rows.map(r=>r.value),0)||1;
+  const more=rows.length>8?'<details class="metricDetails"><summary>'+msg("Ещё")+' · '+(rows.length-8)+
+    '</summary>'+metricBars(rows.slice(8),format,max)+'</details>':'';
+  return '<p>'+msg("Успешные вызовы одной операции. Учитывается фактическая модель.")+'</p>'+
+    (data.performance_truncated?'<p>'+msg("Показаны 200 самых частых сочетаний модели, версии и операции.")+'</p>':'')+
+    metricBars(rows.slice(0,8),format,max)+more;
+}
+function drawAnalysis(data,update){
+  const menu=$('chartView'),panel=menu.closest('section'),body=$('analysisBody');
+  const draw=()=>{
+    const field=menu.querySelector('[aria-pressed=true]').value;
+    panel.querySelector('h2').textContent={heat:msg("Запросы по часам"),models:msg("Скорость моделей"),latency:msg("Время по этапам")}[field];
+    panel.querySelector('.modelPick').hidden=field!=='models'||!data.performance.length;
+    const expanded=body.querySelector('details')?.open;
+    update(body,({heat:heatView,models:performanceView,latency:latencyView})[field](data));
+    if(expanded&&body.querySelector('details'))body.querySelector('details').open=true;
+  };
+  menu.onclickChart=draw;
+  $('compareOp').onchange=$('compareMetric').onchange=draw;
+  draw();
+}
+
+const serviceCharts={
+  load_ratio:msg("Загрузка лейнов"),busy:nodeMetrics.busy,queued:msg("Длина очереди"),
+  kv_ratio:msg("Использование KV-кеша"),active:msg("В работе"),error_ratio:msg("Доля ошибок в выборке"),
+  p95_ms:msg("Время ответа в выборке · p95"),p50_ms:msg("Время ответа в выборке · p50"),
+  records:msg("Записей в выборке"),errors:msg("Ошибки HTTP"),completed:msg("Завершено"),
+  decode_tps:nodeMetrics.decode_tps,prompt_tps:nodeMetrics.prompt_tps,queue_ms:nodeMetrics.queue_ms,
+  ttft_ms:nodeMetrics.ttft_ms,decode_ms:nodeMetrics.decode_ms,prefill_ms:nodeMetrics.prefill_ms
+};
+function nodeHistory(card,report,history,update){
+  const section=card.querySelector('.nodeHistory'),select=section.querySelector('select');
+  const metrics=history?.metrics||{};
+  const keys=[...new Set([...Object.keys(serviceCharts),...Object.keys(metrics)])].filter(k=>Object.hasOwn(metrics,k));
+  const title=k=>serviceCharts[k]||nodeMetrics[k]||k.replace(/^prom\./,'');
+  const period=periods.find(([h])=>Number(h)===statsQuery.hours)[1];
+  section.querySelector('h3').textContent=msg("История")+(language==='ru'?' '+period.toLowerCase():' · '+period);
+  select.hidden=!keys.length;
+  setChoices(select,keys.map(k=>[k,title(k)]));
+  select.onchange=()=>{
+    const key=select.value;
+    const format=key.endsWith('_ratio')?pct:key.endsWith('_ms')?ms:number;
+    const date=i=>stamp(report.start+i*report.step,report.step);
+    select.title=key?title(key):'';
+    const html=key?historyBars(metrics[key],title(key),format,date,format===pct):'<p>'+msg("Нет замеров за период")+'</p>';
+    update(section.querySelector('.nodePlot'),html);
+  };
+  select.onchange();
+}
+
 function filterBar(report) {
   const box=(label,id,items,selected)=>'<label>'+label+'<select id="'+id+'" class="ui-control">'+options(items,selected)+'</select></label>';
   const fields=Object.entries(dimensions).map(([field,title])=>{
       const selected=statsQuery.filters[field]||'';
       const ids=new Set(report.filters[field]||[]);
+      if(field==='node'){
+        for(const node of snapshot.nodes)if(node.telemetry||Object.hasOwn(report.node_history||{},node.id))ids.add(node.id);
+      }
       if(selected)ids.add(selected);
       const entries=Array.from(ids,id=>[id,labelFor(field,id)]);
       return box(title,'by-'+field,[['',msg("Все")],...entries],selected);
@@ -263,20 +388,13 @@ function drawReport(data) {
       plotPanel('cachePlot','<h3>'+charts.hit_rate[0]+'</h3>')+plotPanel('thirdPlot',chooser)+'</section>'+
       "<section class=\"sheet split\"><div class=\"detailAction\"><h2>"+msg("Сравнение")+"</h2>"+
       "<vetka-segments aria-label=\""+msg("Группировать по")+"\">"+tabs+'</vetka-segments></div>'+
-      '<div data-part="groups"></div></section><div data-part="metrics"></div><div data-part="nodes"></div>'+
+      '<div data-part="groups"></div></section>'+analysisPanel()+'<div data-part="metrics"></div><div data-part="nodes"></div>'+
       "<p class=\"help\">"+msg("Статистика хранится 2 года независимо от журнала. Прочерк означает, что замеров нет.")+"</p>";
     root.querySelector('vetka-segments').addEventListener('select-option',e=>{
       statsQuery.group=e.detail;
       renderAnalytics();
     });
-    root.onkeydown=e=>{
-      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
-      const bar=e.target.closest('g[data-info]');
-      if(!bar)return;
-      e.preventDefault();
-      const next=e.key==='ArrowRight'?bar.nextElementSibling:bar.previousElementSibling;
-      if(next?.matches('g[data-info]')){bar.tabIndex=-1;next.tabIndex=0;next.focus()}
-    };
+    $('chartView').addEventListener('select-option',()=> $('chartView').onclickChart());
     bindChartHints(root);
     root.onclick=e=>{
       const drill=e.target.closest('[data-label]');
@@ -290,14 +408,14 @@ function drawReport(data) {
   const update=(el,html)=>{
     if(el.lastMarkup===html)return;
     const bar=document.activeElement;
-    const index=el.contains(bar)&&bar.matches('g[data-info]')?[...el.querySelectorAll('g[data-info]')].indexOf(bar):-1;
+    const index=el.contains(bar)&&bar.matches('[data-info]')?[...el.querySelectorAll('[data-info]')].indexOf(bar):-1;
     el.innerHTML=html;
     el.lastMarkup=html;
     if(index>=0){
-      const bars=el.querySelectorAll('g[data-info]');
+      const bars=el.querySelectorAll('[data-info]');
       const current=bars[index]||bars[bars.length-1];
       if(current){
-        el.querySelector('g[tabindex="0"]').tabIndex=-1;
+        el.querySelector('[data-info][tabindex="0"]').tabIndex=-1;
         current.tabIndex=0;
         current.focus({preventScroll:true});
       }
@@ -305,7 +423,9 @@ function drawReport(data) {
   };
   const marks=data.events?.length?'<p class="help configurationKey">'+msg("Точки на графиках отмечают изменения конфигурации.")+
     (data.events_truncated?' '+msg("Показаны последние 200 изменений."):'')+'</p>':'';
-  update(part('warning'),warning+marks);
+  const unavailable=data.node_history===null?'<p class="warn">'+msg("История узлов временно недоступна.")+'</p>':'';
+  const missing=data.node_dropped?'<p class="warn">'+msg("Пропущено замеров узлов")+' · '+number(data.node_dropped)+'</p>':'';
+  update(part('warning'),warning+unavailable+missing+marks);
   update(part('summary'),summary);
   update(part('notes'),notes);
   update(part('insights'),insights(data));
@@ -330,16 +450,24 @@ function drawReport(data) {
   };
   choose.onchange();
   update(part('groups'),breakdown(data));
+  drawAnalysis(data,update);
   const expanded=$('extra')?.open;
   update(part('metrics'),metricTable(data.metrics));
   if($('extra'))$('extra').open=!!expanded;
-  const nodes=snapshot.nodes.filter(n=>n.telemetry&&(!statsQuery.filters.node||statsQuery.filters.node===n.id));
+  const history=data.node_history||{};
+  const nodes=snapshot.nodes.filter(n=>(n.telemetry||Object.hasOwn(history,n.id))&&(!statsQuery.filters.node||statsQuery.filters.node===n.id));
   const existing=new Map(Array.from(part('nodes').children,el=>[el.dataset.node,el]));
   for(const node of nodes){
     const old=existing.get(node.id);
     existing.delete(node.id);
-    const html=nodeSummary(node);
-    if(!old){part('nodes').insertAdjacentHTML('beforeend',html);continue}
+    const series=Object.hasOwn(history,node.id)?history[node.id]:null;
+    const html=nodeSummary(node,series);
+    if(!old){
+      part('nodes').insertAdjacentHTML('beforeend',html);
+      nodeHistory(part('nodes').lastElementChild,data,series,update);
+      continue;
+    }
+    nodeHistory(old,data,series,update);
     const template=document.createElement('template');
     template.innerHTML=html;
     const fresh=template.content.firstElementChild;

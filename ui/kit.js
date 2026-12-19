@@ -116,6 +116,14 @@ function plotHours(count){
 }
 bindChartHints($('sampleChart').closest('.ui-chart'));
 plotHours(12);
+$('sampleHistory').innerHTML=historyBars([[.1,.28,10],[.45,.76,12],null,[0,0,9],[.7,1,6],[.26,.34,12]],
+  msg("Загрузка лейнов"),n=>Math.round(n*100)+'%',i=>(9+i)+':00',true);
+$('sampleHours').innerHTML=hourGrid(Array.from({length:168},(_,i)=>
+  i%24<7||i%24>20?0:Math.floor((i%24-6)*(7-Math.floor(i/24))/3)));
+$('sampleRank').innerHTML=metricBars([{title:'Chat A',value:174,note:msg("Замеры")+' · 20'},
+  {title:'Chat B',value:322,note:msg("Замеры")+' · 15'}],n=>n+' '+msg("мс"));
+bindChartHints($('sampleHistory'));
+bindChartHints($('sampleHours'));
 const sampleIds=['chat/default','asr/local','embed/local','speaker/wespeaker'];
 $('sampleAliases').innerHTML=aliasChanges([
   {alias:'chat/default',previous:'local-chat-v1',model:'local-chat-v2'},

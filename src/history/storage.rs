@@ -54,9 +54,15 @@ fn fold(db: &Connection, from: i64, to: i64, cutoff: i64) -> Result<()> {
             let mut rows = query.query(params![from, cutoff])?;
             while let Some(row) = rows.next()? {
                 ids.push(row.get::<_, i64>(0)?);
-                let at = row.get::<_, i64>(1)? / to * to;
-                let stats: Summary = serde_json::from_str(&row.get::<_, String>(3)?)
+                let original = row.get::<_, i64>(1)?;
+                let at = original / to * to;
+                let mut stats: Summary = serde_json::from_str(&row.get::<_, String>(3)?)
                     .map_err(|_| Error::InvalidQuery)?;
+                if to == DAY {
+                    stats
+                        .hours
+                        .insert(((original / HOUR) % 24) as u8, stats.totals.requests);
+                }
                 batch.entry((at, row.get(2)?)).or_default().merge(&stats);
             }
         }
@@ -75,7 +81,8 @@ fn compact(db: &Connection, now: i64) -> Result<()> {
     let day = now / DAY;
     db.execute("DELETE FROM rollups WHERE at<?1", [(day - 729) * DAY])?;
     fold(db, MINUTE, HOUR, (now / HOUR - 24) * HOUR)?;
-    fold(db, HOUR, DAY, (day - 30) * DAY)
+    fold(db, HOUR, DAY, (day - 30) * DAY)?;
+    super::nodes::compact(db, now)
 }
 
 pub(super) fn initialize(db: &mut Connection, target: Option<&str>) -> Result<(i64, bool, bool)> {
@@ -123,6 +130,10 @@ pub(super) fn initialize(db: &mut Connection, target: Option<&str>) -> Result<(i
     tx.execute_batch("CREATE TABLE IF NOT EXISTS catalogs(node TEXT PRIMARY KEY,ids TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS catalog_events(node TEXT,at INTEGER,kind TEXT,model TEXT,previous TEXT);
         CREATE INDEX IF NOT EXISTS event_node ON catalog_events(node);
+        CREATE TABLE IF NOT EXISTS node_history(scope TEXT NOT NULL,at INTEGER NOT NULL,
+            width INTEGER NOT NULL,format TEXT NOT NULL,stats TEXT NOT NULL,
+            UNIQUE(scope,at,width,format));
+        CREATE INDEX IF NOT EXISTS node_history_width ON node_history(width,at);
         CREATE TABLE IF NOT EXISTS uptime(first INTEGER PRIMARY KEY,last INTEGER);")?;
     // Changing or removing a destination invalidates its previous consent.
     tx.execute(
@@ -221,8 +232,9 @@ pub(super) fn visit(
     end: i64,
     mut f: impl FnMut(i64, Labels, Summary),
 ) -> Result<()> {
-    let mut q =
-        db.prepare("SELECT at,labels,stats FROM rollups WHERE at>=?1 AND at<?2 ORDER BY at DESC")?;
+    let mut q = db.prepare(
+        "SELECT at,labels,stats,width FROM rollups WHERE at>=?1 AND at<?2 ORDER BY at DESC",
+    )?;
     let mut rows = q.query(params![start, end])?;
     while let Some(row) = rows.next()? {
         let mut values: Vec<String> =
@@ -233,9 +245,15 @@ pub(super) fn visit(
             values.resize_with(DIMENSIONS.len(), String::new);
         }
         let labels: Labels = values.try_into().map_err(|_| Error::InvalidQuery)?;
-        let summary =
+        let mut summary: Summary =
             serde_json::from_str(&row.get::<_, String>(2)?).map_err(|_| Error::InvalidQuery)?;
-        f(row.get(0)?, labels, summary);
+        let at: i64 = row.get(0)?;
+        if row.get::<_, i64>(3)? < DAY {
+            summary
+                .hours
+                .insert(((at / HOUR) % 24) as u8, summary.totals.requests);
+        }
+        f(at, labels, summary);
     }
     Ok(())
 }

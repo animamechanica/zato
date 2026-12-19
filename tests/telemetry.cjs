@@ -8,11 +8,18 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(6000);
+    let stale=false;
+    await page.route(admin+'/admin/v1/console',async route=>{
+      if(!stale)return route.continue();
+      const data=await (await route.fetch()).json();
+      delete data.nodes.find(n=>n.id==='a-01').telemetry;
+      await route.fulfill({json:data});
+    });
     // Keep service samples live. Supply a deterministic, sparse history with
     // both short and long event labels, including an observed duration of 0.
     await page.route(admin+'/admin/v1/analytics',async route=>{
       const data=await (await route.fetch()).json();
-      const metrics={'service.diarization_ms':[360,2],'gufo.queue_ms':[0,1],
+      const metrics={gateway_ms:[40.32,7],upstream_ms:[5678,7],'service.diarization_ms':[360,2],'gufo.queue_ms':[0,1],
         'gufo.completion_tokens_per_second':[117,2],'service.audio_seconds':[50,2]};
       const values={requests:7,errors:1,gateway_samples:7,gateway_p95_ms:6.816,metrics};
       Object.assign(data.total,values);
@@ -21,7 +28,13 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       data.events=[{at:data.end-5*data.step,action:'config.activate',revision:18},
         {at:data.end-3*data.step,action:'deployment.settings',revision:42,
           node:'long-node-name-'+'a'.repeat(48),max_inflight:9,timeout_secs:100}];
-      data.filters.node=['a-01','b-01','c-01'];
+      data.filters.node=['c-01']; // a and b have telemetry but no gateway traffic
+      data.heatmap={unplaced:2,hours:Array.from({length:24},(_,i)=>[data.end-(i+1)*3600000,1+i%9])};
+      data.performance=[
+        {model:'demo/chat',operation:'llm.chat',revision:'r1',p50_ms:120,p95_ms:414,calls:8,generation:[120,4]},
+        {model:'demo/chat',operation:'llm.chat',revision:'r2',p50_ms:80,p95_ms:290,calls:7,generation:[400,8]},
+        {model:'voice/'+'long-name-'.repeat(7),operation:'audio.diarize',revision:'audio',p50_ms:658,p95_ms:935,calls:3}
+      ];
       await route.fulfill({json:data});
     });
     const shot=async label=>{
@@ -43,6 +56,47 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.waitForSelector('.telemetry');
       await page.evaluate(()=>document.fonts.ready);
       assert.equal(await page.locator('.telemetry').count(),2);
+      assert.equal(await page.locator('#by-node option[value="b-01"]').count(),1);
+      const chart=page.locator('.telemetry[data-node="a-01"] .nodeHistory');
+      await chart.locator('select').selectOption('error_ratio');
+      assert.match(await chart.innerText(),/33[.,]33%/);
+      assert(await chart.locator('.mean').count()>0);
+      assert(await chart.locator('.mean').count()<3);
+      assert.equal(await page.locator('.ui-hours button').count(),168);
+      const cell=page.locator('.ui-hours button').first();
+      await cell.focus();
+      await page.keyboard.press('ArrowDown');
+      assert(await page.locator('.ui-hours button').nth(24).evaluate(e=>e===document.activeElement));
+      await page.keyboard.press('ArrowRight');
+      assert.match(await page.innerText('.ui-heat .ui-chart-tip'),/01:00/);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.innerText('.ui-heat .ui-chart-tip'),'');
+      for(const size of [1366,390,320]){
+        await page.setViewportSize({width:size,height:840});
+        const explore=page.locator('.analysis');
+        const capture=async name=>{
+          await explore.evaluate(el=>el.scrollIntoView({block:'center'}));
+          assert(await explore.evaluate(el=>el.scrollWidth<=el.clientWidth));
+          await shot(lang+'-'+name+'-'+size);
+        };
+        await page.click('#chartView [value=heat]');
+        await capture('heat');
+        await page.click('#chartView [value=models]');
+        await page.selectOption('#compareOp','llm.chat');
+        await page.selectOption('#compareMetric','generation');
+        assert.equal(await explore.locator('progress').count(),2);
+        assert.match(await explore.innerText(),/50 (ток|tok)/);
+        await capture('models');
+        await page.selectOption('#compareOp','audio.diarize');
+        assert.equal(await explore.locator('progress').count(),1);
+        assert.equal(await page.inputValue('#compareMetric'),'p95_ms');
+        await capture('long-model');
+        await page.click('#chartView [value=latency]');
+        assert.equal(await explore.locator('progress').count(),4);
+        assert.match(await explore.innerText(),/180 (мс|ms)/);
+        await capture('latency');
+      }
+      await page.setViewportSize({width:1366,height:840});
       assert.equal(await page.locator('.telemetry[data-node="a-01"] strong').nth(1).innerText(),'4');
       assert.match(await page.innerText('.telemetry[data-node="a-01"]'),/510/);
       assert.equal(await page.locator('.telemetry[data-node="c-01"]').count(),0);
@@ -52,6 +106,16 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.evaluate(async()=>await refresh());
       await page.waitForSelector('#report:not([aria-busy])');
       assert.equal(await metrics.locator('details[open]').count(),1);
+      assert.equal(await chart.locator('select').inputValue(),'error_ratio');
+      assert.equal(await page.locator('#chartView [aria-pressed=true]').getAttribute('value'),'latency');
+      stale=true;
+      await page.evaluate(async()=>await refresh());
+      await page.waitForSelector('#report:not([aria-busy])');
+      assert.equal(await page.locator('.telemetry[data-node="a-01"] .stat').count(),0);
+      assert.match(await chart.innerText(),/33[.,]33%/);
+      stale=false;
+      await page.evaluate(async()=>await refresh());
+      await page.waitForSelector('.telemetry[data-node="a-01"] .stat');
       const point=page.locator('#requestsPlot g[data-info*="#18"]');
       const tip=page.locator('#requestsPlot .ui-chart-tip');
       assert.equal(await point.locator('title').count(),0);
@@ -100,6 +164,6 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.waitForSelector('.telemetry');
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',engine,'RU/EN live telemetry, filtering, error and mean charts, stable hover, keyboard and touch');
+    console.log('PASS',engine,'RU/EN live and stale telemetry, history, heatmap, model and stage charts, filtering, stable hover, keyboard and touch');
   }finally{await browser.close()}
 })().catch(err=>{console.error(err.message.slice(0,550),err.stack.split('\n').filter(l=>l.includes('[eval]')).at(-1));process.exit(1)});

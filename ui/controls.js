@@ -133,5 +133,76 @@ function bindChartHints(root){
   root.addEventListener('pointerdown',e=>show(e.target));
   root.addEventListener('focusin',e=>{hovered=null;show(e.target)});
   root.addEventListener('focusout',()=>show(null));
-  root.addEventListener('keydown',e=>{if(e.key==='Escape')show(null)});
+  root.addEventListener('keydown',e=>{
+    if(e.key==='Escape')return show(null);
+    const point=e.target.closest('g[data-info],.ui-hours button[data-info]');
+    if(!point)return;
+    const grid=point.closest('.ui-hours');
+    const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:grid?-24:0,ArrowDown:grid?24:0}[e.key];
+    if(!delta)return;
+    e.preventDefault();
+    const points=[...point.closest('.ui-chart').querySelectorAll('[data-info]')];
+    const next=points[points.indexOf(point)+delta];
+    if(next){
+      point.tabIndex=-1;
+      next.tabIndex=0;
+      next.focus({preventScroll:true});
+    }
+  });
+}
+
+// Points are [mean, maximum, sample count] or null for a gap.
+function historyBars(points,label,format,date,ratio=false){
+  const samples=points.filter(Boolean);
+  if(!samples.length)return '<p>'+msg("Нет замеров за период")+'</p>';
+  const n=samples.reduce((sum,p)=>sum+p[2],0);
+  const mean=samples.reduce((sum,p)=>sum+p[0]*p[2],0)/n;
+  const peak=Math.max(...samples.map(p=>p[1]));
+  const low=Math.min(0,...samples.map(p=>p[0]));
+  const high=Math.max(ratio?1:0,peak);
+  const y=v=>86-82*(v-low)/(high-low||1);
+  const w=600/points.length;
+  const bars=points.map((p,i)=>{
+    const text=date(i)+' – '+date(i+1)+' · '+(p?
+      msg("Среднее")+' '+format(p[0])+' · '+msg("Пик")+' '+format(p[1])+' · '+msg("Замеры")+' '+p[2]:msg("Нет замеров"));
+    const x=(i+.12)*w;
+    return '<g tabindex="'+(i===points.length-1?0:-1)+'" data-info="'+esc(text)+'" aria-label="'+esc(text)+'">'+
+      '<rect class="zone" x="'+i*w+'" width="'+w+'" height="90"/>'+
+      (p?'<rect class="mean" x="'+x+'" y="'+Math.min(y(0),y(p[0]))+'" width="'+w*.76+'" height="'+
+        Math.max(1,Math.abs(y(p[0])-y(0)))+'"/><rect class="peak" x="'+x+'" y="'+(y(p[1])-1)+'" width="'+w*.76+'" height="2"/>':'')+'</g>';
+  });
+  return '<div class="ui-history ui-chart"><div class="ui-key"><span>'+msg("Среднее")+' <b>'+esc(format(mean))+
+    '</b></span><span>'+msg("Пик")+' <b>'+esc(format(peak))+'</b></span><span>'+msg("Замеры")+' '+n+'</span></div>'+
+    '<svg role="group" aria-label="'+esc(label)+'" viewBox="0 0 600 90" preserveAspectRatio="none">'+
+    '<path d="M0 4H600 M0 45H600 M0 86H600"/>'+bars.join('')+'</svg>'+
+    '<div class="ui-chart-caption"><span>'+esc(date(0))+'</span><span>'+esc(date(points.length))+
+    '</span><p class="ui-chart-tip" role="status"></p></div></div>';
+}
+
+// Monday first. Keep seven rows navigable with a single tab stop.
+function hourGrid(counts){
+  const max=Math.max(...counts);
+  const first=counts.indexOf(max);
+  const days=weekDays();
+  const labels=Array.from({length:24},(_,i)=>'<span>'+(i%3===0?i:'')+'</span>').join('');
+  const cells=counts.map((count,i)=>{
+    const hour=String(i%24).padStart(2,'0')+':00';
+    const day=days[Math.floor(i/24)];
+    const text=day+' · '+hour+' · '+(count?msg("Запросы")+' '+count:msg("Нет записей"));
+    const level=count?Math.ceil(5*Math.sqrt(count/max)):0;
+    return (i%24===0?'<span>'+esc(day)+'</span>':'')+'<button type="button" class="level-'+level+
+      '" tabindex="'+(i===first?0:-1)+'" data-info="'+esc(text)+'" aria-label="'+esc(text)+'"></button>';
+  });
+  return '<div class="ui-heat ui-chart"><div class="ui-hours" role="group" aria-label="'+msg("Запросы по часам")+
+    '"><span></span>'+labels+cells.join('')+'</div><div class="ui-chart-caption"><span>'+msg('Нет записей')+
+    '</span><i class="level-0"></i><i class="level-1"></i><i class="level-2"></i><i class="level-3"></i>'+
+    '<i class="level-4"></i><i class="level-5"></i><span>'+max+'</span>'+
+    '<p class="ui-chart-tip" role="status"></p></div></div>';
+}
+
+function metricBars(rows,format,max=Math.max(...rows.map(r=>r.value),0)||1){
+  return '<div class="ui-ranking">'+rows.map(({title,value,note})=>
+    '<div><span>'+esc(title)+'</span><b>'+esc(format(value))+'</b>'+
+    '<progress class="ui-cache" aria-label="'+esc(title)+'" max="'+max+'" value="'+value+'"></progress>'+
+    '<small>'+esc(note)+'</small></div>').join('')+'</div>';
 }

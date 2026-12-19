@@ -53,13 +53,33 @@ pub async fn report(State(s): State<Shared>, req: Request) -> Result<Json<Value>
             .as_millis() as i64;
         let node = q.filters.get("node").cloned();
         let mut report = aggregate(&history, q, now).map_err(|_| UNAVAILABLE)?;
+        // Service readings are not attributable to a client, model or key.
+        let registry = &s.bundle.registry;
+        let scopes = registry
+            .deployments
+            .iter()
+            .filter(|d| {
+                node.as_ref().is_none_or(|selected| selected == &d.id)
+                    && s.upstreams.get(&d.id).is_some_and(|up| {
+                        crate::telemetry::enabled(up, registry.provider(&d.provider))
+                    })
+            })
+            .map(|d| (d.id.clone(), s.telemetry_scope(&d.id)))
+            .collect::<Vec<_>>();
+        let (Some(start), Some(end), Some(step)) = (
+            report["start"].as_i64(),
+            report["end"].as_i64(),
+            report["step"].as_i64(),
+        ) else {
+            return Err(UNAVAILABLE);
+        };
+        report["node_history"] = history
+            .node_series(&scopes, start, end, step)
+            .unwrap_or(Value::Null);
+        report["node_dropped"] = json!(history.node_dropped());
         let mut events = s
             .store
-            .timeline(
-                report["start"].as_i64().ok_or(UNAVAILABLE)?,
-                report["end"].as_i64().ok_or(UNAVAILABLE)?,
-                node.as_deref(),
-            )
+            .timeline(start, end, node.as_deref())
             .map_err(|_| UNAVAILABLE)?;
         report["events_truncated"] = json!(events.len() > 200);
         events.truncate(200);
@@ -104,6 +124,8 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
     let mut later = Summary::default();
     let mut total = Summary::default();
     let mut buckets: Vec<_> = (0..columns).map(|_| Summary::default()).collect();
+    let mut hours = BTreeMap::<i64, usize>::new();
+    let mut models = BTreeMap::<(String, String, String), Summary>::new();
     let mut groups = BTreeMap::<String, Totals>::new();
     let mut options = BTreeMap::<&str, BTreeSet<String>>::new();
     let mut truncated = false;
@@ -138,6 +160,21 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         if at < start {
             return;
         }
+        // Keep real instants for browser-local weekday and DST conversion.
+        for (&hour, &count) in &summary.hours {
+            let time = at / 86_400_000 * 86_400_000 + hour as i64 * 3_600_000;
+            *hours.entry(time).or_default() += count;
+        }
+        // Rejects before dispatch have no measured model performance. Compare
+        // successful calls by actual destination, version and operation.
+        if labels[7] == "ok"
+            && !labels[5].is_empty()
+            && !labels[4].is_empty()
+            && summary.totals.calls() > 0
+        {
+            let id = (labels[4].clone(), labels[5].clone(), labels[6].clone());
+            models.entry(id).or_default().merge(&summary);
+        }
         let bucket = ((at - start) / step) as usize;
         buckets[bucket].merge(&summary);
         groups
@@ -165,6 +202,20 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         .take(200)
         .map(|(label, t)| json!({"label":label,"stats":t.result()}))
         .collect::<Vec<_>>();
+    let unplaced = total.totals.requests.saturating_sub(hours.values().sum());
+    let mut models = models.into_iter().collect::<Vec<_>>();
+    models.sort_by_key(|(_, m)| std::cmp::Reverse(m.totals.calls()));
+    let models_truncated = models.len() > 200;
+    let performance = models
+        .into_iter()
+        .take(200)
+        .map(|((operation, model, revision), summary)| {
+            let stats = summary.totals.result();
+            json!({"operation":operation,"model":model,"revision":revision,
+            "calls":stats["model_calls"],"p50_ms":stats["p50_ms"],"p95_ms":stats["p95_ms"],
+            "generation":summary.metrics.get("gufo.completion_tokens_per_second")})
+        })
+        .collect::<Vec<_>>();
     // Use the same sum and sample count as the detailed table, even when
     // older minutes have been compacted into hours or days.
     let series = buckets
@@ -179,6 +230,8 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         "start":start,"end":end,"step":step,"covered_ms":covered,"comparison":comparison,"dropped":history.dropped(),
         "total":total.totals.result(),"series":series,
         "filters":options,"filters_truncated":truncated,"groups":rows,"group_count":group_count,
-        "metrics":total.metrics
+        "metrics":total.metrics,
+        "heatmap":{"hours":hours.into_iter().collect::<Vec<_>>(),"unplaced":unplaced},
+        "performance":performance,"performance_truncated":models_truncated
     }))
 }
