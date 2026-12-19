@@ -76,13 +76,18 @@ def configure(registry):
 
 
 @contextmanager
-def router(root, stderr, **policy):
+def router(root, stderr, *, refused_port=None, **policy):
     env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32), ZATO_STDERR_LOGS="1")
     env.pop("ZATO_OTLP_LOGS_ENDPOINT", None)
+    env.pop("ZATO_OTLP_BEARER_FILE", None)
+    if refused_port:
+        env["ZATO_OTLP_LOGS_ENDPOINT"] = f"http://127.0.0.1:{refused_port}/v1/logs"
     env.pop("ZATO_ORIGINS", None)
     db = root / "state.db"
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
-    proc = subprocess.Popen([BIN, "serve", root, db, "0", "0"], env=env,
+    cores = env.pop("ZATO_BENCH_CPUS", None)
+    prefix = ["taskset", "-c", cores] if cores else []
+    proc = subprocess.Popen([*prefix, BIN, "serve", root, db, "0", "0"], env=env,
                             stdout=subprocess.PIPE, stderr=stderr)
     try:
         info = json.loads(proc.stdout.readline())
@@ -118,7 +123,8 @@ def client(url, key, stream, count, barrier):
             res = conn.getresponse()
             assert res.status == 200, (res.status, res.getheader("X-Request-ID"))
             if stream:
-                assert res.readline() + res.readline() == EVENT
+                first = res.readline() + res.readline()
+                assert first == EVENT, (len(first), first[:80], res.getheader("X-Request-ID"))
                 results.append(time.perf_counter_ns() - start)
                 assert res.read().strip() == b"data: [DONE]"
             else:
