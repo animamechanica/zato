@@ -43,10 +43,12 @@ const nodeMetrics={
   latency_ms:msg("Среднее время, мс"),queue_ms:msg("Очередь, мс"),prefill_ms:msg("Префилл, мс"),decode_ms:msg("Генерация, мс"),
   ttft_ms:msg("До первого токена, мс"),inter_token_ms:msg("Между токенами, мс"),requests:msg("Запросы"),
   preemptions:msg("Вытеснения"),device_lost:msg("Потери устройства"),max_tokens_seen:msg("Макс. токенов"),
-  age_secs:msg("Возраст замера, с")
+  age_secs:msg("Возраст замера, с"),active:msg("В работе"),records:msg("Записей в выборке"),
+  completed:msg("Завершено"),errors:msg("Ошибки HTTP"),timed:msg("Замеры"),
+  p50_ms:msg("Медиана, мс"),p95_ms:msg("Время ответа · p95")+' ('+msg('мс')+')'
 };
 function metricDetails(title,values,labels={}) {
-  const fields=Object.entries(values).map(([k,v])=>'<div><dt>'+esc(labels[k]||k)+'</dt><dd>'+
+  const fields=Object.entries(values).map(([k,v])=>'<div><dt>'+esc(Object.hasOwn(labels,k)?labels[k]:k)+'</dt><dd>'+
     (typeof v==='boolean'?(v?msg("Да"):msg("Нет")):number(v))+'</dd></div>');
   return '<details class="metricDetails"><summary>'+esc(title)+'</summary><dl>'+fields.join('')+'</dl></details>';
 }
@@ -59,7 +61,7 @@ function resetAnalytics() {
 resetAnalytics();
 function analyticsAction(section,item) {
   const field=section==='nodes'?'node':'key_id';
-  if(item.gufo)$('detail').insertAdjacentHTML('beforeend',metricDetails(msg("Весь узел Gufo"),item.gufo,nodeMetrics));
+  if(item.telemetry)$('detail').insertAdjacentHTML('beforeend',telemetryDetails(item.telemetry));
   const link=document.createElement('a');
   link.href='#analytics';
   link.className='secondary';
@@ -71,22 +73,42 @@ function stat(label,value,note,id='') {
   return '<div class="stat"><span class="metric-label">'+esc(label)+'</span><strong'+(id?' id="'+id+'"':'')+'>'+
     esc(value)+'</strong><p>'+esc(note)+'</p></div>';
 }
+function telemetryDetails(sample){
+  if(sample.format==='prometheus')return metricDetails(msg("Показатели сервиса")+' · '+sample.source,sample.series);
+  const values={...sample.values,age_secs:sample.age_secs};
+  return metricDetails(msg("Показатели сервиса")+' · '+sample.source,values,nodeMetrics)+
+    (Object.keys(sample.series).length?metricDetails(msg("Счётчики и датчики"),sample.series):'');
+}
 function nodeSummary(node) {
-  const g=node.gufo;
-  if(!g)return '';
+  const sample=node.telemetry,g=sample.values;
+  const title=({gufo:'Gufo',llama:'llama.cpp',prometheus:'Prometheus'})[sample.format];
+  const name=(title?title+' · ':'')+nodeLabel(node.id);
   const ratio=g.cache_queries&&g.cache_hits<=g.cache_queries?g.cache_hits/g.cache_queries:null;
-  return '<section class="sheet gufo" data-node="'+esc(node.id)+'"><div class="detailAction"><h2>Gufo · '+esc(nodeLabel(node.id))+'</h2>'+
-    code(number(g.age_secs)+" "+msg("с назад"))+"</div><p>"+msg("Весь узел, включая трафик вне ZATO. Кеш и средние значения — с запуска Gufo.")+"</p>"+
-    '<div class="stats">'+stat(msg("Лейны"),number(g.busy)+' / '+number(g.lanes),msg("Занято · в очереди")+" "+number(g.queued))+
-    stat(msg("Кеш префикса"),pct(ratio),msg("Активный KV ·")+" "+pct(g.kv_ratio))+
-    stat(msg("Скорость"),number(g.decode_tps)+" "+msg("ток/с"),msg("Префилл ·")+" "+number(g.prompt_tps)+" "+msg("ток/с"))+
-    stat(msg("Первый токен"),ms(g.ttft_ms),msg("Очередь ·")+" "+ms(g.queue_ms))+'</div>'+
-    metricDetails(msg("Все показатели Gufo"),g,nodeMetrics)+'</section>';
+  let note=msg("Весь узел, включая запросы вне ZATO. Период отчёта не применяется.");
+  const cards=[];
+  if(sample.format==='status'){
+    note=msg("Последние запросы, видимые ключу узла. Период отчёта не применяется.");
+    cards.push(stat(msg("В работе"),number(g.active),msg("Сейчас")),
+      stat(msg("Запросы"),number(g.records),msg("Завершено")+' · '+number(g.completed)),
+      stat(msg("Ошибки HTTP"),number(g.errors),msg("Доля ошибок")+' · '+pct(g.completed?g.errors/g.completed:null)),
+      stat(msg("Ответ · p95"),ms(g.p95_ms),msg("Медиана ·")+' '+ms(g.p50_ms)));
+  }else if(sample.format==='prometheus'){
+    note=msg("Текущие показатели всего узла. Период отчёта не применяется.");
+  }else{
+    if(g.busy!=null||g.lanes!=null||g.queued!=null)cards.push(stat(msg("Лейны"),number(g.busy)+' / '+number(g.lanes),msg("Занято · в очереди")+" "+number(g.queued)));
+    if(ratio!=null||g.kv_ratio!=null)cards.push(stat(msg("Кеш префикса"),pct(ratio),msg("Активный KV ·")+" "+pct(g.kv_ratio)));
+    if(g.decode_tps!=null||g.prompt_tps!=null)cards.push(stat(msg("Скорость"),number(g.decode_tps)+" "+msg("ток/с"),msg("Префилл ·")+" "+number(g.prompt_tps)+" "+msg("ток/с")));
+    if(g.ttft_ms!=null||g.queue_ms!=null)cards.push(stat(msg("Первый токен"),ms(g.ttft_ms),msg("Очередь ·")+" "+ms(g.queue_ms)));
+  }
+  return '<section class="sheet telemetry" data-node="'+esc(node.id)+'"><div class="detailAction"><h2>'+esc(name)+'</h2>'+
+    code(number(sample.age_secs)+" "+msg("с назад"))+'</div><p>'+note+'</p>'+
+    '<div class="stats">'+cards.join('')+'</div><div class="readings">'+telemetryDetails(sample)+'</div></section>';
 }
 const charts={
   model_calls:[msg("Вызовы модели"),number],attempts:[msg("Попытки"),number],
   generations:[msg("Генерации"),number],model_success:[msg("Успешность модели"),pct],
   requests:[msg("Запросы"),number],errors:[msg("Ошибки и обрывы"),number],
+  error_rate:[msg("Доля ошибок"),pct],
   hit_rate:[msg("Попадания в кеш"),pct],p95_ms:[msg("Время ответа · p95"),elapsed],
   p50_ms:[msg("Время ответа · p50"),elapsed],
   gateway_p95_ms:['ZATO · p95',ms],gateway_p50_ms:['ZATO · p50',ms],
@@ -96,6 +118,21 @@ const charts={
   ttft_ms:[msg("Первый токен SSE · p50"),ms],input:[msg("Входные токены"),number],
   output:[msg("Выходные токены"),number],cached:[msg("Токены из кеша"),number]
 };
+// Each additional chart uses the sum and count of that metric, not all requests.
+const averages={
+  'gufo.queue_ms':[msg("Очередь, мс"),ms],
+  'gufo.completion_tokens_per_second':[msg("Генерация, ток/с"),n=>number(n)+' '+msg('ток/с')],
+  'gufo.prompt_tokens_per_second':[msg("Префилл, ток/с"),n=>number(n)+' '+msg('ток/с')],
+  'service.audio_seconds':[serviceMetrics.audio_seconds,n=>number(n)+' '+msg('с')],
+  ...Object.fromEntries(Object.entries(serviceMetrics).filter(([id])=>id.endsWith('_ms'))
+    .map(([id,title])=>['service.'+id,[title,ms]]))
+};
+function chartChoices(data,selected){
+  const main=Object.entries(charts).map(([field,[title]])=>[field,title]);
+  const measured=Object.entries(averages).filter(([field])=>data.metrics[field]||field===selected)
+    .map(([field,[title]])=>[field,title]);
+  return options(main)+(measured.length?'<optgroup label="'+msg("Среднее за запрос")+'">'+options(measured)+'</optgroup>':'');
+}
 const stamp=(at,step)=>new Date(at).toLocaleString(uiLocale,step>=86400000?
   {day:'2-digit',month:'2-digit',year:'2-digit'}:step<24*3600000/30?
   {hour:'2-digit',minute:'2-digit'}:{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -114,39 +151,46 @@ function chart(report,field) {
     if(!events.has(i))events.set(i,[]);
     events.get(i).push(eventLabel(e));
   }
-  const [title,format]=charts[field];
+  const [title,format]=charts[field]||averages[field];
   const values=report.series.map((row,i)=>{
     if(!row.requests&&report.covered_ms[i]<report.step)return null;
     if(row.work_samples<row.requests&&['model_calls','attempts','generations','model_success'].includes(field))return null;
+    if(field==='error_rate')return row.requests?row.errors/row.requests:null;
+    if(averages[field]){
+      const [sum,count]=row.metrics?.[field]||[];
+      return count?sum/count:null;
+    }
     return field==='cached'&&!row.cache_samples?null:row[field];
   });
-  const max=['hit_rate','model_success'].includes(field)?1:Math.max(...values.filter(Number.isFinite),0)||1;
+  const max=format===pct?1:Math.max(...values.filter(Number.isFinite),0);
   const x=i=>stamp(report.start+i*report.step,report.step);
   const width=300/values.length;
   const bars=values.map((n,i)=>{
-    const y=n==null?0:Math.min(96,Math.max(2,96*n/max));
+    const y=n==null?0:Math.min(96,Math.max(2,96*n/(max||1)));
     const row=report.series[i];
-    const count=field==='model_success'?row.model_calls:field.startsWith('ttft')?row.ttft_samples:
+    const count=averages[field]?row.metrics?.[field]?.[1]:field==='model_success'?row.model_calls:field.startsWith('ttft')?row.ttft_samples:
       ['hit_rate','cached'].includes(field)?row.cache_samples:
       field.startsWith('gateway')?row.gateway_samples:field.startsWith('upstream')?row.upstream_samples:row.requests;
     const quality=report.covered_ms[i]===report.step?'':i===values.length-1?msg(" · текущий"):msg(" · неполные данные");
     const changes=events.get(i)||[];
     const note=changes.length?' · '+changes.slice(0,2).join(' · ')+(changes.length>2?' +'+(changes.length-2):''):'';
-    const text=x(i)+' – '+x(i+1)+' · '+(n==null?msg('Нет замеров'):format(n))+
-      (row.requests?' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests:'')+quality+note;
-    return '<g tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'"><title>'+esc(text)+'</title>'+
+    const value=n==null?msg('Нет замеров'):field==='requests'?title+' · '+format(n):format(n);
+    const text=x(i)+' – '+x(i+1)+' · '+value+
+      (field!=='requests'&&row.requests?' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests:'')+quality+note;
+    return '<g tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'">'+
       '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
       (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+
       (changes.length?'<circle class="marker" cx="'+(i+.5)*width+'" cy="5" r="3"/>':'')+'</g>';
   }).join('');
   const body='<svg role="group" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
     '<path d="M0 2H300 M0 50H300 M0 98H300"/>'+bars+'</svg>'+
-    '<div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
-    '<p role="status">'+(values.some(Number.isFinite)?msg("Интервал ·")+" "+interval(report.step):msg("Нет замеров за период"))+'</p>';
+    '<div class="ui-chart-caption"><div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
+    '<span class="interval">'+(values.some(Number.isFinite)?msg("Интервал ·")+" "+interval(report.step):msg("Нет замеров за период"))+'</span>'+
+    '<p class="ui-chart-tip" role="status"></p></div>';
   return {body,peak:values.some(Number.isFinite)?format(max):'—'};
 }
 function plotPanel(id,heading){
-  return '<div class="sheet plot"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
+  return '<div class="sheet plot ui-chart"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
     '<div class="plotBody" id="'+id+'"></div></div>';
 }
 function breakdown(data) {
@@ -213,9 +257,7 @@ function drawReport(data) {
   if(!$('chooseMetric')){
     const tabs=Object.entries(dimensions).map(([id,title])=>
       '<button type="button" value="'+id+'" data-group="'+id+'" aria-pressed="'+(statsQuery.group===id)+'">'+title+'</button>').join('');
-    const select=Object.entries(charts).map(([field,[title]])=>[field,title]);
-    const chooser='<select class="ui-control" id="chooseMetric" aria-label="'+msg("Метрика на графике")+'">'+
-      options(select,t.gateway_samples?'gateway_p95_ms':'p95_ms')+'</select>';
+    const chooser='<select class="ui-control" id="chooseMetric" aria-label="'+msg("Метрика на графике")+'"></select>';
     root.innerHTML='<div data-part="warning"></div><div data-part="summary"></div><details class="sheet insights"><summary>' + msg("Что изменилось и где задержка") + '</summary><div data-part="insights"></div><details><summary>' + msg("Как читать показатели") + '</summary><div data-part="notes"></div></details></details>'+
       '<section class="plots">'+plotPanel('requestsPlot','<h3>'+charts.requests[0]+'</h3>')+
       plotPanel('cachePlot','<h3>'+charts.hit_rate[0]+'</h3>')+plotPanel('thirdPlot',chooser)+'</section>'+
@@ -235,12 +277,7 @@ function drawReport(data) {
       const next=e.key==='ArrowRight'?bar.nextElementSibling:bar.previousElementSibling;
       if(next?.matches('g[data-info]')){bar.tabIndex=-1;next.tabIndex=0;next.focus()}
     };
-    const describeBar=e=>{
-      const bar=e.target.closest('g[data-info]');
-      if(bar)bar.closest('.plot').querySelector('p').textContent=bar.dataset.info;
-    };
-    root.addEventListener('focusin',describeBar);
-    root.onpointerover=root.onpointerdown=describeBar;
+    bindChartHints(root);
     root.onclick=e=>{
       const drill=e.target.closest('[data-label]');
       if(!drill||root.hasAttribute('aria-busy'))return;
@@ -279,13 +316,24 @@ function drawReport(data) {
   }
   drawPlot('requestsPlot','requests');
   drawPlot('cachePlot','hit_rate');
-  $('chooseMetric').onchange=()=>drawPlot('thirdPlot',$('chooseMetric').value);
-  $('chooseMetric').onchange();
+  const choose=$('chooseMetric');
+  const selected=choose.value||(t.gateway_samples?'gateway_p95_ms':'p95_ms');
+  const choices=chartChoices(data,selected);
+  if(choose.lastMarkup!==choices){
+    choose.innerHTML=choices;
+    choose.value=selected;
+    choose.lastMarkup=choices;
+  }
+  choose.onchange=()=>{
+    choose.title=choose.selectedOptions[0].textContent;
+    drawPlot('thirdPlot',choose.value);
+  };
+  choose.onchange();
   update(part('groups'),breakdown(data));
   const expanded=$('extra')?.open;
   update(part('metrics'),metricTable(data.metrics));
   if($('extra'))$('extra').open=!!expanded;
-  const nodes=snapshot.nodes.filter(n=>n.gufo&&(!statsQuery.filters.node||statsQuery.filters.node===n.id));
+  const nodes=snapshot.nodes.filter(n=>n.telemetry&&(!statsQuery.filters.node||statsQuery.filters.node===n.id));
   const existing=new Map(Array.from(part('nodes').children,el=>[el.dataset.node,el]));
   for(const node of nodes){
     const old=existing.get(node.id);
@@ -295,8 +343,16 @@ function drawReport(data) {
     const template=document.createElement('template');
     template.innerHTML=html;
     const fresh=template.content.firstElementChild;
-    for(const selector of ['.detailAction code','.stats','dl']){
+    for(const selector of ['h2','.detailAction code','p','.stats']){
       update(old.querySelector(selector),fresh.querySelector(selector).innerHTML);
+    }
+    const readings=old.querySelector('.readings'),incoming=fresh.querySelector('.readings');
+    if(readings.children.length!==incoming.children.length){
+      readings.replaceChildren(...incoming.children);
+    }else{
+      for(const [i,details] of [...readings.children].entries()){
+        for(const tag of ['summary','dl'])update(details.querySelector(tag),incoming.children[i].querySelector(tag).innerHTML);
+      }
     }
   }
   for(const el of existing.values())el.remove();

@@ -103,7 +103,7 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
     let mut earlier = Summary::default();
     let mut later = Summary::default();
     let mut total = Summary::default();
-    let mut buckets: Vec<_> = (0..columns).map(|_| Totals::default()).collect();
+    let mut buckets: Vec<_> = (0..columns).map(|_| Summary::default()).collect();
     let mut groups = BTreeMap::<String, Totals>::new();
     let mut options = BTreeMap::<&str, BTreeSet<String>>::new();
     let mut truncated = false;
@@ -139,7 +139,7 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
             return;
         }
         let bucket = ((at - start) / step) as usize;
-        buckets[bucket].merge(&summary.totals);
+        buckets[bucket].merge(&summary);
         groups
             .entry(labels[group].clone())
             .or_default()
@@ -165,9 +165,19 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         .take(200)
         .map(|(label, t)| json!({"label":label,"stats":t.result()}))
         .collect::<Vec<_>>();
+    // Use the same sum and sample count as the detailed table, even when
+    // older minutes have been compacted into hours or days.
+    let series = buckets
+        .into_iter()
+        .map(|bucket| {
+            let mut row = bucket.totals.result();
+            row["metrics"] = json!(bucket.metrics);
+            row
+        })
+        .collect::<Vec<_>>();
     Ok(json!({
         "start":start,"end":end,"step":step,"covered_ms":covered,"comparison":comparison,"dropped":history.dropped(),
-        "total":total.totals.result(),"series":buckets.into_iter().map(Totals::result).collect::<Vec<_>>(),
+        "total":total.totals.result(),"series":series,
         "filters":options,"filters_truncated":truncated,"groups":rows,"group_count":group_count,
         "metrics":total.metrics
     }))

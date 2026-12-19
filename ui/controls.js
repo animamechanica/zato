@@ -101,3 +101,37 @@ function modelSelection(fieldset){
   update();
   return update;
 }
+
+// A single, non-interactive readout for pointer, touch and keyboard use.
+// Delegation keeps it attached when a chart is redrawn in the background.
+function bindChartHints(root){
+  const show=target=>{
+    const point=target?.closest('.ui-chart [data-info]');
+    const tip=point?.closest('.ui-chart').querySelector('.ui-chart-tip');
+    for(const other of root.querySelectorAll('.ui-chart-tip:not(:empty)')){
+      if(other!==tip)other.textContent='';
+    }
+    if(tip&&tip.textContent!==point.dataset.info)tip.textContent=point.dataset.info;
+  };
+  // Moving focus may scroll the page under a stationary mouse. Only an
+  // actual pointer move over a bar should override keyboard selection.
+  let hovered=null;
+  root.addEventListener('pointermove',e=>{
+    if(e.pointerType==='touch')return;
+    const point=e.target.closest('.ui-chart [data-info]');
+    if(point!==hovered){
+      hovered=point;
+      show(point);
+    }
+  });
+  root.addEventListener('pointerout',e=>{
+    if(hovered&&!root.contains(e.relatedTarget)){
+      hovered=null;
+      show(null);
+    }
+  });
+  root.addEventListener('pointerdown',e=>show(e.target));
+  root.addEventListener('focusin',e=>{hovered=null;show(e.target)});
+  root.addEventListener('focusout',()=>show(null));
+  root.addEventListener('keydown',e=>{if(e.key==='Escape')show(null)});
+}

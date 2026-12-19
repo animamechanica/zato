@@ -1,0 +1,105 @@
+const assert=require('node:assert/strict');
+const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'utf-8'));
+
+(async()=>{
+  const browser=await require('playwright')[engine].launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1366,height:840},reducedMotion:'reduce',hasTouch:true});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(6000);
+    // Keep service samples live. Supply a deterministic, sparse history with
+    // both short and long event labels, including an observed duration of 0.
+    await page.route(admin+'/admin/v1/analytics',async route=>{
+      const data=await (await route.fetch()).json();
+      const metrics={'service.diarization_ms':[360,2],'gufo.queue_ms':[0,1],
+        'gufo.completion_tokens_per_second':[117,2],'service.audio_seconds':[50,2]};
+      const values={requests:7,errors:1,gateway_samples:7,gateway_p95_ms:6.816,metrics};
+      Object.assign(data.total,values);
+      data.metrics=metrics;
+      Object.assign(data.series.at(-5),values);
+      data.events=[{at:data.end-5*data.step,action:'config.activate',revision:18},
+        {at:data.end-3*data.step,action:'deployment.settings',revision:42,
+          node:'long-node-name-'+'a'.repeat(48),max_inflight:9,timeout_secs:100}];
+      data.filters.node=['a-01','b-01','c-01'];
+      await route.fulfill({json:data});
+    });
+    const shot=async label=>{
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(process.env.ZATO_SHOTS==='-')console.log('PNG',label,(await page.screenshot()).toString('base64'));
+    };
+    const geometry=()=>page.evaluate(()=>Array.from(document.querySelectorAll('.plot,.plot svg,.split'),el=>{
+      const {x,y,width,height}=el.getBoundingClientRect();
+      return [x,y+scrollY,width,height];
+    }));
+    await page.goto(admin+'/#analytics');
+    await page.fill('#token',op);
+    await page.press('#token','Enter');
+    for(const lang of ['ru','en']){
+      if(lang==='en'){
+        await Promise.all([page.waitForEvent('load'),page.click('#language')]);
+        await page.click('#theme');
+      }
+      await page.waitForSelector('.telemetry');
+      await page.evaluate(()=>document.fonts.ready);
+      assert.equal(await page.locator('.telemetry').count(),2);
+      assert.equal(await page.locator('.telemetry[data-node="a-01"] strong').nth(1).innerText(),'4');
+      assert.match(await page.innerText('.telemetry[data-node="a-01"]'),/510/);
+      assert.equal(await page.locator('.telemetry[data-node="c-01"]').count(),0);
+      const metrics=page.locator('.telemetry[data-node="b-01"]');
+      await metrics.locator('summary').press('Enter');
+      assert.match(await metrics.innerText(),/batch_capacity/);
+      await page.evaluate(async()=>await refresh());
+      await page.waitForSelector('#report:not([aria-busy])');
+      assert.equal(await metrics.locator('details[open]').count(),1);
+      const point=page.locator('#requestsPlot g[data-info*="#18"]');
+      const tip=page.locator('#requestsPlot .ui-chart-tip');
+      assert.equal(await point.locator('title').count(),0);
+      for(const width of [1366,1024,390,320]){
+        await page.setViewportSize({width,height:840});
+        await page.locator('#requestsPlot').evaluate(el=>el.scrollIntoView({block:'center'}));
+        await page.mouse.move(1,1);
+        await page.evaluate(async()=>{
+          await document.fonts.ready;
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        });
+        const initial=await geometry();
+        await point.hover();
+        await tip.waitFor();
+        assert.match(await tip.innerText(),/7.*#18/);
+        assert.deepEqual(await geometry(),initial);
+        await shot(lang+'-hover-'+width);
+        await page.locator('#requestsPlot g[data-info*="#42"]').hover();
+        assert.match(await tip.innerText(),/long-node-name/);
+        assert.deepEqual(await geometry(),initial);
+        await page.mouse.move(1,1);
+        await tip.waitFor({state:'hidden'});
+        await point.focus();
+        await page.keyboard.press('ArrowRight');
+        await tip.waitFor();
+        assert.deepEqual(await geometry(),initial);
+        await page.keyboard.press('Escape');
+        await tip.waitFor({state:'hidden'});
+        await point.tap();
+        await tip.waitFor();
+        assert.deepEqual(await geometry(),initial);
+        await page.locator('.telemetry').first().evaluate(el=>el.scrollIntoView({block:'center'}));
+        await shot(lang+'-window-'+width);
+      }
+      for(const [field,pattern] of [['error_rate',/14[.,]29%/],['service.diarization_ms',/180 (мс|ms)/],
+          ['gufo.queue_ms',/0 (мс|ms)/],['gufo.completion_tokens_per_second',/58[.,]5/],['service.audio_seconds',/25 (с|s)/]]){
+        await page.selectOption('#chooseMetric',field);
+        const label=await page.locator('#thirdPlot g[data-info*="#18"]').getAttribute('aria-label');
+        assert.match(label,pattern);
+        if(field==='service.diarization_ms')assert.match(label,/2 \/ 7/);
+      }
+      await page.selectOption('#by-node','c-01');
+      await page.waitForSelector('#report:not([aria-busy])');
+      assert.equal(await page.locator('.telemetry').count(),0);
+      await page.selectOption('#by-node','');
+      await page.waitForSelector('.telemetry');
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS',engine,'RU/EN live telemetry, filtering, error and mean charts, stable hover, keyboard and touch');
+  }finally{await browser.close()}
+})().catch(err=>{console.error(err.message.slice(0,550),err.stack.split('\n').filter(l=>l.includes('[eval]')).at(-1));process.exit(1)});

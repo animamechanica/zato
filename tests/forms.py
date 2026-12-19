@@ -120,6 +120,7 @@ def main():
     parser.add_argument("--remote", metavar="SSH_HOST")
     parser.add_argument("--first", action="store_true")
     parser.add_argument("--review", action="store_true")
+    parser.add_argument("--telemetry", action="store_true")
     parser.add_argument("--peers",action="store_true")
     parser.add_argument("--layout", action="store_true")
     parser.add_argument("--walk", action="store_true")
@@ -127,6 +128,11 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
+        if args.telemetry:
+            from telemetry import stack
+            with stack(root) as (data, admin, op, _):
+                run_browser(args, admin, data, op, None, Path(__file__).with_name("telemetry.cjs"))
+            return
         if args.first:
             from connect import Provider
             from quickstart import EXE, start
@@ -239,6 +245,9 @@ def main():
                     "key.issue", "tenant.pause", "tenant.resume", "key.revoke", "deployment.settings",
                     "deployment.settings", "config.activate", "key.issue", "key.revoke",
                     "key.issue", "key.revoke", "key.issue", "key.revoke"]
+            assert "telemetry" not in state["nodes"][1]
+            assert not set(b.probes).intersection({"/metrics", "/props", "/v1/status"})
+            assert state["nodes"][0]["telemetry"]["format"] == "gufo"
             assert "gufo" not in state["nodes"][1]
             assert state["nodes"][0]["gufo"]["lanes"] == 3
             assert len(a.calls) == 6 and len(b.calls) == 1

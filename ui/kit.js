@@ -103,17 +103,18 @@ $('sampleSearch').oninput=filterSamples;
 function plotHours(count){
   const values=[14,28,22,58,45,19,32,55,47,38,61,24];
   $('sampleChart').replaceChildren();
-  $('samplePoint').textContent=msg("Выберите столбец для просмотра числа запросов.");
+  $('samplePoint').textContent='';
   values.forEach((value,i)=>{
     if(i<values.length-count)return;
     const label=(8+i)+msg(":00 · запросов")+" "+value;
     const button=document.createElement('button');
     button.setAttribute('aria-label',label);
     button.style.setProperty('--height',value/64*100+'%');
-    button.onclick=button.onfocus=button.onpointerenter=()=>$('samplePoint').textContent=label;
+    button.dataset.info=label;
     $('sampleChart').append(button);
   });
 }
+bindChartHints($('sampleChart').closest('.ui-chart'));
 plotHours(12);
 const sampleIds=['chat/default','asr/local','embed/local','speaker/wespeaker'];
 $('sampleAliases').innerHTML=aliasChanges([

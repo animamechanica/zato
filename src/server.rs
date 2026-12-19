@@ -1,9 +1,10 @@
 //! The router captures one immutable revision per request. Old streams keep
 //! their permits through hot swaps, including permits for a shared GPU.
 use crate::{
-    admin, gufo,
+    admin,
     health::Probe,
     http::{self, Fault, INVALID, UNAVAILABLE},
+    telemetry,
     transport::{Origins, Upstream},
 };
 use axum::serve::ListenerExt;
@@ -173,7 +174,7 @@ struct Live {
     groups: HashMap<String, usize>,
     owners: HashMap<String, usize>,
     probes: HashMap<String, Probe>,
-    gufo: HashMap<String, gufo::Sample>,
+    telemetry: HashMap<String, telemetry::Sample>,
 }
 
 enum Scope {
@@ -266,12 +267,12 @@ impl Server {
         live.probes.get(id).cloned()
     }
 
-    pub fn gufo(&self, id: &str) -> Option<serde_json::Value> {
+    pub fn telemetry(&self, id: &str) -> Option<serde_json::Value> {
         let live = self.live.lock().unwrap();
         if self.revision != live.revision {
             return None;
         }
-        live.gufo.get(id)?.view()
+        live.telemetry.get(id)?.view()
     }
 
     pub fn ready(&self, id: &str) -> bool {
@@ -420,8 +421,8 @@ impl Server {
             if self.upstreams.contains_key(&d.id) {
                 tokio::spawn(monitor(Arc::downgrade(self), index));
                 let provider = self.bundle.registry.provider(&d.provider);
-                if gufo::enabled(&d.app, provider) {
-                    tokio::spawn(monitor_gufo(Arc::downgrade(self), index));
+                if telemetry::enabled(&self.upstreams[&d.id], provider) {
+                    tokio::spawn(monitor_telemetry(Arc::downgrade(self), index));
                 }
             }
         }
@@ -429,7 +430,8 @@ impl Server {
 }
 
 // Never delay readiness or change admission when telemetry is unavailable.
-async fn monitor_gufo(server: Weak<Server>, index: usize) {
+async fn monitor_telemetry(server: Weak<Server>, index: usize) {
+    let mut collector = telemetry::Collector::default();
     while let Some(s) = server.upgrade() {
         if s.live.lock().unwrap().revision != s.revision {
             return;
@@ -437,13 +439,13 @@ async fn monitor_gufo(server: Weak<Server>, index: usize) {
         let id = &s.bundle.registry.deployments[index].id;
         let at = crate::sharing::now();
         if s.sharing.next(id, at) == Some(at)
-            && let Some(sample) = gufo::collect(&s.upstreams[id]).await
+            && let Some(sample) = collector.collect(&s.upstreams[id]).await
         {
             let mut live = s.live.lock().unwrap();
             if live.revision != s.revision {
                 return;
             }
-            live.gufo.insert(id.clone(), sample);
+            live.telemetry.insert(id.clone(), sample);
         }
         drop(s);
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -744,10 +746,10 @@ impl Runtime {
                 live.revision = revision;
                 if let Some(id) = &rotated {
                     live.probes.remove(id);
-                    live.gufo.remove(id);
+                    live.telemetry.remove(id);
                 } else if !Arc::ptr_eq(&s.upstreams, &old.upstreams) {
                     live.probes.clear();
-                    live.gufo.clear();
+                    live.telemetry.clear();
                 }
                 *holder = s.clone();
             }

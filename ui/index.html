@@ -244,7 +244,7 @@
     <div class="stat"><span class="metric-label">Ключи</span><strong>12</strong></div>
     <div class="stat"><span class="metric-label">В работе</span><strong>3</strong></div>
   </section>
-  <section class="sheet kit-fields">
+  <section class="sheet kit-fields ui-chart">
     <div class="detailAction"><h3>Запросы</h3>
       <vetka-segments id="sampleRange" aria-label="Интервал">
         <button type="button" value="12" aria-pressed="true">12 часов</button>
@@ -252,7 +252,10 @@
       </vetka-segments>
     </div>
     <div id="sampleChart" class="ui-bars" role="group" aria-label="Запросы по часам"></div>
-    <output id="samplePoint">Выберите столбец для просмотра числа запросов.</output>
+    <div class="ui-chart-caption">
+      <span>Выберите столбец для просмотра числа запросов.</span>
+      <output id="samplePoint" class="ui-chart-tip"></output>
+    </div>
   </section>
   <div class="sheet kit-fields">
     <div class="detailAction"><h3>Модели</h3>

@@ -158,6 +158,10 @@ def reports(admin, op, ids, rows):
         columns = {168: 28, 8760: 73, 17520: 73}.get(hours, 30)
         assert period["end"] - period["start"] == hours * 3600000 == period["step"] * columns
         assert len(period["series"]) == columns
+        measured = [b["metrics"]["gufo.queue_ms"] for b in period["series"]
+                    if "gufo.queue_ms" in b["metrics"]]
+        assert [sum(t) for t in zip(*measured)] == [6, 2]
+        assert all(not b["metrics"] for b in period["series"] if not b["requests"])
         unit = 60_000 if hours <= 24 else 3600_000 if hours <= 720 else 86_400_000
         assert period["start"] % unit == period["step"] % unit == 0
         for field in ("requests", "errors", "cache_samples", "cache_input", "cached",

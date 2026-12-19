@@ -18,6 +18,7 @@ mod resources;
 mod server;
 mod sharing;
 mod stream;
+mod telemetry;
 mod text;
 mod transport;
 mod upload;

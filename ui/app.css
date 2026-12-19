@@ -339,3 +339,14 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
 
 .days {display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
 .days label {display:grid;min-height:44px;min-width:28px;gap:4px;justify-items:center;cursor:pointer}
+
+/* The readout covers the caption without resizing the chart or its neighbours. */
+.sheet.ui-chart {overflow:visible}
+.ui-chart:has(.ui-chart-tip:not(:empty)) {position:relative;z-index:2}
+.ui-chart-caption {position:relative}
+.ui-chart-caption:has(.ui-chart-tip:not(:empty))>:not(.ui-chart-tip) {visibility:hidden}
+.ui-chart-tip:empty {display:none}
+.ui-chart .ui-chart-tip {position:absolute;inset:0 0 auto;margin:0;padding:6px 9px;
+  pointer-events:none;overflow-wrap:anywhere;border-radius:var(--radius-sm);
+  font:650 12px/1.45 var(--font-sans);font-variant-numeric:tabular-nums;
+  background:var(--foreground);color:var(--surface-1);box-shadow:var(--shadow-1)}

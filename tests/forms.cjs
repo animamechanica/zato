@@ -577,7 +577,7 @@ async function run(page) {
   const point=page.locator('#requestsPlot g[tabindex="0"]');
   await point.focus();
   await page.keyboard.press('ArrowLeft');
-  assert.match(await page.innerText('#requestsPlot p'),/Замеры|Нет замеров/);
+  assert.match(await page.innerText('#requestsPlot p'),/Запросы|Нет замеров/);
   await page.evaluate(async()=>{
     document.getElementById('requestsPlot').lastMarkup='';
     await refresh();
@@ -655,11 +655,11 @@ async function run(page) {
   await shown('#report:not([aria-busy])');
   assert.equal(await page.inputValue('#by-key_id'),'');
   await shot('analytics');
-  await shown('.gufo');
-  assert.match(await page.innerText('.gufo'),/1 \/ 3/);
-  assert.match(await page.innerText('.gufo'),/85%/);
-  await page.click('.gufo summary');
-  await page.locator('.gufo').scrollIntoViewIfNeeded();
+  await shown('.telemetry');
+  assert.match(await page.innerText('.telemetry'),/1 \/ 3/);
+  assert.match(await page.innerText('.telemetry'),/85%/);
+  await page.click('.telemetry summary');
+  await page.locator('.telemetry').scrollIntoViewIfNeeded();
   await shot('gufo');
   await nav('nodes');
   await page.locator('tbody .more').first().click();

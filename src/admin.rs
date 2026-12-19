@@ -140,8 +140,13 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         let id = node["id"].as_str().unwrap();
         let probe = s.probe(id).unwrap_or_default();
         let discovery = s.discovery.summary(&s, id);
-        if let Some(metrics) = s.gufo(id) {
-            node["gufo"] = metrics;
+        if let Some(sample) = s.telemetry(id) {
+            // Keep the original API for clients reading normalized Gufo fields.
+            if sample["format"] == "gufo" {
+                node["gufo"] = sample["values"].clone();
+                node["gufo"]["age_secs"] = sample["age_secs"].clone();
+            }
+            node["telemetry"] = sample;
         }
         node["discovery"] = discovery;
         node["probe_age"] = json!(probe.age());
