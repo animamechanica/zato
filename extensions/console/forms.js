@@ -1229,7 +1229,9 @@ function probeSummary({offer,elapsed_ms,card}){
     '<p>'+esc(card.node)+' · '+esc((textOperations[offer.operation]||['Decisions'])[0])+'</p>'+
     '<small>'+msg("Время проверки")+' · '+ms(elapsed_ms)+'</small>'+
     '<details><summary>'+msg("Параметры запроса")+'</summary>'+
-    code(offer.upstream_model)+code(offer.profile)+'<p>'+esc([...offer.parameters,...offer.features].join(', '))+'</p>'+
+    '<p>'+msg('Модель')+' · '+code(offer.upstream_model)+'</p>'+
+    '<p>'+msg('Профиль')+' · '+code(offer.profile)+'</p>'+
+    '<p>'+esc([...offer.parameters,...offer.features].join(', '))+'</p>'+
     (offer.domains?.dimensions?'<small>'+msg('Размерность')+' · '+offer.domains.dimensions.min+'</small>':'')+'</details>'+
     (card.origin?code(card.origin)+'<small>'+esc(card.owner)+' · '+msg('Параллельность')+' '+card.slots+'</small>':'')+
     (card.window?'<small>'+esc(scheduleLabel(card.window))+'</small>':'')+'</div>';

@@ -50,6 +50,13 @@ gufo_request_queue_seconds_sum 0.1
     def do_POST(self):
         if self.path in ("/engine/chat","/v1/chat/completions"):
             return App.do_POST(self)
+        if self.path == "/v1/systemone":
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(404)
+            self.end_headers()
+            return
+        if self.path == "/v1/embeddings":
+            self.path = "/engine/embed"
         return super().do_POST()
 
 

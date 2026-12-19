@@ -344,8 +344,15 @@ async function run(page) {
   await page.locator('#inventoryRows [data-link]').first().click();
   await shown('#submit');
   await shot('catalog-check');
+  await page.selectOption('#linkOperation','decision.evaluate');
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/Конфигурация не изменилась/);
+  await page.selectOption('#linkOperation','llm.chat');
   await click('submit');
   await page.getByText('Проверка пройдена',{exact:true}).waitFor();
+  await page.locator('#edit details:has-text("Параметры запроса") summary').click();
+  assert.match(await page.innerText('#edit'),/Профиль · openai.chat/);
   await shot('catalog-approve');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1366,height:800});
