@@ -78,6 +78,8 @@ impl Store {
             let mut db = Connection::open(&tmp)?;
             db.execute_batch("PRAGMA trusted_schema=OFF;")?;
             copy(&source, &mut db)?;
+            // Restoring an old snapshot must never revive a signed-out browser.
+            db.execute_batch("DROP TABLE IF EXISTS console_sessions;")?;
             db.execute_batch("PRAGMA journal_mode=WAL;")?;
             let report = verify(&db)?;
             db.close().map_err(|(_, e)| e)?;

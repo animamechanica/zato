@@ -172,7 +172,7 @@ body.locked {display:block}
 .signin {display:flex;flex-direction:column;gap:10px;padding:42px clamp(32px,4vw,60px)}
 .signin h1 {font-size:34px}
 .signin>p:first-of-type {font-size:15px;max-width:40ch}
-.signin>label {margin-top:12px}
+.signin>label[for=token] {margin-top:12px}
 .signin .primary {margin-top:6px;min-height:46px;font-size:18px}
 .or {display:flex;align-items:center;gap:12px;font-size:14px;color:var(--muted-foreground);margin:3px 0}
 .or:before,.or:after {content:"";height:1px;flex:1;background:var(--border-subtle)}

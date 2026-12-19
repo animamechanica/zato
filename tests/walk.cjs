@@ -21,6 +21,9 @@ const lines=require('node:readline').createInterface({input:process.stdin});
         const value=rest.join(' ');
         if(action==='width')await page.setViewportSize({width:Number(arg),height:820});
         else if(action==='key')await page.keyboard.press(arg);
+        else if(action==='reload')await page.reload();
+        else if(action==='operator')await page.setInputFiles('#operatorFile',{
+          name:'operator.key',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({secret:fixture.op}))});
         else if(action==='fill')await page.fill(arg,value==='@origin'?fixture.origin:value);
         else if(action==='select')await page.selectOption(arg,value);
         else if(action==='text')await page.getByText(command.slice(5),{exact:true}).first().click();

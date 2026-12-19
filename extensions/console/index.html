@@ -126,11 +126,12 @@
           <button type="button" class="square" id="reveal" aria-label="Показать ключ"><svg><use href="#eye"/></svg></button>
         </div>
         <p class="feedback" id="loginError" role="alert" hidden></p>
+        <label class="switchRow"><span>Запомнить вход на 30 дней</span><input id="remember" type="checkbox" role="switch" autocomplete="off"></label>
         <button class="ui-button primary" type="submit">Войти<svg><use href="#arrow"/></svg></button>
         <div class="or">или</div>
         <input hidden type="file" id="operatorFile" accept=".key,.json">
         <button id="pickFile" class="ui-button secondary" type="button"><svg><use href="#file"/></svg>Выбрать файл ключа</button>
-        <p class="privacy"><svg><use href="#lock"/></svg>Вход сохранится до выхода или закрытия вкладки.</p>
+        <p class="privacy"><svg><use href="#lock"/></svg>Сохраняйте вход только на личном устройстве.</p>
       </div>
     </form>
     <section id="workspace" hidden>

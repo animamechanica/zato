@@ -1,6 +1,6 @@
 //! Private router. No route in this module is mounted on the data listener.
 use crate::{
-    http::{Fault, INVALID, bearer, policy_error, read_json, reply},
+    http::{Fault, INVALID, bearer, policy_error, read_json, reply, single},
     server::{Change, Runtime, Shared, digest_id},
 };
 use axum::{
@@ -35,6 +35,8 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         )
         .route("/admin/v1/console/inspect", post(inspect))
         .route("/admin/v1/console/packages", get(packages))
+        .route("/admin/v1/console/session", post(remember))
+        .route("/admin/v1/console/logout", post(forget))
         .route("/admin/v1/console", get(console))
         .route("/admin/v1/analytics", post(crate::analytics::report))
         .route("/admin/v1/logging", post(logging))
@@ -51,6 +53,18 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .with_state(s)
+}
+
+async fn remember(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, Fault> {
+    if single(&h, "x-zato-console")? != Some("1") {
+        return Err(INVALID);
+    }
+    Ok(Json(s.store.remember_operator(bearer(&h)?).await?))
+}
+
+async fn forget(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, Fault> {
+    s.store.forget_operator(bearer(&h)?).await?;
+    Ok(Json(json!({"ok":true})))
 }
 
 async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, Fault> {
@@ -406,7 +420,11 @@ async fn edit_node(
 
 async fn operator(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let checked = async {
-        s.store.check_operator(bearer(req.headers())?).await?;
+        let token = bearer(req.headers())?;
+        if token.starts_with("zs_") && single(req.headers(), "x-zato-console")? != Some("1") {
+            return Err(Fault(401, "invalid_key"));
+        }
+        s.store.check_operator(token).await?;
         if req.uri().query().is_some() {
             return Err(INVALID);
         }

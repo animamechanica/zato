@@ -48,15 +48,30 @@ const chatKeys = () => snapshot.keys.filter(k=>k.policy.operations.includes('llm
 const keyCount = () => snapshot.keys.length+(snapshot.more_keys?'+':'');
 const operatorSession='zato.operator';
 const operatorPattern=/^op_[a-f0-9]{32}\.[a-f0-9]{64}$/;
+const rememberedSession='zato.console.session';
+const sessionPattern=/^zs_[a-f0-9]{32}\.[a-f0-9]{64}$/;
+function remembered(){
+  try {
+    const saved=JSON.parse(localStorage.getItem(rememberedSession));
+    if(sessionPattern.test(saved?.session)&&Number.isSafeInteger(saved.expires_at)
+      &&saved.expires_at*1000>Date.now())return saved;
+    if(saved)localStorage.removeItem(rememberedSession);
+  }catch{} // Storage may be disabled.
+  return null;
+}
 function readSession() {
   try {
     const key=sessionStorage.getItem(operatorSession);
     if(operatorPattern.test(key))return key;
     if(key!==null)sessionStorage.removeItem(operatorSession);
   }catch{} // Storage may be disabled. Manual sign-in still works.
-  return '';
+  return remembered()?.session||'';
 }
 let snapshot, token=readSession(), refreshing=false, page='overview', generation=0, planSequence=0;
+window.addEventListener('storage',e=>{
+  if((e.key===rememberedSession||e.key===null)&&sessionPattern.test(token)&&remembered()?.session!==token)
+    showLogin('');
+});
 let query='', filter='', selectedModel='', selectedKey='', lastLimit;
 
 const utilities=document.querySelector('.utilities');
@@ -82,7 +97,8 @@ async function api(url, body, revision) {
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
     signal:AbortSignal.timeout(url===admin+"connect"?135000:url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
-  if(response.status===401 && token===sentToken)logout(token?msg("Ключ оператора недействителен."):'');
+  if(response.status===401 && token===sentToken)logout(sessionPattern.test(token)
+    ?msg("Сессия завершена. Войдите снова."):token?msg("Ключ оператора недействителен."):'');
   if(!response.ok){
     const failure=new Error(String(response.status));
     if(url===admin+'connect')failure.code=(await response.json().catch(()=>null))?.error?.code;
@@ -99,9 +115,40 @@ function notice(message='') {
   $('error').textContent=message;
   $('error').hidden=!message;
 }
-function logout(message='') {
+async function revokeSession(session){
+  try{
+    const response=await fetch(admin+'console/logout',{method:'POST',keepalive:true,
+      headers:{'X-Zato-Console':'1',Authorization:'Bearer '+session},
+      credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6000)});
+    return response.ok||response.status===401;
+  }catch{return false}
+}
+async function rememberLogin(){
+  const key=token;
+  if(!operatorPattern.test(key))return false;
+  let saved;
+  try{
+    saved=await api(admin+'console/session',{});
+    if(!sessionPattern.test(saved.session)||!Number.isSafeInteger(saved.expires_at))return false;
+    if(token!==key){revokeSession(saved.session);return false}
+    localStorage.setItem(rememberedSession,JSON.stringify({session:saved.session,expires_at:saved.expires_at}));
+  }catch{
+    if(sessionPattern.test(saved?.session))revokeSession(saved.session);
+    return false;
+  }
+  token=saved.session;
+  try{sessionStorage.removeItem(operatorSession)}catch{}
+  return true;
+}
+async function logout(message='') {
+  const current=token;
   try {sessionStorage.removeItem(operatorSession)}catch{}
+  if(sessionPattern.test(current)&&remembered()?.session===current){
+    try {localStorage.removeItem(rememberedSession)}catch{}
+  }
   showLogin(message);
+  if(!message&&sessionPattern.test(current)&&!await revokeSession(current)&&!token)
+    loginError(msg("Вход удалён в браузере. Шлюз не подтвердил выход."));
 }
 function showLogin(message) {
   token=''; snapshot=null; generation++;
@@ -116,6 +163,7 @@ function showLogin(message) {
   document.querySelector('.config').hidden=$('logout').hidden=$('workspace').hidden=true;
   $('login').hidden=false;
   $('token').value='';
+  $('remember').checked=false;
   connection(msg("Вход"));
   notice();
   $('toast').hidden=true;
@@ -133,7 +181,7 @@ async function refresh(force=false) {
   try {
     const next=await api(admin+'console');
     if(version!==generation) return;
-    if(!snapshot&&token&&!next.stand){
+    if(!snapshot&&operatorPattern.test(token)&&!next.stand){
       try {sessionStorage.setItem(operatorSession,token)}catch{}
     }
     const changed=!snapshot||JSON.stringify(next)!==JSON.stringify(snapshot);
@@ -398,8 +446,28 @@ $('view').onclick=e=>{
   else inspect(tr.dataset.section,item);
 };
 $('revision').onclick=()=>{
-  details(msg("Конфигурация"),[[msg("Ревизия"),'r'+snapshot.config.revision],['SHA-256',snapshot.config.digest]]);
-  if(!snapshot.stand)detailActions('config',snapshot.config);
+  const fields=[[msg("Ревизия"),'r'+snapshot.config.revision],['SHA-256',snapshot.config.digest]];
+  const saved=remembered();
+  if(saved?.session===token)fields.push([msg("Вход сохранён до"),new Date(saved.expires_at*1000).toLocaleString(uiLocale)]);
+  details(msg("Конфигурация"),fields);
+  if(snapshot.stand)return;
+  detailActions('config',snapshot.config);
+  if(!operatorPattern.test(token))return;
+  const button=document.createElement('button');
+  button.className='ui-button secondary';
+  button.id='rememberHere';
+  button.innerHTML=icon('lock')+msg("Запомнить вход на 30 дней");
+  button.onclick=async()=>{
+    button.disabled=true;
+    const ok=await rememberLogin();
+    if(!button.isConnected||!snapshot)return;
+    if(ok&&$('modal').open)$('revision').onclick();
+    else if(!ok){
+      button.disabled=false;
+      toast(msg("Не удалось сохранить вход. Он действует только в этой вкладке."));
+    }
+  };
+  $('detail').append(button);
 };
 $('refresh').onclick=()=>refresh(true);
 $('logout').onclick=()=>logout();

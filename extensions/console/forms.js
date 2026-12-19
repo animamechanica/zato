@@ -32,15 +32,21 @@ $('login').onsubmit=async e=>{
     $('token').focus();
     return;
   }
-  submit.disabled=$('pickFile').disabled=true;
+  submit.disabled=$('pickFile').disabled=$('remember').disabled=true;
   submit.setAttribute('aria-busy','true');
   loginError();
   token=key;
   $('token').value='';
   setVisibility(false);
-  await refresh(true);
-  submit.disabled=$('pickFile').disabled=false;
-  submit.removeAttribute('aria-busy');
+  try{
+    const failed=$('remember').checked&&!await rememberLogin();
+    if(!token)return;
+    await refresh(true);
+    if(failed&&snapshot)toast(msg("Не удалось сохранить вход. Он действует только в этой вкладке."));
+  }finally{
+    submit.disabled=$('pickFile').disabled=$('remember').disabled=false;
+    submit.removeAttribute('aria-busy');
+  }
 };
 async function readKey(file) {
   if(!file || $('login').hidden)return;

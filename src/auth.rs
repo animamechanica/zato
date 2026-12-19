@@ -396,6 +396,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         spaces::check(&tx, bundle)?;
         tx.execute_batch(include_str!("../migrations/002-jobs.sql"))?;
+        tx.execute_batch(include_str!("../migrations/003-console.sql"))?;
         let previous = tx
             .query_row(
                 "SELECT activation FROM active_config JOIN config_revisions
@@ -569,11 +570,26 @@ impl Store {
     }
 
     fn operator(&self, db: &Connection, token: &str) -> Result<String> {
-        let (id, mac): (String, Vec<u8>) = db.query_row(
-            "SELECT key_id,verifier FROM operator WHERE singleton=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let row = |r: &rusqlite::Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?));
+        let (id, mac) = if token.starts_with("zs_") {
+            let (session, _) = token.split_once('.').ok_or(Error::Denied)?;
+            // Rotation invalidates all sessions, including in an already running gateway.
+            db.query_row(
+                "SELECT o.key_id,s.verifier FROM operator o
+                 JOIN console_sessions s ON o.key_id=s.operator_id
+                 WHERE s.session_id=?1 AND s.expires_at>?2",
+                params![session, now()?],
+                row,
+            )
+            .optional()?
+            .ok_or(Error::Denied)?
+        } else {
+            db.query_row(
+                "SELECT key_id,verifier FROM operator WHERE singleton=1",
+                [],
+                row,
+            )?
+        };
         if !bool::from(mac.ct_eq(&self.mac(token))) {
             return Err(Error::Denied);
         }
@@ -583,6 +599,43 @@ impl Store {
     pub async fn check_operator(&self, token: String) -> Result<()> {
         self.run(false, move |db, s| s.operator(db, &token).map(|_| ()))
             .await
+    }
+
+    pub async fn remember_operator(&self, token: String) -> Result<Value> {
+        // A saved session cannot extend its own lifetime.
+        if !token.starts_with("op_") {
+            return Err(Error::Denied);
+        }
+        self.run(true, move |db, s| {
+            let operator = s.operator(db, &token)?;
+            let now = now()?;
+            let expires_at = now + 30 * 86400;
+            let (id, session) = mint("zs")?;
+            db.execute(
+                "DELETE FROM console_sessions WHERE expires_at<=?1 OR operator_id<>?2",
+                params![now, operator],
+            )?;
+            db.execute(
+                "INSERT INTO console_sessions(session_id,operator_id,verifier,expires_at)
+                 VALUES(?1,?2,?3,?4)",
+                params![id, operator, s.mac(&session), expires_at],
+            )?;
+            Ok(json!({"session":session,"expires_at":expires_at}))
+        })
+        .await
+    }
+
+    pub async fn forget_operator(&self, token: String) -> Result<()> {
+        self.run(true, move |db, s| {
+            s.operator(db, &token)?;
+            let (id, _) = token
+                .split_once('.')
+                .filter(|_| token.starts_with("zs_"))
+                .ok_or(Error::Invalid)?;
+            db.execute("DELETE FROM console_sessions WHERE session_id=?1", [id])?;
+            Ok(())
+        })
+        .await
     }
 
     /// Operator display only. Exclude verifiers and inactive grants in SQL.

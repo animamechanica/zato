@@ -629,6 +629,53 @@ async function run(page) {
   await storage(false);
   assert(!await page.locator('#workspace').isVisible());
   assert(!await page.inputValue('#token'));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.focus('#remember');
+  await page.keyboard.press('Space');
+  assert(await page.isChecked('#remember'));
+  await shot('signin-remember-390');
+  await page.setInputFiles('#operatorFile',{name:'operator.key',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({secret:op}))});
+  await shown('#workspace');
+  const saved=async()=>assert(await page.evaluate(key=>{
+    const stored=localStorage.getItem('zato.console.session');
+    return !sessionStorage.length&&localStorage.length===1&&!stored.includes(key)&&
+      JSON.parse(stored).session.startsWith('zs_');
+  },op),'expected only a saved session, without the operator key');
+  await saved();
+  await page.reload();
+  await shown('#workspace');
+  await saved();
+  const other=await page.context().newPage();
+  await other.goto(admin+'?lang=en');
+  await other.waitForSelector('#workspace');
+  await other.click('#revision');
+  await other.getByText('Signed in until').waitFor();
+  await other.keyboard.press('Escape');
+  await Promise.all([other.waitForResponse(r=>r.url().endsWith('/console/logout')&&r.ok()),
+    other.click('#logout')]);
+  await shown('#login');
+  await other.close();
+  await storage(false);
+  assert(!await page.isChecked('#remember'));
+  await page.fill('#token',op);
+  await page.press('#token','Enter');
+  await shown('#workspace');
+  await click('revision');
+  await click('rememberHere');
+  await page.getByText('Вход сохранён до').waitFor();
+  await saved();
+  await shot('remembered-390');
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>{
+    const name='zato.console.session', saved=JSON.parse(localStorage.getItem(name));
+    saved.session='zs_'+'0'.repeat(32)+'.'+'1'.repeat(64);
+    localStorage.setItem(name,JSON.stringify(saved));
+  });
+  await page.reload();
+  await shown('#loginError');
+  assert.match(await page.innerText('#loginError'),/Сессия завершена/);
+  await storage(false);
   assert.deepEqual(errors,[]);
   console.log('PASS /ui, fonts, sign-in, scope, logging, qualified models, analytics, download, Chat, Responses, embeddings, preview, revoke, drain, resume, stage, external consent, scoped audio key, 2 themes, 8 widths, session restore, logout, stale 401');
 }
@@ -636,7 +683,8 @@ async function run(page) {
 (async()=>{
   const browser=await playwright[engine].launch();
   try {
-    await run(await browser.newPage({viewport:{width:1366,height:800}}));
+    const context=await browser.newContext({viewport:{width:1366,height:800}});
+    await run(await context.newPage());
   } finally {await browser.close()}
 })().catch(err=>{
   console.error((err.stack||err.message).replace(/(?:op|zk)_[0-9a-f]{32}\.[0-9a-f]{64}/gi,'[redacted]'));
