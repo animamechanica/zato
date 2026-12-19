@@ -1,6 +1,11 @@
 'use strict';
 // Only translate interface copy. Never pass provider or operator data here.
 const english = {
+  "Время проверки": "Test duration",
+  "Сейчас занято на узле": "In use on this node now",
+  "Дольше всего занимает ожидание узла. Проверьте очередь, сеть и размер запроса.": "Waiting for the node dominates. Check its queue, network and input size.",
+  "Задержка выше в ZATO. Проверьте нагрузку шлюза.": "ZATO takes longer. Check the gateway load.",
+  "Показать ещё": "Show more",
   "Время наблюдения": "Time observed",
   "Пока нет данных за два завершённых периода.": "No observations for the two closed periods yet.",
   "Чтобы использовать модель, выдайте клиенту ключ с доступом к ней.": "Issue a client key with access to use this model.",

@@ -323,7 +323,7 @@ function issueKey(existing='') {
     '<p role="status" id="weekend" hidden></p>'+
     choices(msg("Модели"),'models',models.map(m=>[m.id,(m.offers.every(o=>o.external)?msg("Внешняя ·")+" ":'')+m.aliases.join(', ')]))+
     (operations.length>1?choices(msg("Операции"),'operations',operations.map(op=>
-      [op,models.filter(m=>m.offers.some(o=>o.operation===op)).map(m=>m.id).join(', ')])):'')+
+      [op,''])):'')+
     choices(msg("Провайдеры"),'providers',providers.map(p=>[p,(external.has(p)?msg("Внешний ·")+" ":'')+nodes(p).join(', ')]))+
     (external.size?'<label class="switchRow" id="externalRow" hidden><input type="checkbox" role="switch" id="externalAccess">'+
       "<span>"+msg("Внешняя обработка")+"<small>"+msg("Выбранные внешние провайдеры смогут получать содержимое запросов и IP клиента.")+"</small></span></label>":'')+
@@ -387,16 +387,45 @@ function issueKey(existing='') {
       field.checked=!!chat && field.value===({providers:chat.provider,operations:'llm.chat',
         models:models.find(m=>m.offers.includes(chat)).id})[field.name];
     }
-    $('edit').querySelector('[name=providers]')?.dispatchEvent(new Event('change'));
+    alignChoices();
   };
-  if(external.size){
-    const changed=()=>{
-      $('externalAccess').checked=false;
-      $('externalRow').hidden=!new FormData($('edit')).getAll('providers').some(p=>external.has(p));
-    };
-    $('edit').querySelectorAll('[name=providers]').forEach(field=>field.onchange=changed);
-    changed();
+  const editor=$('edit');
+  function consent(){
+    if(!external.size)return;
+    $('externalAccess').checked=false;
+    $('externalRow').hidden=!new FormData(editor).getAll('providers').some(p=>external.has(p));
   }
+  function alignChoices(event){
+    const chosen=new FormData(editor).getAll('models');
+    const groups=models.filter(m=>chosen.includes(m.id)).map(m=>m.offers);
+    // Keep explicit choices, otherwise suggest the only private match.
+    function filter(name,sets){
+      const fields=[...editor.querySelectorAll('[name='+name+']')];
+      const available=new Set(sets.flat());
+      const unique=new Set();
+      for(const set of sets){
+        if(fields.some(f=>f.checked&&set.includes(f.value)))continue;
+        const safe=name==='providers'?set.filter(p=>!external.has(p)):set;
+        if(safe.length===1)unique.add(safe[0]);
+      }
+      for(const field of fields){
+        const valid=available.has(field.value);
+        field.closest('label').hidden=!valid;
+        field.closest('fieldset').hidden=!available.size;
+        if(!valid)field.checked=false;
+        else if(unique.has(field.value))field.checked=true;
+      }
+    }
+    if(event?.target.name!=='operations')
+      filter('operations',groups.map(offers=>[...new Set(offers.map(o=>o.operation))]));
+    const active=operations.length>1?new FormData(editor).getAll('operations'):operations;
+    filter('providers',groups.flatMap(offers=>active.map(op=>
+      [...new Set(offers.filter(o=>o.operation===op).map(o=>o.provider))])));
+    consent();
+  }
+  editor.querySelectorAll('[name=models],[name=operations]').forEach(field=>field.onchange=alignChoices);
+  editor.querySelectorAll('[name=providers]').forEach(field=>field.onchange=consent);
+  alignChoices();
 }
 function savedKey(tenant,key,model,ops,providers) {
   show(msg("Ключ выдан"),"<p>"+msg("Сохраните ключ для")+" "+code(tenant)+msg(". После закрытия окна увидеть его снова нельзя.")+"</p>"+
@@ -505,7 +534,11 @@ async function editNode(item) {
       const draining=!$('nodeEnabled').checked;
       const values={name:$('nodeName').value.trim(),max_inflight:$('nodeLimit').valueAsNumber,
         timeout_secs:chat?$('nodeTimeout').valueAsNumber:item.timeout_secs,draining,reason};
-      if($('reserveFor')&&!item.fixed_reserve)values.reserve_for=$('reserveFor').value.trim();
+      if($('reserveFor')&&!item.fixed_reserve){
+        values.reserve_for=$('reserveFor').value.trim();
+        if(!/^[a-zA-Z0-9._-]*$/.test(values.reserve_for))
+          return feedback(msg("Латинские буквы, цифры, дефис, точка и подчёркивание."),$('reserveFor'));
+      }
       await api(url,values,revision);
       await complete(draining&&!wasOff?msg("Узел выведен из работы"):msg("Настройки узла сохранены"));
     });
@@ -774,7 +807,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
     $('prompt').placeholder=embed?msg("Введите текст для векторизации…"):msg("Введите сообщение для модели…");
     if(force){
       const ids=[...new Set(offers.map(o=>o.node))];
-      $('deployment').innerHTML=options([['',msg("Автоматически")],...ids.map(n=>[n,nodeLabel(n)])]);
+      $('deployment').innerHTML=options([['',msg("Авто")],...ids.map(n=>[n,nodeLabel(n)])]);
     }
     const available=offers.filter(o=>!$('deployment').value||o.node===$('deployment').value);
     const external=[...new Set(available.filter(o=>o.external).map(o=>o.provider))];
@@ -1001,6 +1034,15 @@ function inventory(node,initial='view'){
         msg("Без кнопки показаны модели, для которых ZATO пока не поддерживает тип запроса.")+'</p>':'')+
         (rows.length>6?"<input id=\"inventorySearch\" type=\"search\" class=\"ui-control\" aria-label=\""+msg("Поиск модели")+"\" placeholder=\""+msg("Найти модель")+"\">":'')+
         '<div class="formGroup" id="inventoryRows"></div><small id="inventoryCount"></small>';
+      const more=$('moreEvents');
+      if(more){
+        let count=6;
+        more.onclick=()=>{
+          more.previousElementSibling.insertAdjacentHTML('beforeend',eventRows(history.slice(count,count+6)));
+          count+=6;
+          if(count>=history.length)more.remove();
+        };
+      }
       if($('inventorySearch'))$('inventorySearch').oninput=e=>render(e.target.value.trim().toLowerCase());
       render();
     }catch(error){
@@ -1038,10 +1080,14 @@ function inventory(node,initial='view'){
 function changeHistory(events){
   if(events===null)return '<small>'+msg("История сверок недоступна")+'</small>';
   if(!events?.length)return '';
-  const labels={added:msg("Появилась"),removed:msg("Исчезла"),changed:msg('Новая ревизия')};
   return '<details class="inset"><summary>'+msg("История каталога")+' · '+events.length+
-    '</summary><div class="timeline">'+events.map(e=>'<div><small>'+esc(new Date(e.at).toLocaleString(uiLocale))+
-      ' · '+labels[e.kind]+'</small>'+code(e.model)+(e.previous?'<small>'+msg('Было ·')+' '+esc(e.previous)+'</small>':'')+'</div>').join('')+'</div></details>';
+    '</summary><div class="timeline">'+eventRows(events.slice(0,6))+'</div>'+
+    (events.length>6?'<button type="button" class="secondary" id="moreEvents">'+msg("Показать ещё")+'</button>':'')+'</details>';
+}
+function eventRows(events){
+  const labels={added:msg("Появилась"),removed:msg("Исчезла"),changed:msg('Новая ревизия')};
+  return events.map(e=>'<div><small>'+esc(new Date(e.at).toLocaleString(uiLocale))+
+    ' · '+labels[e.kind]+'</small>'+code(e.model)+(e.previous?'<small>'+msg('Было ·')+' '+esc(e.previous)+'</small>':'')+'</div>').join('');
 }
 function scheduleLabel(w){
   return w.days.map(i=>weekDays()[i]).join(', ')+' · '+w.start+':00–'+w.end+':00 UTC'+
@@ -1075,7 +1121,7 @@ function addServer(values={}){
       if(!/^https?:\/\/[^/?#@\s]+(?:\/v1)?\/?$/.test(origin))return feedback(msg("Укажите адрес без пароля и параметров, с /v1 или без него."),$('serverUrl'));
       const external=$('serverPolicy').value==='external';
       if(external&&!origin.startsWith('https://'))return feedback(msg("Для внешнего сервера нужен HTTPS."),$('serverUrl'));
-      if((external&&!key)||key.startsWith('op_'))return feedback(msg("Нужен ключ провайдера."),$('serverKey'));
+      if((external&&!key)||/^(op|zk)_/.test(key))return feedback(msg("Нужен ключ провайдера."),$('serverKey'));
       const card={node,origin,key,external,slots:$('slots').valueAsNumber,owner:$('serverOwner').value.trim()||node};
       if($('scheduled').checked){
         const days=[...document.querySelectorAll('.days input:checked')].map(el=>Number(el.value));
@@ -1180,7 +1226,8 @@ function chooseModel(card,models,revision,back){
 function probeSummary({offer,elapsed_ms,card}){
   return '<div class="inset">'+state(msg("Проверка пройдена"),'ok')+
     '<h3>'+esc(offer.model)+'</h3>'+
-    '<p>'+esc(card.node)+' · '+esc((textOperations[offer.operation]||['Decisions'])[0])+' · '+ms(elapsed_ms)+'</p>'+
+    '<p>'+esc(card.node)+' · '+esc((textOperations[offer.operation]||['Decisions'])[0])+'</p>'+
+    '<small>'+msg("Время проверки")+' · '+ms(elapsed_ms)+'</small>'+
     '<details><summary>'+msg("Параметры запроса")+'</summary>'+
     code(offer.upstream_model)+code(offer.profile)+'<p>'+esc([...offer.parameters,...offer.features].join(', '))+'</p>'+
     (offer.domains?.dimensions?'<small>'+msg('Размерность')+' · '+offer.domains.dimensions.min+'</small>':'')+'</details>'+

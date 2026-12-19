@@ -115,13 +115,13 @@ function chart(report,field) {
       field.startsWith('gateway')?row.gateway_samples:field.startsWith('upstream')?row.upstream_samples:row.requests;
     const quality=report.covered_ms[i]===report.step?'':i===values.length-1?msg(" · текущий"):msg(" · неполные данные");
     const text=x(i)+' – '+x(i+1)+' · '+(n==null?msg('Нет замеров'):format(n))+
-      ' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests+quality;
+      (row.requests?' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests:'')+quality;
     return '<g tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'"><title>'+esc(text)+'</title>'+
       '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
       (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+'</g>';
   }).join('');
   return '<div class="sheet plot"><div class="detailAction"><h3>'+title+'</h3><span>'+format(max)+'</span></div>'+
-    '<svg role="img" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
+    '<svg role="group" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
     '<path d="M0 2H300 M0 50H300 M0 98H300"/>'+bars+'</svg>'+
     '<div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
     '<p role="status">'+(values.some(Number.isFinite)?msg("Интервал ·")+" "+interval(report.step):msg("Нет замеров за период"))+'</p></div>';
@@ -200,10 +200,12 @@ function drawReport(data) {
       const next=e.key==='ArrowRight'?bar.nextElementSibling:bar.previousElementSibling;
       if(next?.matches('g[data-info]')){bar.tabIndex=-1;next.tabIndex=0;next.focus()}
     };
-    root.onfocusin=root.onpointerover=root.onpointerdown=e=>{
+    const describeBar=e=>{
       const bar=e.target.closest('g[data-info]');
       if(bar)bar.closest('.plot').querySelector('p').textContent=bar.dataset.info;
     };
+    root.addEventListener('focusin',describeBar);
+    root.onpointerover=root.onpointerdown=describeBar;
     root.onclick=e=>{
       const drill=e.target.closest('[data-label]');
       if(!drill||root.hasAttribute('aria-busy'))return;
@@ -214,8 +216,19 @@ function drawReport(data) {
   const part=name=>root.querySelector('[data-part="'+name+'"]');
   const update=(el,html)=>{
     if(el.lastMarkup===html)return;
+    const bar=document.activeElement;
+    const index=el.contains(bar)&&bar.matches('g[data-info]')?[...el.querySelectorAll('g[data-info]')].indexOf(bar):-1;
     el.innerHTML=html;
     el.lastMarkup=html;
+    if(index>=0){
+      const bars=el.querySelectorAll('g[data-info]');
+      const current=bars[index]||bars[bars.length-1];
+      if(current){
+        el.querySelector('g[tabindex="0"]').tabIndex=-1;
+        current.tabIndex=0;
+        current.focus({preventScroll:true});
+      }
+    }
   };
   update(part('warning'),warning);
   update(part('summary'),summary);
@@ -300,9 +313,16 @@ function insights(data){
     return sample?.[1]?sample[0]/sample[1]:null;
   };
   const queue=mean(data.metrics,'gufo.queue_ms')??mean(data.metrics,'service.api_queue_ms');
-  const details='<p>'+msg("Время наблюдения")+' · '+pct(coverage)+' · '+msg('Кеш')+' '+t.cache_samples+' / '+t.requests+
-    ' · TTFT '+t.ttft_samples+' / '+t.requests+'</p>'+
-    '<p>'+msg('Обработка в ZATO')+' · '+ms(t.gateway_p95_ms)+' · '+msg('Узел · p95')+' · '+ms(t.upstream_p95_ms)+'</p>'+
+  const selected=snapshot.nodes.find(n=>n.id===statsQuery.filters.node);
+  const load=selected?'<p>'+msg("Сейчас занято на узле")+' · '+selected.inflight+' / '+selected.max_inflight+'</p>':'';
+  const slower=Math.min(t.gateway_samples,t.upstream_samples)<100?'':t.upstream_p95_ms>=2*t.gateway_p95_ms&&t.upstream_p95_ms>=10?
+    msg("Дольше всего занимает ожидание узла. Проверьте очередь, сеть и размер запроса."):
+    t.gateway_p95_ms>=2*t.upstream_p95_ms&&t.gateway_p95_ms>=10?
+      msg("Задержка выше в ZATO. Проверьте нагрузку шлюза."):'';
+  const details=(slower?'<p><strong>'+slower+'</strong></p>':'')+load+
+    '<p>'+msg("Время наблюдения")+' · '+pct(coverage)+'</p>'+
+    (t.requests?'<p>'+msg('Замеры')+' · '+msg('Кеш')+' '+t.cache_samples+' / '+t.requests+
+      ' · TTFT '+t.ttft_samples+' / '+t.requests+'</p>':'')+
     (queue!=null?'<p>'+msg("Среднее в очереди")+' · '+ms(queue)+'</p>':'')+
     (t.ttft_samples?'<p>TTFT · p95 · '+ms(t.ttft_p95_ms)+'</p>':'');
   const labels=[

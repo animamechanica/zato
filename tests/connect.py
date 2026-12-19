@@ -68,6 +68,9 @@ def test(root, app, peer):
         call(admin,CONNECT,op,card,428)
         post(dict(card,origin=card["origin"]+"/other"),400)
         post(dict(card,node="a-01"),400)
+        post(dict(card,key="op_operator"),400)
+        post(dict(card,key="zk_client"),400)
+        post(dict(card,window=dict(days=[0],start=0,end=10,until=1)),400)
         post(dict(card,window=dict(days=[],start=0,end=10)),400)
         assert post(card)["models"][1]["profiles"]==["decision.evaluate"]
         post(dict(card,model="choice",operation="llm.chat"),400)

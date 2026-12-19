@@ -71,7 +71,7 @@ async function run(page){
   await click('action');
   await page.fill('#tenant','ui-media');
   await page.uncheck('[name=models][value="demo/chat@r1"]');
-  await page.uncheck('[name=operations][value="llm.chat"]');
+  assert(!await page.isChecked('[name=operations][value="llm.chat"]'));
   for(const name of ['image','music']){
     await page.check('[name=models][value="demo/'+name+'@r1"]');
     await page.check('[name=operations][value="'+name+'.generate"]');
@@ -290,6 +290,6 @@ async function run(page){
     await run(await browser.newPage({viewport:{width:1366,height:844}}));
   }finally{await browser.close()}
 })().catch(err=>{
-  console.error(err.message.replaceAll(op,'[operator]').replaceAll(key,'[data]'));
+  console.error((err.stack||err.message).replaceAll(op,'[operator]').replaceAll(key,'[data]'));
   process.exitCode=1;
 });

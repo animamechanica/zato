@@ -634,7 +634,9 @@ impl Runtime {
                         let group = &d.capacity_group;
                         if old.rules.reserve_for.contains_key(group)
                             || owner.len() > 128
-                            || owner.chars().any(char::is_control)
+                            || !owner
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
                         {
                             return Err(INVALID);
                         }

@@ -145,6 +145,7 @@ pub async fn connect(
             || !(1..=64).contains(&slots)
             || q.key.len() > 4096
             || q.key.starts_with("op_")
+            || q.key.starts_with("zk_")
             || q.external && q.key.is_empty()
             || q.window
                 .as_ref()

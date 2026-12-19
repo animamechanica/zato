@@ -296,6 +296,7 @@ impl Upstream {
             return Err(bad);
         }
         let portable = local
+            || tls && d.app.starts_with("linked-")
             || external
             || vpn.is_some()
             || ip.is_loopback() && pin.is_some_and(|p| p.ca_file.is_some());
@@ -569,12 +570,15 @@ impl Draft {
         let origin = d.base_url.clone();
         let url = Url::parse(&origin).map_err(|_| BAD_CARD)?;
         let host = url.host_str().ok_or(BAD_CARD)?;
-        if origin != url.origin().ascii_serialization()
+        let canonical = url.origin().ascii_serialization();
+        let port = url.port_or_known_default().ok_or(BAD_CARD)?;
+        if (origin != canonical && origin != format!("{canonical}:{port}"))
+            || !matches!(url.scheme(), "http" | "https")
             || Origins::load()?.0.iter().any(|p| p.deployment == d.id)
         {
             return Err(BAD_CARD);
         }
-        let ip = (host, url.port_or_known_default().ok_or(BAD_CARD)?)
+        let ip = (host, port)
             .to_socket_addrs()
             .map_err(|_| BAD_CARD)?
             .map(|s| s.ip())

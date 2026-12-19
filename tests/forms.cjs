@@ -415,11 +415,14 @@ async function run(page) {
   await page.uncheck('[name=providers][value=b]');
   assert(!await page.locator('#externalAccess').isChecked());
   await page.uncheck('[name=operations][value="llm.chat"]');
-  await page.check('[name=operations][value="audio.transcribe"]');
+  assert(!await page.locator('[name=operations][value="audio.transcribe"]').isVisible());
   await click('submit');
   await shown('#feedback');
   await page.uncheck('[name=models][value="demo/chat@r1"]');
   await page.check('[name=models][value="demo/stt@r1"]');
+  assert(await page.isChecked('[name=operations][value="audio.transcribe"]'));
+  assert(await page.isChecked('[name=providers][value=a]'));
+  assert(!await page.isChecked('[name=providers][value=b]'));
   await click('submit');
   await shown('#secret');
   await shown('#tryKey');
@@ -436,7 +439,7 @@ async function run(page) {
   await click('action');
   await page.fill('#tenant','text-client');
   await page.uncheck('[name=models][value="demo/chat@r1"]');
-  await page.uncheck('[name=operations][value="llm.chat"]');
+  assert(!await page.isChecked('[name=operations][value="llm.chat"]'));
   for(const name of ['respond','embed'])await page.check('[name=models][value="demo/'+name+'@r1"]');
   for(const name of ['llm.responses','text.embed'])await page.check('[name=operations][value="'+name+'"]');
   await click('submit');
@@ -517,6 +520,19 @@ async function run(page) {
   assert.match(await page.innerText('#upstreamTime'),/\d+ мс$/);
   assert.equal(await page.locator('#extra [title="gateway_ms"]').count(),1);
   assert.equal(await page.locator('#extra [title="upstream_ms"]').count(),1);
+  await page.locator('.insights > summary').click();
+  assert.match(await page.innerText('.insights'),/Время наблюдения/);
+  const point=page.locator('#requestsPlot g[tabindex="0"]');
+  await point.focus();
+  await page.keyboard.press('ArrowLeft');
+  assert.match(await page.innerText('#requestsPlot p'),/Замеры|Нет замеров/);
+  await page.evaluate(async()=>{
+    document.getElementById('requestsPlot').lastMarkup='';
+    await refresh();
+  });
+  await shown('#report:not([aria-busy])');
+  assert(await page.evaluate(()=>document.activeElement.matches('#requestsPlot g[tabindex="0"]')&&document.querySelector('.insights').open));
+  await page.locator('.insights > summary').click();
   await page.selectOption('#period','17520');
   await shown('#report:not([aria-busy])');
   assert.equal(await page.innerText('#requestCount'),'5');
@@ -616,6 +632,6 @@ async function run(page) {
     await run(await browser.newPage({viewport:{width:1366,height:800}}));
   } finally {await browser.close()}
 })().catch(err=>{
-  console.error(err.message.replace(/(?:op|zk)_[0-9a-f]{32}\.[0-9a-f]{64}/gi,'[redacted]'));
+  console.error((err.stack||err.message).replace(/(?:op|zk)_[0-9a-f]{32}\.[0-9a-f]{64}/gi,'[redacted]'));
   process.exitCode=1;
 });
