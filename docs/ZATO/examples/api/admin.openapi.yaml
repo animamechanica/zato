@@ -102,6 +102,117 @@ paths:
                   pattern: ^[a-f0-9]{64}$
               required:
               - digest
+  /admin/v1/connect:
+    post:
+      operationId: connectModel
+      description: |
+        Supply origin for a new node. Without model returns available IDs
+        and candidate operations. With model and operation runs synthetic
+        probes and stages an immutable draft. No activation or key grants.
+        Inspect the digest and approve separately. Key is never echoed.
+      parameters:
+      - &revision
+        name: If-Match
+        in: header
+        required: true
+        schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [node]
+              properties:
+                node: {type: string}
+                origin: {type: string, format: uri}
+                owner: {type: string, maxLength: 128}
+                key: {type: string, writeOnly: true, maxLength: 4096}
+                external: {type: boolean, default: false}
+                slots: {type: integer, minimum: 1, maximum: 64}
+                window: {$ref: '#/components/schemas/Window'}
+                model: {type: string}
+                operation:
+                  enum: [llm.chat, text.embed, decision.evaluate]
+                public: {type: string, maxLength: 256}
+                stream: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Candidates or verified draft
+          content:
+            application/json:
+              schema:
+                type: object
+                oneOf:
+                - required: [models]
+                - required: [offer, digest, elapsed_ms]
+                properties:
+                  models:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, profiles]
+                      properties:
+                        id: {type: string}
+                        profiles: {type: array, items: {type: string}}
+                  offer: {type: object}
+                  digest: {type: string, pattern: '^[a-f0-9]{64}$'}
+                  elapsed_ms: {type: integer, minimum: 0}
+        default:
+          description: Check status, revision and provider access
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /admin/v1/discovery:
+    post:
+      operationId: providerCatalog
+      description: |
+        View the last scan or scan the provider. A complete scan updates
+        availability and records ID changes. Prepare checks a candidate
+        revision. Mode updates require the active configuration revision.
+      parameters:
+      - *revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node, action]
+              properties:
+                node: {type: string}
+                action: {enum: [view, scan, mode, prepare]}
+                mode: {enum: [manual, notify, auto]}
+                id: {type: string}
+                vectors: {type: boolean}
+                external: {type: boolean}
+      responses:
+        '200':
+          description: Inventory with history, updated revision or digest
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  summary: {type: object}
+                  rows: {type: array, items: {type: object}}
+                  history:
+                    type: [array, 'null']
+                    items:
+                      type: object
+                      properties:
+                        kind: {enum: [added, changed, removed]}
+                        model: {type: string}
+                        previous: {type: [string, 'null']}
+                        at: {type: integer, description: Unix milliseconds}
+                  revision: {type: integer}
+                  digest: {type: string}
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /admin/v1/config/activate:
     post:
       operationId: activateConfig
@@ -476,7 +587,7 @@ paths:
       description: |
         Replace the runtime settings and drain state in one audited revision.
         Use the quoted configuration revision from the same snapshot. Changes
-        survive restart and reset on package activation. The certified origin,
+        survive restart and compatible activations. The certified origin,
         credentials, model bindings and package digest stay unchanged.
       parameters:
       - name: If-Match
@@ -906,6 +1017,13 @@ components:
           minimum: 0
           description: Median time to first streamed token in milliseconds.
         ttft_samples: {type: integer, minimum: 0}
+        ttft_p95_ms: {type: [integer, 'null'], minimum: 0}
+        gateway_p50_ms: {type: [number, 'null'], minimum: 0}
+        gateway_p95_ms: {type: [number, 'null'], minimum: 0}
+        gateway_samples: {type: integer, minimum: 0}
+        upstream_p50_ms: {type: [number, 'null'], minimum: 0}
+        upstream_p95_ms: {type: [number, 'null'], minimum: 0}
+        upstream_samples: {type: integer, minimum: 0}
     AnalyticsReport:
       type: object
       additionalProperties: false
@@ -931,6 +1049,25 @@ components:
           description: |
             History writes lost since gateway startup, including queue
             overflow and storage errors. Independent of window and filters.
+        covered_ms:
+          type: array
+          description: Observed milliseconds per series interval
+          items: {type: integer, minimum: 0}
+        comparison:
+          type: [object, 'null']
+          description: Two closed windows for periods through 720 hours
+          properties:
+            from: {type: integer}
+            until: {type: integer}
+            current: {$ref: '#/components/schemas/AnalyticsTotals'}
+            previous: {$ref: '#/components/schemas/AnalyticsTotals'}
+            current_metrics: {type: object}
+            previous_metrics: {type: object}
+            covered_ms:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items: {type: integer, minimum: 0}
         total:
           $ref: '#/components/schemas/AnalyticsTotals'
         series:
@@ -1054,10 +1191,24 @@ components:
                 minLength: 1
             required: [model, upstream_model, operation, profile]
       required: [id, app, base_url, auth_mode, revision, offerings]
+    Window:
+      type: object
+      additionalProperties: false
+      required: [days, start, end]
+      description: UTC hours, Monday is 0, end exclusive, expiry in Unix seconds
+      properties:
+        days: {type: array, minItems: 1, items: {type: integer, minimum: 0, maximum: 6}}
+        start: {type: integer, minimum: 0, maximum: 23}
+        end: {type: integer, minimum: 1, maximum: 24}
+        until: {type: [integer, 'null']}
     DeploymentUpdate:
       type: object
       additionalProperties: false
       properties:
+        reserve_for:
+          type: string
+          maxLength: 128
+          description: Tenant ID, empty to release, omit to preserve
         name:
           $ref: '#/components/schemas/DeploymentName'
         draining:
@@ -1077,6 +1228,14 @@ components:
       type: object
       additionalProperties: false
       properties:
+        owner: {type: [string, 'null']}
+        reserve_for: {type: [string, 'null']}
+        fixed_reserve: {type: boolean}
+        next_open: {type: [integer, 'null']}
+        window:
+          oneOf:
+          - {type: 'null'}
+          - {$ref: '#/components/schemas/Window'}
         id:
           type: string
           minLength: 1
@@ -1091,6 +1250,7 @@ components:
           - cold
           - unavailable
           - draining
+          - closed
         inflight:
           type: integer
           minimum: 0

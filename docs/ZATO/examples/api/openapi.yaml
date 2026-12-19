@@ -19,15 +19,86 @@ paths:
   /api/v1/catalog:
     get:
       operationId: catalog
-      x-status: planned
-      summary: Planned catalog route. Use /v1/models for current discovery.
+      summary: Inspect the operations and limits granted to this data key
       responses:
         '200':
-          description: ACL-filtered catalog
+          description: ACL-filtered catalog. Ready does not reserve a slot.
           content:
             application/json:
               schema:
                 type: object
+                required: [revision, aliases, offers, key_parallel, private_only]
+                properties:
+                  revision: {type: integer}
+                  aliases: {type: object, additionalProperties: {type: string}}
+                  key_parallel: {type: integer}
+                  private_only: {type: boolean}
+                  fallback: {type: boolean}
+                  expires_at: {type: [integer, 'null']}
+                  output_limit: {type: [integer, 'null']}
+                  tenant_parallel: {type: [integer, 'null']}
+                  music_per_day: {type: [integer, 'null']}
+                  offers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        operation: {type: string}
+                        model: {type: string}
+                        profile: {type: string}
+                        provider: {type: string}
+                        private: {type: boolean}
+                        parameters: {type: array, items: {type: string}}
+                        features: {type: array, items: {type: string}}
+                        domains: {type: object}
+                        max_input_bytes: {type: integer}
+                        ready: {type: boolean}
+                        probe_age: {type: [integer, 'null']}
+                        next_open: {type: [integer, 'null']}
+                        until: {type: [integer, 'null']}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/models:
+    get:
+      operationId: listModels
+      responses:
+        '200':
+          description: Visible models and aliases with optional fingerprint
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, data]
+                properties:
+                  object: {const: list}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        provider_models: {type: array, items: {type: string}}
+                        output_fingerprint: {type: string}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/receipts/{id}:
+    get:
+      operationId: requestReceipt
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Recent request made with the same data key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, at, model, outcome, revision]
+        '404':
+          description: Unavailable with this key or no longer retained
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/music/generations:
