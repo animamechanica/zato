@@ -115,14 +115,25 @@ async function run(page) {
   const discovery=admin+'/admin/v1/discovery';
   await page.route(discovery,route=>route.fulfill({json:{
     summary:{checked:1700000000,monitor_only:true},
-    rows:['voice-a','voice-b'].map(id=>({id,status:'new',chat:false,vectors:false}))
+    rows:[{id:'voice-a',status:'new'},{id:'voice-b',status:'new',audio:'vad'},
+      {id:'demo/chat@r1',status:'linked',profiles:['llm.chat'],linked:{node:'peer',model:'demo/chat@r1'}}]
   }}));
   await page.click('.scanNode');
-  await shown('#manualModels');
-  assert.match(await page.innerText('#manualModels'),/request type/);
-  assert.equal(await page.locator('#inventoryRows .inset').count(),2);
-  assert.equal(await page.locator('#inventoryRows button').count(),0);
+  await shown('#inventoryRows [data-link]');
+  assert.match(await page.innerText('#inventoryRows'),/request type/);
+  assert.match(await page.innerText('#inventoryRows'),/voice activity detection/);
+  assert.match(await page.innerText('#inventoryRows'),/Already connected on peer/);
+  assert.equal(await page.locator('#inventoryRows button').count(),1);
   await shot('manual-models-390');
+  await page.click('[data-link]');
+  assert.equal(await page.inputValue('#publicModel'),'a-01/demo/chat@r1');
+  await page.fill('#publicModel','chat/default');
+  await click('submit');
+  await shown('#feedback');
+  assert.match(await page.innerText('#feedback'),/taken.*a-01/);
+  await page.fill('#publicModel','has spaces');
+  await click('submit');
+  assert.match(await page.innerText('#feedback'),/Latin/);
   await page.keyboard.press('Escape');
   await page.unroute(discovery);
   await page.click('.scanAll');
@@ -607,6 +618,17 @@ async function run(page) {
   assert.equal(await page.innerText('#requestCount'),'4');
   await nav('nodes');
   assert.equal(await page.locator('.scanNode').count(),2);
+  await page.route(discovery,route=>route.fulfill({json:{
+    summary:{checked:1700000000},rows:[{id:'speakers',status:'new',audio:'diarization'}]
+  }}));
+  await page.locator('.scanNode').first().click();
+  await page.click('[data-diarize]');
+  assert(await page.isChecked('#diarize'));
+  assert.equal(await page.inputValue('#deployment'),'a-01');
+  await click('cancel');
+  await shown('[data-diarize]');
+  await page.keyboard.press('Escape');
+  await page.unroute(discovery);
   await page.click('.scanAll');
   await page.getByText('Обновлено узлов · 1 / 2 · Ошибка сверки · b-01').waitFor();
   await page.setViewportSize({width:390,height:844});

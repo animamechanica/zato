@@ -172,7 +172,27 @@ def audio_inventory(root, a):
         call(admin, DISC, op, dict(body, action="mode", mode="auto"), 400, headers)
 
 
+def shared_catalog(root, a):
+    from core import gateway, CONSOLE
+    a.scans = 0
+    a.catalog = models("a-internal", "b-internal", "detector", "speakers")
+    for row, cap in zip(a.catalog["data"], ["chat", "chat", "vad", "diarization"]):
+        row["capabilities"] = [cap]
+    with gateway(root, {"a": a, "b": a}) as (_, admin, op, _):
+        headers = {"If-Match": '"%d"' % call(admin, CONSOLE, op)["config"]["revision"]}
+        result = call(admin, DISC, op, dict(node="a-01", action="scan"), headers=headers)
+        rows = {r["id"]: r for r in result["rows"]}
+        assert rows["b-internal"]["status"] == "linked"
+        assert rows["b-internal"]["linked"] == {"node": "b-01", "model": "demo/chat@r1"}
+        assert result["summary"]["changes"] == 2
+        assert rows["speakers"]["audio"] == "diarization"
+        assert rows["detector"]["audio"] == "vad"
+        assert not rows["detector"]["profiles"]
+
+
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
+        shared_catalog(Path(work), app)
     with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
         audio_inventory(Path(work), app)
     with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:

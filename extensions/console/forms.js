@@ -1000,7 +1000,7 @@ function inventory(node,initial='view'){
     submit.disabled=mode===node.discovery.mode;
     list.querySelectorAll('button').forEach(b=>b.disabled=!submit.disabled);
   });
-  const labels={unknown:msg("Не сверяли"),active:msg("Подключена"),new:msg("Новая"),missing:msg("Нет у провайдера"),changed:msg("Новая ревизия")};
+  const labels={unknown:msg("Не сверяли"),active:msg("Подключена"),linked:msg("Подключена"),new:msg("Новая"),missing:msg("Нет у провайдера"),changed:msg("Новая ревизия")};
   async function load(action){
     scan.disabled=true;
     info.textContent=action==='scan'?msg("Запрашиваем список у провайдера…"):msg("Загружаем каталог…");
@@ -1012,21 +1012,45 @@ function inventory(node,initial='view'){
       info.textContent=(summary.error==='catalog'?msg("Каталог недоступен. Последние данные сохранены.")+" ":
         summary.error==='check'?msg("Автообновление не прошло проверку.")+" ":'')+
         (date?msg("Сверка ·")+" "+date:msg("Нажмите «Сверить», чтобы запросить список моделей."));
+      const speech=snapshot.models.find(m=>m.offers.some(o=>o.node===node.id&&
+        o.operation==='audio.transcribe'&&isApp(o)&&canDiarize(o)));
       const render=(filter='')=>{
         const found=rows.filter(r=>(r.id+' '+(r.next||'')).toLowerCase().includes(filter));
         const markup=found.slice(0,40).map((r,i)=>{
           const selectable=r.status==='changed';
-          const connect=r.status==='new'&&r.profiles?.length?
-            '<button type="button" class="ui-button secondary" data-link="'+i+'">'+msg("Подключить")+'</button>':'';
+          const manual=r.status==='new'&&!r.profiles?.length;
+          const connect=['new','linked'].includes(r.status)&&r.profiles?.length?
+            '<button type="button" class="ui-button secondary" data-link="'+i+'">'+
+              (r.status==='linked'?msg("Подключить здесь"):msg("Подключить"))+'</button>':'';
+          let hint=r.linked?'<small>'+msg("Уже подключена на узле")+' '+code(r.linked.node)+' · '+code(r.linked.model)+'</small>':'';
+          if(manual){
+            const reason=r.audio==='diarization'?msg("Разделение по говорящим недоступно отдельно."):
+              r.audio==='vad'?msg("ZATO пока не поддерживает поиск участков речи в записи."):
+              msg("ZATO пока не поддерживает этот тип запроса.");
+            hint='<small>'+reason+'</small>';
+            if(r.audio==='diarization'&&speech)hint+='<button type="button" class="ui-button secondary" data-diarize>'+
+              msg("Распознать с разделением по говорящим")+'</button>';
+          }
           const action=selectable&&r.chat?'<button type="button" class="ui-button secondary" data-check="'+i+"\">"+msg("Проверить")+" "+(r.status==='new'?'Chat':msg("ревизию"))+'</button>':'';
           const vectors=selectable&&r.vectors?'<button type="button" class="ui-button secondary" data-vectors="'+i+"\">"+msg("Проверить векторы")+"</button>":'';
-          return '<div class="inset"><div class="detailAction">'+state(labels[r.status],r.status==='active'?'ok':r.status==='unknown'?'':'warn')+connect+action+vectors+'</div>'+
-            inventoryName(r.next||r.id)+(r.next?"<small>"+msg("Было ·")+" "+esc(short(r.id))+'</small>':'')+
+          return '<div class="inset"><div class="detailAction">'+state(manual?msg("Только в каталоге"):labels[r.status],['active','linked'].includes(r.status)?'ok':manual||r.status==='unknown'?'':'warn')+connect+action+vectors+'</div>'+
+            inventoryName(r.next||r.id)+hint+(r.next?"<small>"+msg("Было ·")+" "+esc(short(r.id))+'</small>':'')+
             (r.status==='missing'&&r.gated?"<small>"+msg("Запросы остановлены. После возврата модели выполните сверку.")+"</small>":'')+'</div>';
         }).join('');
         $('inventoryRows').innerHTML=markup||"<p class=\"help\">"+msg("Нет совпадений")+"</p>";
         $('inventoryRows').querySelectorAll('button').forEach(b=>{
           b.disabled=mode!==node.discovery.mode;
+          if(b.hasAttribute('data-diarize')){
+            b.onclick=()=>{
+              openAppForm(speech,'audio.transcribe');
+              $('deployment').value=node.id;
+              $('deployment').onchange();
+              $('diarize').checked=true;
+              $('cancel').textContent=msg("Назад");
+              $('cancel').onclick=()=>inventory(node);
+            };
+            return;
+          }
           if(b.hasAttribute('data-link')){
             b.onclick=()=>chooseModel({node:node.id,external:node.external},[found[Number(b.dataset.link)]],revision,()=>inventory(node));
             return;
@@ -1035,9 +1059,7 @@ function inventory(node,initial='view'){
         });
         $('inventoryCount').textContent=found.length>40?msg("Первые 40 из")+" "+found.length+msg(". Уточните поиск."):'';
       };
-      const manual=rows.some(r=>r.status==='new'&&!r.profiles?.length);
-      list.innerHTML=changeHistory(history)+(manual?'<p class="help" id="manualModels">'+
-        msg("Без кнопки показаны модели, для которых ZATO пока не поддерживает тип запроса.")+'</p>':'')+
+      list.innerHTML=changeHistory(history)+
         (rows.length>6?"<input id=\"inventorySearch\" type=\"search\" class=\"ui-control\" aria-label=\""+msg("Поиск модели")+"\" placeholder=\""+msg("Найти модель")+"\">":'')+
         '<div class="formGroup" id="inventoryRows"></div><small id="inventoryCount"></small>';
       const more=$('moreEvents');
@@ -1179,12 +1201,22 @@ function addServer(values={}){
 function chooseModel(card,models,revision,back){
   const names={'llm.chat':'Chat','text.embed':'Embeddings','decision.evaluate':'Decisions'};
   const list=models.filter(m=>m.profiles?.length);
+  const valid=name=>/^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]{0,255}$/.test(name);
+  const providers=new Set(snapshot.nodes.map(n=>n.provider));
+  const byName=new Map(snapshot.models.flatMap(m=>[m.id,...m.aliases].map(name=>[name,m])));
+  const owner=name=>{
+    const split=name.indexOf('/');
+    return byName.get(name)||(split>0&&providers.has(name.slice(0,split))&&byName.get(name.slice(split+1)));
+  };
+  const format=msg("Начните с латинской буквы или цифры. Допустимы также _ . / : @ + -");
+  const taken=msg("Имя уже занято. Выберите другое.");
   form(msg("Подключить модель"),'box',
     '<div class="detailAction">'+code(card.node)+state(card.external?msg('Внешний'):msg('Частный'),card.external?'warn':'ok')+'</div>'+
     (list.length>10?'<input type="search" class="ui-control" id="narrowModels" placeholder="'+msg('Найти модель')+'">':'')+
     '<label>'+msg('Модель')+'<select id="linkModel" required>'+options(list.map(r=>[r.id,r.id]))+'</select></label>'+
     '<label>'+msg('Операция')+'<select id="linkOperation"></select></label>'+
     '<label>'+msg("Имя в ZATO")+'<input id="publicModel" required maxlength="256"></label>'+
+    '<small id="nameHint" hidden></small>'+
     '<label class="switchRow" id="streamRow"><input id="linkStream" type="checkbox" checked role="switch"><span>'+msg("Проверить и включить поток SSE")+'</span></label>'+
     '<p class="help" id="linkHint"></p>'+
     (card.external?'<label class="switchRow"><input type="checkbox" required><span>'+msg('Разрешаю запросы внешнему провайдеру. Возможна оплата.')+'</span></label>':'')+
@@ -1192,8 +1224,8 @@ function chooseModel(card,models,revision,back){
     '<p role="status" id="progress" hidden>'+msg("Проверяем ответ сервера…")+'</p>',msg('Проверить'),async()=>{
       const operation=$('linkOperation').value,model=$('linkModel').value;
       const name=$('publicModel').value.trim();
-      if(!/^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]*$/.test(name)||snapshot.models.some(m=>m.id===name||m.aliases.includes(name)))
-        return feedback(msg("Укажите свободное имя латиницей без пробелов."),$('publicModel'));
+      if(!valid(name))return feedback(format,$('publicModel'));
+      if(owner(name))return feedback(taken+' '+occupied(owner(name)),$('publicModel'));
       const progress=$('progress');
       progress.hidden=false;
       try{
@@ -1202,6 +1234,8 @@ function chooseModel(card,models,revision,back){
         if(progress.isConnected)reviewPackage(revision,probe.digest,next,{...probe,card});
       }catch(e){
         if(e.message==='412'||e.message==='409')throw e;
+        if(e.code==='model_name_taken')return feedback(taken,$('publicModel'));
+        if(e.code==='invalid_model_name')return feedback(format,$('publicModel'));
         if(e.code==='provider_denied')return feedback(msg("Ключ видит модель, но сервер запретил эту операцию. Проверьте права ключа."));
         feedback(e.message==='503'?msg('Узел занят или отключён. Повторите позже.'):
           msg("Проверка не прошла. Проверьте операцию, права ключа и формат ответа. Конфигурация не изменилась."));
@@ -1210,6 +1244,7 @@ function chooseModel(card,models,revision,back){
   $('cancel').textContent=msg('Назад');
   $('cancel').onclick=back;
   const model=$('linkModel'),op=$('linkOperation');
+  const occupied=m=>msg("Уже подключена на узле")+' '+[...new Set(m.offers.map(o=>o.node))].join(', ')+' · '+m.id;
   op.onchange=()=>{
     $('streamRow').hidden=op.value!=='llm.chat';
     $('linkHint').textContent=({'llm.chat':msg("Тестовый запрос «Reply with pong.» с лимитом 512 токенов. Публикация на следующем шаге."),
@@ -1219,7 +1254,18 @@ function chooseModel(card,models,revision,back){
   model.onchange=()=>{
     const row=list.find(r=>r.id===model.value);
     op.innerHTML=options((row?.profiles||[]).map(id=>[id,names[id]]));
-    $('publicModel').value=row?.id.replace(/-sha256-[a-f0-9]{64}$/,'')||'';
+    const original=row?.id.replace(/-sha256-[a-f0-9]{64}$/,'')||'';
+    const existing=owner(original);
+    const base=valid(original)?original:original.replace(/[^a-zA-Z0-9_./:@+-]+/g,'-').replace(/^[^a-zA-Z0-9]+/,'')||'model';
+    let name=base.slice(0,256);
+    if(existing)name=(card.node+'/'+base).slice(0,256);
+    for(let i=2;owner(name);i++){
+      const suffix='-'+i;
+      name=base.slice(0,256-suffix.length)+suffix;
+    }
+    $('publicModel').value=row?name:'';
+    $('nameHint').hidden=!row||!existing;
+    $('nameHint').textContent=existing?occupied(existing):'';
     $('submit').disabled=!row;
     op.onchange();
   };

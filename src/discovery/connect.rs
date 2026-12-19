@@ -131,6 +131,14 @@ pub async fn connect(
     }
     let node = &q.node;
     let registry = &s.bundle.registry;
+    if let Some(public) = q.public.as_ref().or(q.model.as_ref()) {
+        if !name_ok(public) {
+            return Err(Fault(400, "invalid_model_name"));
+        }
+        if registry.resolve_model(public).is_some() {
+            return Err(Fault(400, "model_name_taken"));
+        }
+    }
     let mut doc = s.bundle.document.clone();
     let mut draft = None;
     let slots = q.slots.unwrap_or(1);
@@ -233,8 +241,6 @@ pub async fn connect(
         .profiles
         .get(&id)
         .is_some_and(|p| p.contains(&q.operation))
-        || !name_ok(public)
-        || registry.resolve_model(public).is_some()
         || q.stream && operation != CHAT
         || registry.deployments.iter().any(|d| {
             d.id == *node

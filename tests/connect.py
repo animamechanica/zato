@@ -73,6 +73,12 @@ def test(root, app, peer):
         post(dict(card,window=dict(days=[0],start=0,end=10,until=1)),400)
         post(dict(card,window=dict(days=[],start=0,end=10)),400)
         assert post(card)["models"][1]["profiles"]==["decision.evaluate"]
+        before=peer.scans
+        for name in ("chat/default","demo/chat@r1","a/chat/default"):
+            error=post(dict(card,model="tiny",operation="llm.chat",public=name),400)
+            assert error["error"]["code"]=="model_name_taken"
+        error=post(dict(card,model="tiny",operation="llm.chat",public="bad name"),400)
+        assert error["error"]["code"]=="invalid_model_name" and before==peer.scans
         post(dict(card,model="choice",operation="llm.chat"),400)
         peer.wrong=True
         post(dict(card,model="tiny",operation="llm.chat"),502)

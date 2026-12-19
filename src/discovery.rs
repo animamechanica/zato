@@ -36,6 +36,7 @@ struct Scan {
     checked: i64,
     ids: BTreeSet<String>,
     profiles: HashMap<String, Vec<String>>,
+    audio: HashMap<String, &'static str>,
     error: Option<&'static str>,
     missing: HashSet<String>,
     updated: Option<String>,
@@ -83,7 +84,7 @@ fn updates(d: &Deployment, ids: &BTreeSet<String>) -> Vec<(String, String)> {
     }
     pairs
 }
-fn diff(d: &Deployment, scan: &Scan) -> Vec<Value> {
+fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
     let pairs = updates(d, &scan.ids);
     let known: BTreeSet<_> = d
         .offerings
@@ -120,6 +121,21 @@ fn diff(d: &Deployment, scan: &Scan) -> Vec<Value> {
         );
     }
     let bases: HashSet<_> = scan.ids.iter().filter_map(|id| family(id)).collect();
+    // One provider endpoint may be split across nodes with different keys.
+    // Present existing routes without assuming credentials are interchangeable.
+    let mut linked = HashMap::new();
+    for peer in &bundle.registry.deployments {
+        if peer.enabled
+            && peer.id != d.id
+            && peer.base_url.trim_end_matches('/') == d.base_url.trim_end_matches('/')
+        {
+            for o in peer.offerings.iter().filter(|o| o.approved) {
+                linked
+                    .entry((&o.upstream_model, &o.operation))
+                    .or_insert((&peer.id, &o.model));
+            }
+        }
+    }
     for id in &scan.ids {
         if known.contains(id)
             || pairs.iter().any(|(_, next)| next == id)
@@ -127,7 +143,19 @@ fn diff(d: &Deployment, scan: &Scan) -> Vec<Value> {
         {
             continue;
         }
-        rows.push(json!({"id":id,"status":"new","profiles":scan.profiles.get(id),"vectors":vectors && scan.profiles[id].iter().any(|p|p==EMBED),"chat":scan.profiles[id].iter().any(|p|p==CHAT)&&d.offerings.iter().any(|o|supported(o)&&o.operation==CHAT)}));
+        let profiles = &scan.profiles[id];
+        let existing = profiles.iter().find_map(|op| linked.get(&(id, op)));
+        let status = if profiles.len() == 1 && existing.is_some() {
+            "linked"
+        } else {
+            "new"
+        };
+        rows.push(json!({
+            "id":id,"status":status,"profiles":profiles,"audio":scan.audio.get(id),
+            "linked":existing.map(|(node,model)|json!({"node":node,"model":model})),
+            "vectors":vectors && profiles.iter().any(|p|p==EMBED),
+            "chat":profiles.iter().any(|p|p==CHAT)&&d.offerings.iter().any(|o|supported(o)&&o.operation==CHAT)
+        }));
     }
     rows
 }
@@ -181,9 +209,9 @@ impl Cache {
             return Value::Null;
         };
         let scan = self.get(id);
-        let changes = diff(d, &scan)
+        let changes = diff(&s.bundle, d, &scan)
             .iter()
-            .filter(|r| !matches!(r["status"].as_str(), Some("active" | "unknown")))
+            .filter(|r| !matches!(r["status"].as_str(), Some("active" | "unknown" | "linked")))
             .count();
         json!({"mode":mode(s,id),"monitor_only":!d.offerings.iter().any(supported),"checked":scan.checked,"error":scan.error,"changes":changes,"updated":scan.updated})
     }
@@ -243,6 +271,13 @@ async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault>
         catalog
             .profiles
             .insert(id.to_owned(), connect::profiles(row));
+        if let Some(caps) = row["capabilities"].as_array()
+            && let Some(kind) = ["diarization", "vad"]
+                .into_iter()
+                .find(|k| caps.iter().any(|c| c == *k))
+        {
+            catalog.audio.insert(id.to_owned(), kind);
+        }
     }
     Ok(catalog)
 }
@@ -272,6 +307,7 @@ async fn scan(s: &Shared, d: &Deployment) -> Result<Scan, Fault> {
         Ok(catalog) => {
             let ids = catalog.ids;
             result.profiles = catalog.profiles;
+            result.audio = catalog.audio;
             result.checked = now();
             result.error = None;
             result.missing = missing(d, &ids);
@@ -412,7 +448,7 @@ pub async fn handle(
     }
     let current = s.discovery.get(&d.id);
     Ok(Json(
-        json!({"rows":diff(d,&current),"summary":s.discovery.summary(&s,&d.id),"history":events(&s,d,None).await}),
+        json!({"rows":diff(&s.bundle,d,&current),"summary":s.discovery.summary(&s,&d.id),"history":events(&s,d,None).await}),
     ))
 }
 pub async fn poll(app: Runtime) {

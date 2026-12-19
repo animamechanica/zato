@@ -62,6 +62,7 @@ gufo_request_queue_seconds_sum 0.1
 
 def operations(registry, routes, bindings):
     audio(registry, routes, bindings)
+    registry["deployments"][0]["offerings"][-2]["features"] = ["diarization"]
     text(registry, routes, bindings)
 
 

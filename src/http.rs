@@ -202,6 +202,8 @@ impl IntoResponse for Fault {
                 "outside_hours"=>"Вне часов доступа. Проверьте расписание в /api/v1/catalog.",
                 "operation_forbidden"=>"Операция недоступна с этим ключом.",
                 "model_not_found"=>"Выберите модель из /api/v1/catalog.",
+                "model_name_taken"=>"Имя модели уже используется в ZATO.",
+                "invalid_model_name"=>"Проверьте формат имени модели в ZATO.",
                 "stream_unsupported"=>"Для этого маршрута отключите stream.",
                 _=>self.1
             }}})),
