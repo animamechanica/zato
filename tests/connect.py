@@ -18,6 +18,18 @@ CONNECT = ADMIN + "/connect"
 
 class Provider(Catalog):
     def do_POST(self):
+        if self.path in ("/v1/audio/diarize","/v1/audio/vad"):
+            from media import unpack
+            fields = unpack(self.headers["Content-Type"], self.rfile.read(int(self.headers["Content-Length"])))
+            assert fields["file"].startswith(b"RIFF") and len(fields["file"]) == 64044
+            row = dict(start=0, end=1)
+            if self.path.endswith("diarize") and not self.server.wrong:
+                row["speaker"] = "one"
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(dict(model=fields["model"].decode(),segments=[row])).encode())
+            return
         if self.path == "/v1/embeddings":
             self.path = "/engine/embed"
             return Text.do_POST(self)
@@ -105,6 +117,14 @@ def test(root, app, peer):
         assert call(admin,ADMIN+"/deployments/a-01/settings",op)["auth_mode"]=="file"
         post(dict(reason="test",reserve_for="owner",max_inflight=2,timeout_secs=30,
                   draining=False),path=ADMIN+"/deployments/peer/settings")
+        for name,cap,operation in [("detector","vad","audio.vad"),("speakers","diarization","audio.diarize")]:
+            app.catalog["data"].append(dict(id=name,capabilities=[cap]))
+            query = dict(node="a-01",model=name,operation=operation)
+            if cap == "diarization":
+                app.wrong=True
+                post(query,502)
+                app.wrong=False
+            publish(query)
         publish(dict(node="a-01",model="choice",operation="decision.evaluate"))
         publish(dict(node="a-01",model="vec",operation="text.embed"))
         assert app.calls[-1][1]["Authorization"]=="Bearer "+personal
@@ -136,4 +156,4 @@ def test(root, app, peer):
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as work, backend(handler=Provider) as app, backend(handler=Provider) as peer:
         test(Path(work),app,peer)
-    print("PASS connection, scoped key, schedule, reservation, three profiles, restart")
+    print("PASS connection, scoped key, schedule, reservation, five profiles, restart")

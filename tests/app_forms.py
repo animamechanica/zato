@@ -26,6 +26,9 @@ def operations(origin, registry, routes, bindings):
     images.images(registry, routes, bindings)
     profiles = {**decisions.PROFILES, decisions.NEURALDEEP: "neuraldeep.decisions.v1"}
     decisions.decisions(registry, routes, bindings, profiles=profiles)
+    for name, profile in [("vad","zato.vad.v1"),("diarize","zato.diarization.v1")]:
+        media.add(registry,routes,bindings,name,"audio."+name,profile,"/v1/audio/"+name,
+                  "multipart","json",["file"])
     speech.contracts(registry, routes, bindings)
     for node in registry["deployments"]:
         stt, tts, speaker = node["offerings"][-3:]
@@ -49,6 +52,13 @@ def operations(origin, registry, routes, bindings):
 
 class Applications(music.Adapter):
     def do_POST(self):
+        if self.path in ("/engine/vad","/engine/diarize"):
+            parts = media.unpack(self.headers["Content-Type"],self.rfile.read(int(self.headers["Content-Length"])))
+            assert parts["file"] == music.RESULT and parts["model"] == self.path.split("/")[-1].encode()+b"-internal"
+            segment = dict(start=0.1,end=1.5)
+            if self.path.endswith("diarize"):
+                segment["speaker"] = "<b>One</b>"
+            return self.reply(200,dict(segments=[segment]))
         if self.path in ("/engine/stt", "/engine/tts", "/v1/audio/embeddings"):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
             assert not self.headers.get("Cookie")
@@ -169,8 +179,8 @@ def main():
                 root, {"a": app, "b": remote}, extra=partial(operations, origin)
         ) as (data, admin, op, log):
             features = (music, images, decisions)
-            key = issue(admin, op, operations=[f.OP for f in features]+["audio.speak", "audio.transcribe", speech.OP],
-                        models=[f.MODEL for f in features]+["demo/stt@r1", "demo/tts@r1", speech.MODEL],
+            key = issue(admin, op, operations=[f.OP for f in features]+["audio.speak", "audio.transcribe", speech.OP,"audio.vad","audio.diarize"],
+                        models=[f.MODEL for f in features]+["demo/stt@r1", "demo/tts@r1", speech.MODEL,"demo/vad@r1","demo/diarize@r1"],
                         providers=["a", "b"], private_only=False)["secret"]
             # The runner passes its fixture payload via stdin, outside the SSH command.
             run_browser(args, admin, data, op, {"key": key}, source=Path(__file__).with_suffix(".cjs"))

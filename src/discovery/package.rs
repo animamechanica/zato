@@ -323,6 +323,9 @@ pub(super) fn stage(
                     _ if o.relay.is_some() => {
                         "ZATO peer catalog, certified route and capability validation"
                     }
+                    crate::audio::DIARIZE | crate::audio::VAD => {
+                        "model identity, silent multipart WAV and segment format"
+                    }
                     _ => "model identity and JSON",
                 };
                 json!({"offering":o.id,"model_revision":next.registry.model(&o.model).ok_or("model")?.revision,

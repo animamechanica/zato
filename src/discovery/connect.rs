@@ -2,12 +2,13 @@
 //! publication. Provider metadata never supplies paths or trusted credentials.
 use super::*;
 use crate::{
+    audio::{DIARIZE, VAD},
     sharing::Window,
     transport::{Draft, Upstream},
 };
 use zato::registry::{CHAT_PROFILE, DECISION};
 
-pub(super) fn profiles(row: &Value) -> Vec<String> {
+pub(super) fn profiles(row: &Value, external: bool) -> Vec<String> {
     let Some(caps) = row["capabilities"].as_array().filter(|v| !v.is_empty()) else {
         return [CHAT, EMBED, DECISION].map(str::to_string).to_vec();
     };
@@ -18,6 +19,8 @@ pub(super) fn profiles(row: &Value) -> Vec<String> {
                 "chat" | "chat_completion" | "chat.completions" | "chat_completions" | "completion",
             ) => CHAT,
             Some("embedding" | "embeddings" | "text_embedding") => EMBED,
+            Some("diarization") if !external => DIARIZE,
+            Some("vad") if !external => VAD,
             Some("decisions" | "decision") => DECISION,
             _ => continue,
         };
@@ -116,6 +119,34 @@ async fn test_decision(
         &serde_json::from_value(model.clone()).map_err(|_| INVALID)?,
         &serde_json::from_value(offer.clone()).map_err(|_| INVALID)?,
     )?;
+    Ok(())
+}
+
+// Exercise the exact multipart path without sending an operator's recording.
+async fn test_segments(up: &Upstream, path: &str, id: &str, operation: &str) -> Result<(), Fault> {
+    use reqwest::multipart::{Form, Part};
+    // Two seconds of silence, 16 kHz PCM16 mono.
+    let mut wav = b"RIFF\x24\xfa\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\0\xfa\0\0".to_vec();
+    wav.resize(44 + 64000, 0);
+    let file = Part::bytes(wav)
+        .file_name("audio.wav")
+        .mime_str("audio/wav")
+        .map_err(|_| INVALID)?;
+    let form = Form::new().text("model", id.to_owned()).part("file", file);
+    let data = read(
+        up.request(reqwest::Method::POST, path).multipart(form),
+        "application/json",
+        90,
+    )
+    .await?;
+    let body: Value = serde_json::from_slice(&data).map_err(|_| UPSTREAM)?;
+    let q = zato::selection::Request {
+        operation: operation.into(),
+        ..Default::default()
+    };
+    if body["model"] != id || !crate::audio::valid_segments(&body, &q) {
+        return Err(UPSTREAM);
+    }
     Ok(())
 }
 
@@ -312,15 +343,22 @@ pub async fn connect(
     let (profile, path, response) = match operation {
         CHAT => (CHAT_PROFILE, "/v1/chat/completions", "json-or-sse"),
         EMBED => ("openai.embeddings.v1", "/v1/embeddings", "json"),
+        DIARIZE if !up.external => ("zato.diarization.v1", "/v1/audio/diarize", "json"),
+        VAD if !up.external => ("zato.vad.v1", "/v1/audio/vad", "json"),
         DECISION => ("typesafe.evaluate.v1", "/v1/systemone", "json"),
         _ => return Err(INVALID),
+    };
+    let request = if matches!(operation, DIARIZE | VAD) {
+        "multipart"
+    } else {
+        "json"
     };
     let routes = doc["routes.yaml"]["routes"].as_array_mut().ok_or(INVALID)?;
     if !routes
         .iter()
         .any(|r| r["path"] == path && r["operation"] == operation && r["profile"] == profile)
     {
-        routes.push(json!({"operation":operation,"profile":profile,"method":"POST","path":path,"request":"json","response":response,"model_selector":"json.model"}))
+        routes.push(json!({"operation":operation,"profile":profile,"method":"POST","path":path,"request":request,"response":response,"model_selector":format!("{request}.model")}))
     }
     let manifest = doc
         .as_object_mut()
@@ -336,7 +374,7 @@ pub async fn connect(
     {
         b["path"].as_str().ok_or(INVALID)?
     } else {
-        bindings.push(json!({"id":operation,"profile":profile,"path":path,"method":"POST","request":"json","response":response}));
+        bindings.push(json!({"id":operation,"profile":profile,"path":path,"method":"POST","request":request,"response":response}));
         path
     };
     let name = format!(
@@ -367,6 +405,15 @@ pub async fn connect(
             offer["domains"] =
                 json!({"dimensions":{"min":n,"max":n},"encoding_format":["float","base64"]});
             offer["output_fingerprint"] = json!(fp);
+        }
+        DIARIZE | VAD => {
+            test_segments(up, endpoint, &id, operation).await?;
+            offer["parameters"] = if operation == DIARIZE {
+                json!(["file", "response_format"])
+            } else {
+                json!(["file"])
+            };
+            offer["limits"]["max_input_bytes"] = json!(8 * 1024 * 1024);
         }
         DECISION => {
             offer["features"] = json!(["choice", "score", "noul"]);

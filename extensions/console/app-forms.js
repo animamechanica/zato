@@ -3,6 +3,8 @@
 const appTypes={
   'music.generate':{label:msg("Создать музыку"),glyph:'pulse',feature:'durable_jobs'},
   'image.generate':{label:msg("Создать изображение"),glyph:'box',feature:'base64'},
+  'audio.diarize':{label:msg("Разделить по говорящим"),glyph:'pulse',profile:'zato.diarization.v1',path:'/v1/audio/diarize'},
+  'audio.vad':{label:msg("Найти участки речи"),glyph:'pulse',profile:'zato.vad.v1',path:'/v1/audio/vad'},
   'audio.transcribe':{label:msg("Распознать речь"),glyph:'chat',profile:'openai.transcription.v1'},
   'audio.embed.speaker':{label:msg("Проверить вектор голоса"),glyph:'pulse',profile:'zato.speaker-embeddings.v1',feature:'float'},
   'audio.speak':{label:msg("Озвучить текст"),glyph:'pulse',profile:'openai.speech.v1',feature:'wav'},
@@ -22,7 +24,7 @@ const canDiarize=o=>privateAudio(o)&&o.features.includes('diarization')&&o.param
   (!o.domains.response_format||o.domains.response_format.includes('diarized_json'));
 function isApp(o){
   if(!Object.hasOwn(appTypes,o.operation))return false;
-  if(o.operation==='audio.embed.speaker'&&!privateAudio(o))return false;
+  if((o.operation==='audio.embed.speaker'||appTypes[o.operation].path)&&!privateAudio(o))return false;
   if(o.operation==='music.generate'){
     const [min,max]=durationRange(o);
     if(!o.parameters.includes('duration')||!(min<=max))return false;
@@ -95,12 +97,13 @@ function speechFields(upload){
 }
 function speechSettings(o){
   const transcribe=o.operation==='audio.transcribe', speaker=o.operation==='audio.embed.speaker';
-  if(transcribe||speaker){
+  if(transcribe||speaker||appTypes[o.operation].path){
     const limit=o.max_input_bytes;
     $('audioHint').textContent=msg("WAV, MP3, M4A и другие форматы · до")+" "+
       (limit<1048576?number(limit/1024)+" "+msg("КиБ"):number(limit/1048576)+" "+msg("МиБ"))+
       (o.max_audio_seconds?" "+msg("· до")+" "+number(o.max_audio_seconds)+" "+msg("с"):'')+msg(". Имя файла не отправляется.");
   }
+  if(appTypes[o.operation].path)return;
   if(speaker){
     $('speakerWidth').textContent=number(o.dimensions)+'D';
     return;
@@ -132,21 +135,30 @@ function audioUpload(model,offer,diarized){
   const body=new FormData();
   body.append('model',model);
   if(offer.operation==='audio.embed.speaker')body.append('dimensions',offer.dimensions);
-  else{
+  else if(offer.operation==='audio.transcribe'){
     if(!$('audioLanguage').disabled&&$('audioLanguage').value)body.append('language',$('audioLanguage').value);
     if(diarized)body.append('response_format','diarized_json');
   }
   body.append('file',file,'audio.'+ext);
   return body;
 }
+const segmentTime=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')+
+  (uiLocale.startsWith('ru')?',':'.')+Math.floor(t*10)%10;
+function intervalsResult({segments},diarize){
+  if(!segments.length)return '<p>'+msg("Речь не обнаружена.")+'</p>';
+  const badge=diarize?msg("Говорящих ·")+" "+new Set(segments.map(s=>s.speaker)).size:
+    msg("Участков речи ·")+" "+segments.length;
+  return state(badge)+'<div class="reply" tabindex="0">'+segments.map((s,i)=>
+    '<div class="segment detailAction"><strong>'+esc(diarize?s.speaker:String(i+1))+'</strong>'+
+    code(segmentTime(s.start)+' – '+segmentTime(s.end))+'</div>').join('')+'</div>';
+}
 function transcriptResult(data,diarized){
   if(!diarized||!data.segments.length)return "<strong>"+msg("Расшифровка")+"</strong><div class=\"reply\" tabindex=\"0\">"+
     esc(data.text||msg("Речь не обнаружена."))+'</div>';
   const speakers=new Set(data.segments.map(s=>s.speaker));
-  const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')+','+Math.floor(t*10)%10;
   return "<div class=\"detailAction\"><strong>"+msg("Расшифровка")+"</strong>"+state(msg("Говорящих ·")+" "+speakers.size)+'</div>'+
     '<div class="reply" tabindex="0">'+data.segments.map(s=>'<div class="segment"><div class="detailAction">'+
-      '<strong>'+esc(s.speaker)+'</strong>'+code(clock(s.start)+' – '+clock(s.end))+'</div>'+esc(s.text)+'</div>').join('')+'</div>';
+      '<strong>'+esc(s.speaker)+'</strong>'+code(segmentTime(s.start)+' – '+segmentTime(s.end))+'</div>'+esc(s.text)+'</div>').join('')+'</div>';
 }
 function speakerResult(data){
   const q=data.quality||{};
@@ -195,10 +207,10 @@ function saveAudio(blob,id){
 }
 function openAppForm(model,operation,key=''){
   const offers=model.offers.filter(o=>o.operation===operation&&isApp(o));
-  const {label,glyph}=appTypes[operation];
+  const {label,glyph,path:intervalPath}=appTypes[operation];
   const music=operation==='music.generate',image=operation==='image.generate',decision=operation==='decision.evaluate';
   const transcribe=operation==='audio.transcribe', speak=operation==='audio.speak';
-  const speaker=operation==='audio.embed.speaker', upload=transcribe||speaker, speech=upload||speak;
+  const speaker=operation==='audio.embed.speaker', upload=transcribe||speaker||!!intervalPath, speech=upload||speak;
   const base='http://'+location.hostname+':'+Number(snapshot.data_port);
   let current,previous,nonce,lookup=false;
   form(label,glyph,
@@ -209,7 +221,7 @@ function openAppForm(model,operation,key=''){
     '<fieldset class="formGroup" id="appInput">'+
     (decision?decisionFields(offers):'')+
     "<div class=\"fields\"><label>"+msg("Узел")+"<select id=\"deployment\"></select></label>"+
-    (speaker?"<label>"+msg("Размерность")+"<output id=\"speakerWidth\"></output></label>":
+    (intervalPath?'':speaker?"<label>"+msg("Размерность")+"<output id=\"speakerWidth\"></output></label>":
       speech?"<label id=\"languageRow\">"+msg("Язык")+"<select id=\"audioLanguage\"></select></label>":
       music?stepper('duration',msg("Длительность, с"),30,3600):
       decision?"<label>"+msg("Тип ответа")+"<select id=\"decisionType\"></select></label>":
@@ -228,7 +240,7 @@ function openAppForm(model,operation,key=''){
     '<label id="outsideRow" class="switchRow" hidden><input type="checkbox" role="switch" id="sendOutside">'+
       "<span>"+msg("Внешняя обработка")+"<small id=\"destination\"></small></span></label>"+
     '<section class="inset" aria-live="polite" id="appResult" hidden></section>',
-    transcribe?msg("Распознать"):speak?msg("Озвучить"):decision||speaker?msg("Проверить"):msg("Создать"),submit);
+    intervalPath?label:transcribe?msg("Распознать"):speak?msg("Озвучить"):decision||speaker?msg("Проверить"):msg("Создать"),submit);
   setupDataKey(key);
   $('cancel').insertAdjacentHTML('beforebegin',"<button type=\"button\" class=\"ui-button secondary\" id=\"abortChat\" hidden>"+msg("Не ждать")+"</button>");
   const stop=$('abortChat');
@@ -321,7 +333,7 @@ function openAppForm(model,operation,key=''){
     }else if(upload){
       body=audioUpload(model.id,offer(),diarized);
       if(!body)return;
-      path=speaker?'/api/v1/audio/embeddings':'/v1/audio/transcriptions';
+      path=intervalPath||(speaker?'/api/v1/audio/embeddings':'/v1/audio/transcriptions');
       if(speaker)headers['X-Zato-Output-Fingerprint']=model.output_fingerprint;
       headers['X-Zato-Deployment']=node.value;
       result.hidden=true;
@@ -393,6 +405,8 @@ function openAppForm(model,operation,key=''){
         if(!data.size||!['audio/wav','audio/x-wav'].includes(data.type.split(';')[0]))
           return feedback(msg("Приложение не вернуло WAV."));
         speechResult(result,data);
+      }else if(intervalPath){
+        result.innerHTML=intervalsResult(data,operation==='audio.diarize');
       }else if(transcribe){
         result.innerHTML=transcriptResult(data,diarized);
       }else if(speaker){

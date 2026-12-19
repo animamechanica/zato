@@ -187,7 +187,8 @@ def shared_catalog(root, a):
         assert result["summary"]["changes"] == 2
         assert rows["speakers"]["audio"] == "diarization"
         assert rows["detector"]["audio"] == "vad"
-        assert not rows["detector"]["profiles"]
+        assert rows["detector"]["profiles"] == ["audio.vad"]
+        assert rows["speakers"]["profiles"] == ["audio.diarize"]
 
 
 if __name__ == "__main__":

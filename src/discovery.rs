@@ -298,7 +298,7 @@ async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault>
         }
         catalog
             .profiles
-            .insert(id.to_owned(), connect::profiles(row));
+            .insert(id.to_owned(), connect::profiles(row, upstream.external));
         if let Some(caps) = row["capabilities"].as_array()
             && let Some(kind) = ["diarization", "vad"]
                 .into_iter()

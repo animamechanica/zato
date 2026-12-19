@@ -1042,13 +1042,12 @@ function inventory(node,initial='view'){
           let hint=r.linked?'<small>'+msg("Уже подключена на узле")+' '+code(r.linked.node)+' · '+code(r.linked.model)+'</small>':'';
           if(r.peer)hint=peerDetails(r);
           if(manual&&!r.peer){
-            const reason=r.audio==='diarization'?msg("Разделение по говорящим недоступно отдельно."):
-              r.audio==='vad'?msg("ZATO пока не поддерживает поиск участков речи в записи."):
+            const reason=r.audio?msg("Для анализа речи нужен частный узел."):
               msg("ZATO пока не поддерживает этот тип запроса.");
             hint='<small>'+reason+'</small>';
-            if(r.audio==='diarization'&&speech)hint+='<button type="button" class="ui-button secondary" data-diarize>'+
-              msg("Распознать с разделением по говорящим")+'</button>';
           }
+          if(r.status==='new'&&r.audio==='diarization'&&speech)hint+='<button type="button" class="ui-button secondary" data-diarize>'+
+            msg("Распознать с разделением по говорящим")+'</button>';
           const action=selectable&&r.chat?'<button type="button" class="ui-button secondary" data-check="'+i+"\">"+msg("Проверить")+" "+(r.status==='new'?'Chat':msg("ревизию"))+'</button>':'';
           const vectors=selectable&&r.vectors?'<button type="button" class="ui-button secondary" data-vectors="'+i+"\">"+msg("Проверить векторы")+"</button>":'';
           return '<div class="inset"><div class="detailAction">'+state(manual?msg("Только в каталоге"):labels[r.status],['active','linked'].includes(r.status)?'ok':manual||r.status==='unknown'?'':'warn')+connect+action+vectors+'</div>'+
@@ -1300,11 +1299,13 @@ function chooseModel(card,models,revision,back){
     $('streamRow').hidden=op.value!=='llm.chat';
     $('linkHint').textContent=({'llm.chat':msg("Тестовый запрос «Reply with pong.» с лимитом 512 токенов. Публикация на следующем шаге."),
       'text.embed':msg("Проверим размерность, одиночный текст и пакет. Для новой модели нужен отдельный индекс."),
+      'audio.diarize':msg("Проверим разметку говорящих на двух секундах тишины."),
+      'audio.vad':msg("Проверим поиск речи на двух секундах тишины."),
       'decision.evaluate':msg("Проверим выбор, ответ да/нет и шкалу на тестовом тексте.")})[op.value]||'';
   };
   model.onchange=()=>{
     const row=list.find(r=>r.id===model.value);
-    op.innerHTML=options((row?.profiles||[]).map(id=>[id,names[id]]));
+    op.innerHTML=options((row?.profiles||[]).map(id=>[id,names[id]||appTypes[id]?.label||id]));
     const original=row?.id.replace(/-sha256-[a-f0-9]{64}$/,'')||'';
     const existing=owner(original);
     const base=valid(original)?original:original.replace(/[^a-zA-Z0-9_./:@+-]+/g,'-').replace(/^[^a-zA-Z0-9]+/,'')||'model';

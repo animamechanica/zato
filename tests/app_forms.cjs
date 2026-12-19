@@ -202,6 +202,20 @@ async function run(page){
   await layout('diarization');
   await close();
 
+  for(const name of ['diarize','vad']){
+    await open(name);
+    assert.equal(await page.locator('#deployment option').count(),1);
+    assert(!await page.locator('#sendOutside').isVisible());
+    await page.setInputFiles('#audioFile',clip);
+    await click('submit');
+    await shown('#appResult .segment, #feedback:not([hidden])');
+    const text=await page.innerText('#appResult');
+    assert(text.includes('0:00,1')&&text.includes('0:01,5'),await page.textContent('#feedback'));
+    assert(text.includes(name==='vad'?'Участков речи':'<b>One</b>'));
+    assert(!await page.locator('#appResult b').count());
+    await layout(name);
+    await close();
+  }
   await open('speaker');
   assert.equal(await page.locator('#deployment option').count(),1);
   assert.equal(await page.inputValue('#deployment'),'a-01');
