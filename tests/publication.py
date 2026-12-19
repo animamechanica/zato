@@ -58,7 +58,12 @@ def test(root, private, external):
         private_key = issue(admin, op)
         mixed = issue(admin, op, private_only=False)
         body = dict(digest=digest)
-        impact = call(admin, ADMIN + "/console/inspect", op, body)["impact"]
+        preview = call(admin, ADMIN + "/console/inspect", op, body)
+        assert preview["alias_changes"] == [dict(alias="chat/extra", model=MODEL, previous=None)]
+        home, remote = preview["nodes"]
+        assert home["models"] == remote["models"] == remote["changed_models"] == [MODEL]
+        assert not home["changed_models"] and remote["external"] and not home["external"]
+        impact = preview["impact"]
         assert impact["required"] and not impact["resets"]
         changes = {row["key"]: row for row in impact["changes"]}
         for grant, expected in [(private_key, {"a"}), (mixed, {"a", "b"})]:
@@ -70,6 +75,9 @@ def test(root, private, external):
         rev = impact["revision"]
         change(admin, op, rev, CONFIG + "/activate", body, 412)
         change(admin, op, rev, CONFIG + "/activate", body)
+        same = call(admin, ADMIN + "/console/inspect", op, body)
+        assert not same["alias_changes"]
+        assert all(not n["changed_models"] and not n["removed_models"] for n in same["nodes"])
         wait_until(
             lambda: all(n["state"] == "ready" for n in call(admin, ADMIN + "/deployments", op))
         )

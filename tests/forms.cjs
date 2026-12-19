@@ -318,6 +318,7 @@ async function run(page) {
   await click('staged');
   await page.selectOption('#package',digest);
   await click('submit');
+  await page.locator('#edit details:has(#trial) summary').press('Enter');
   await click('rehearse');
   await page.getByText(/Было доступно/).waitFor();
   await page.keyboard.press('Escape');

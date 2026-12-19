@@ -576,11 +576,11 @@ async function editNode(item) {
   };
   if(item.max_allowed===1)$('nodeLimit').parentElement.querySelectorAll('input,button').forEach(el=>el.disabled=true);
   if($('replaceKey'))$('replaceKey').onclick=()=>nodeKey(item,info);
-  $('changePackage').onclick=()=>packageForm();
+  $('changePackage').onclick=()=>packageForm(item.id);
   if(item.discovery)$('openInventory').onclick=()=>inventory(item);
 }
 
-function packageForm() {
+function packageForm(focus=null) {
   const {revision,digest:current}=snapshot.config;
   form(msg("Узлы и маршруты"),'settings',
     "<p>"+msg("Выберите пакет с настройками узлов, моделей и маршрутов. Перед применением вы увидите изменения.")+"</p>"+
@@ -595,7 +595,7 @@ function packageForm() {
         return feedback(msg("Изменилось пространство векторов. Используйте новое имя модели и псевдоним."),$('digest'));
       if(!validation.valid)return feedback(msg("Пакет не найден или не прошёл проверку. Проверьте каталог staged, сертификаты и разрешённые адреса."),$('digest'));
       const next=await api(admin+'console/inspect',{digest});
-      reviewPackage(revision,digest,next);
+      reviewPackage(revision,digest,next,null,focus);
     });
   const field=$('digest'), select=$('package'), hint=$('packageHint');
   const items=[['',msg("Ввести SHA-256 вручную")],[current,msg("Текущий · r")+revision+' · '+short(current)]];
@@ -617,28 +617,60 @@ function packageForm() {
       msg("Новых пакетов нет. Поместите проверенный пакет в staged под именем его SHA-256.");
   }).catch(()=>{hint.textContent=msg("Список недоступен. Вставьте SHA-256 вручную.")});
 }
-function reviewPackage(revision,digest,next,probe=null) {
-  const eligible=chatKeys().flatMap(k=>snapshot.models.filter(m=>k.policy.models.includes(m.id)&&m.offers.some(isChat)).map(m=>[k,m]));
+function packageChanges(next,probe,focus) {
+  const {impact,nodes,alias_changes:aliases}=next;
+  const before=new Map(snapshot.nodes.map(n=>[n.id,n]));
+  const focusedModels=new Set(nodes.find(n=>n.id===focus)?.models);
+  for(const m of snapshot.models)if(m.offers.some(o=>o.node===focus))focusedModels.add(m.id);
+  const probed=new Set(probe?(probe.offers||[probe.offer]).map(o=>o.model):[]);
+  const models=next.model_changes.filter(m=>!probed.has(m.id));
+  const revised=new Set(next.model_changes.map(m=>m.id));
+  const affected=new Set([...revised,...aliases.map(a=>a.model)]);
+  const settings=n=>[n.name||n.id,msg("мест")+" "+n.max_inflight,msg("таймаут")+" "+n.timeout_secs+" "+msg("с")].join(' · ');
+  const rows=[];
+  const external=new Set();
+  for(const n of nodes){
+    const old=before.get(n.id);
+    const reset=impact.resets.includes(n.id);
+    const settingsChanged=!old||reset||old.provider!==n.provider||old.external!==n.external||settings(old)!==settings(n);
+    if(n.external&&(settingsChanged||n.changed_models.length||n.models.some(id=>affected.has(id))))external.add(n.provider);
+    const updated=n.changed_models.filter(id=>!probed.has(id)&&!revised.has(id));
+    if(!settingsChanged&&!n.removed_models.length&&!updated.length)continue;
+    const status=!old?state(msg("Новый"),'ok'):reset?state(msg("Сброс настроек"),'warn'):
+      next.state.drained.includes(n.id)?state(msg("Останется отключён"),'warn'):state(msg("Изменится"));
+    rows.push({id:n.id,html:'<div class="detailAction">'+code(n.id+(n.id===n.provider?'':' · '+n.provider))+status+'</div>'+
+      (settingsChanged?'<p>'+(old&&settings(old)!==settings(n)?esc(settings(old))+' → ':'')+esc(settings(n))+'</p>':'')+
+      updated.map(id=>'<p>'+msg("Модель")+' · '+code(id)+'</p>').join('')+
+      n.removed_models.map(id=>'<p class="warn">'+msg("Исчезнет ·")+' '+code(id)+'</p>').join('')});
+  }
+  for(const n of before.values())if(!nodes.some(next=>next.id===n.id))
+    rows.push({id:n.id,html:'<div class="detailAction">'+code(n.id)+state(msg("Отключится"),'warn')+'</div>'});
+  for(const change of impact.changes)for(const right of change.added)
+    if(!right.private)external.add(right.provider);
+
+  function section(primary){
+    const selected=rows.filter(n=>(!focus||n.id===focus)===primary);
+    const revisions=models.filter(m=>(!focus||focusedModels.has(m.id))===primary);
+    const names=aliases.filter(a=>(!focus||focusedModels.has(a.model)||focusedModels.has(a.previous))===primary);
+    return (revisions.length?'<div class="inset"><h3>'+msg("Изменения моделей")+'</h3>'+revisions.map(m=>
+      '<div>'+state(m.previous?msg("Новая ревизия"):msg("Новая модель"),'warn')+'</div>'+code(m.id)+
+      (m.dimensions?"<small>"+msg("Вектор ·")+" "+Number(m.dimensions)+" "+msg("значений")+"</small>":'')+
+      (m.previous?"<small>"+msg("Было ·")+" "+esc(m.previous)+'</small>':'')+
+      (m.revision!==m.id?"<small>"+msg("Ревизия ·")+" "+esc(m.revision)+'</small>':'')).join('')+'</div>':'')+
+      (selected.length?'<details class="inset nodeInfo"'+(probe?'':' open')+'><summary>'+msg("Изменения узлов")+
+        ' · '+selected.length+'</summary>'+selected.map(n=>n.html).join('')+'</details>':'')+
+      aliasChanges(names);
+  }
+  const other=focus?section(false):'';
+  const warning=external.size?'<div class="ui-notice warning">'+icon('server')+'<div><strong>'+msg("Внешняя обработка")+
+    ' · '+esc([...external].join(', '))+'</strong>'+msg("Проверьте права ключей на передачу данных.")+'</div></div>':'';
+  return warning+section(true)+(other?'<h3>'+msg("Другие изменения")+'</h3>'+other:'');
+}
+function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node) {
+  const eligible=chatKeys().flatMap(k=>snapshot.models.filter(m=>k.policy.models.includes(m.id)&&
+    m.offers.some(o=>isChat(o)&&(!focus||o.node===focus))).map(m=>[k,m]));
   const prev=snapshot.nodes;
   const impact=next.impact;
-  const settings=n=>[n.name||n.id,msg("мест")+" "+n.max_inflight,msg("таймаут")+" "+n.timeout_secs+" "+msg("с")].join(' · ');
-  const rows=next.nodes.map(n=>{
-    const before=prev.find(x=>x.id===n.id);
-    const status=!before?state(msg("Новый"),'ok'):impact.resets.includes(n.id)?state(msg("Сброс настроек"),'warn'):
-      next.state.drained.includes(n.id)?state(msg("Останется отключён"),'warn'):state(msg("Остаётся"));
-    return '<div class="detailAction">'+code(n.id+' · '+n.provider+(n.external?" "+msg("· внешний"):''))+status+'</div>'+
-      '<p>'+(before&&settings(before)!==settings(n)?esc(settings(before))+' → ':'')+esc(settings(n))+'</p>';
-  });
-  for(const n of prev.filter(x=>!next.nodes.some(y=>x.id===y.id)))
-    rows.push('<div class="detailAction">'+code(n.id)+state(msg("Отключится"),'warn')+'</div>');
-  const previous=new Map(snapshot.models.flatMap(m=>m.aliases.map(a=>[a,m.id])));
-  const routes=Object.entries(next.aliases).map(([k,v])=>{
-    const old=previous.get(k);
-    previous.delete(k);
-    return '<div class="detailAction">'+code(k)+icon('arrow')+code(v)+
-      (old&&v!==old?"<small class=\"warn\">"+msg("Было ·")+" "+esc(old)+'</small>':'')+'</div>';
-  });
-  for(const k of previous.keys())routes.push('<div class="detailAction">'+code(k)+state(msg("Удалится"),'warn')+'</div>');
   const right=r=>esc([r.model,...r.aliases,r.operation,r.provider,
     r.private?msg("частная обработка"):msg("внешняя обработка")].join(' · '));
   const changes=impact.changes.map(c=>'<details class="metricDetails"><summary>'+
@@ -649,19 +681,13 @@ function reviewPackage(revision,digest,next,probe=null) {
   form(msg("Применить конфигурацию"),'settings',
     (probe?'':'<div class="detailAction">'+state(msg("Пакет проверен"),'ok')+code('r'+revision+' → '+short(digest))+'</div>')+
     (probe?probeSummary(probe):next.elapsed_ms!=null?'<p>'+msg('Проверка пройдена')+' · '+ms(next.elapsed_ms)+'</p>':'')+
-    (!probe&&next.model_changes?.length?"<div class=\"inset\"><h3>"+msg("Изменения моделей")+"</h3>"+next.model_changes.map(m=>
-      '<div>'+state(m.previous?msg("Новая ревизия"):msg("Новая модель"),'warn')+'</div>'+code(m.id)+
-      (m.dimensions?"<small>"+msg("Вектор ·")+" "+Number(m.dimensions)+" "+msg("значений")+"</small>":'')+
-      (m.previous?"<small>"+msg("Было ·")+" "+esc(m.previous)+'</small>':'')+
-      (m.revision!==m.id?"<small>"+msg("Ревизия ·")+" "+esc(m.revision)+'</small>':'')).join('')+'</div>':'')+
-    '<details class="inset"'+(probe?'':' open')+'><summary>'+msg("Узлы")+' · '+next.nodes.length+'</summary>'+rows.join('')+'</details>'+
-    (next.nodes.some(n=>n.external)?"<p class=\"warn\">"+msg("В пакете есть внешний провайдер. Проверьте маршруты и права ключей.")+"</p>":'')+
-    (routes.length?'<details class="inset"><summary>'+msg("Маршруты")+' · '+routes.length+'</summary>'+routes.join('')+'</details>':'')+
-    (!probe&&eligible.length?"<div class=\"inset\"><label>"+msg("Репетиция Chat")+"<select id=\"trial\">"+
+    packageChanges(next,probe,focus)+
+    "<div class=\"inset\"><h3>"+msg("Права доступа")+"</h3>"+(changes||"<p>"+msg("Без изменений")+"</p>")+'</div>'+
+    (!probe&&eligible.length?'<details class="inset nodeInfo"><summary>'+msg("Сравнить маршруты Chat")+'</summary>'+
+      '<label>'+msg("Ключ и модель")+'<select id="trial">'+
       options(eligible.map(([k,m],i)=>[String(i),keyName(k)+' · '+(m.aliases[0]||m.id)]),'0')+
       "</select></label><button type=\"button\" class=\"secondary\" id=\"rehearse\">"+msg("Сравнить 20 примеров")+"</button>"+
-      "<p id=\"trialResult\" role=\"status\">"+msg("Без сетевых вызовов модели и временных ограничений узлов.")+"</p></div>":'')+
-    "<div class=\"inset\"><h3>"+msg("Права доступа")+"</h3>"+(changes||"<p>"+msg("Без изменений")+"</p>")+'</div>'+
+      "<p id=\"trialResult\" role=\"status\">"+msg("Без сетевых вызовов модели и временных ограничений узлов.")+"</p></details>":'')+
     (impact.jobs.length?"<details class=\"metricDetails\"><summary>"+msg("Недоступные задания ·")+" "+impact.jobs.length+
       '</summary>'+impact.jobs.map(j=>'<p>'+esc(j.tenant)+' · '+code(j.id)+'</p>').join('')+'</details>':'')+
     (impact.resets.length?"<p class=\"warn\">"+msg("Настройки и блокировка сбросятся для узлов")+" "+esc(impact.resets.join(', '))+'.</p>':'')+
@@ -1119,7 +1145,7 @@ function inventory(node,initial='view'){
           const {digest}=await query('prepare',{id,vectors,external:node.external});
           const elapsed_ms=Math.round(performance.now()-started);
           const next=await api(admin+'console/inspect',{digest});
-          if($('modal').open)reviewPackage(revision,digest,{...next,elapsed_ms});
+          if($('modal').open)reviewPackage(revision,digest,{...next,elapsed_ms},null,node.id);
         }catch(error){
           if(error.message==='412')throw error;
           feedback(error.message==='503'?msg("Узел занят или отключён. Повторите позже."):msg("Модель не прошла проверку каталога, ID или формата ответа. Активная конфигурация сохранена."));
@@ -1224,7 +1250,7 @@ function addServer(values={}){
     updateKind();
   });
   updateKind();
-  $('staged').onclick=packageForm;
+  $('staged').onclick=()=>packageForm();
   $('serverKey').value=values.key||'';
   $('serverUrl').oninput=()=>{$('serverKey').value=''};
   $('scheduled').onchange=()=>{$('hours').hidden=!$('scheduled').checked};

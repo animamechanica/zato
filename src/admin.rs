@@ -267,37 +267,73 @@ async fn inspect(
         .store
         .impact(plan, candidate.bundle.clone(), old.revision)
         .await?;
-    let nodes: Vec<_> = candidate
-        .bundle
-        .registry
+    // Compare the registries themselves. The live console omits models without
+    // enabled offers and cannot reconstruct their previous aliases.
+    let before = &old.bundle.registry;
+    let after = &candidate.bundle.registry;
+    let alias_changes: Vec<_> = before
+        .aliases
+        .keys()
+        .chain(after.aliases.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|alias| {
+            let previous = before.aliases.get(alias);
+            let model = after.aliases.get(alias);
+            (previous != model).then(|| json!({"alias":alias,"previous":previous,"model":model}))
+        })
+        .collect();
+    let nodes: Vec<_> = after
         .deployments
         .iter()
         .filter(|d| d.enabled && d.offerings.iter().any(|o| o.approved))
-         .map(|d| {
-            let settings=state.settings.get(&d.id);
+        .map(|d| {
+            let settings = state.settings.get(&d.id);
+            let previous = before.deployments.iter().find(|p| p.enabled && p.id == d.id);
+            let mut old_offers: BTreeMap<_, _> = previous
+                .into_iter()
+                .flat_map(|p| &p.offerings)
+                .filter(|o| o.approved)
+                .map(|o| (&o.id, o))
+                .collect();
+            let mut models = BTreeSet::new();
+            let mut changed = BTreeSet::new();
+            for offer in d.offerings.iter().filter(|o| o.approved) {
+                models.insert(&offer.model);
+                let prev = old_offers.remove(&offer.id);
+                if prev != Some(offer) {
+                    changed.insert(&offer.model);
+                    if let Some(prev) = prev {
+                        changed.insert(&prev.model);
+                    }
+                }
+            }
+            changed.extend(old_offers.values().map(|o| &o.model));
+            let removed: Vec<_> = changed.difference(&models).copied().collect();
+            changed.retain(|model| models.contains(model));
             json!({"id":d.id,"provider":d.provider,
+                "models":models,"changed_models":changed,"removed_models":removed,
                 "name":settings.map_or("",|v| v.name.as_str()),
-                "max_inflight":settings.map_or(candidate.bundle.registry.capacity_groups[&d.capacity_group],|v|v.max_inflight),
+                "max_inflight":settings.map_or(after.capacity_groups[&d.capacity_group],|v|v.max_inflight),
                 "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT,|v|v.timeout_secs),
-                "external":candidate.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external")})
+                "external":after.provider(&d.provider).is_some_and(|p|p.data_policy=="external")})
         })
         .collect();
-    let model_changes: Vec<_> = candidate
-        .bundle
-        .registry
+    let model_changes: Vec<_> = after
         .models
         .iter()
         .filter_map(|m| {
-            let previous = old.bundle.registry.model(&m.id).map(|p| &p.revision);
+            let previous = before.model(&m.id).map(|p| &p.revision);
             (previous != Some(&m.revision)).then(|| {
-                let dimensions=candidate.bundle.registry.deployments.iter()
+                let dimensions=after.deployments.iter()
                     .flat_map(|d|&d.offerings).filter(|o|o.model==m.id).find_map(|o|o.dimensions());
                 json!({"id":m.id,"revision":m.revision,"previous":previous,"dimensions":dimensions,"operations":m.operations})
             })
         })
         .collect();
     Ok(Json(
-        json!({"model_changes":model_changes,"nodes":nodes,"aliases":candidate.bundle.registry.aliases,"state":state,"impact":impact}),
+        json!({"model_changes":model_changes,"nodes":nodes,"aliases":after.aliases,
+            "alias_changes":alias_changes,"state":state,"impact":impact}),
     ))
 }
 

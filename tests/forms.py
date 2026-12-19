@@ -119,6 +119,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--remote", metavar="SSH_HOST")
     parser.add_argument("--first", action="store_true")
+    parser.add_argument("--review", action="store_true")
     parser.add_argument("--peers",action="store_true")
     parser.add_argument("--layout", action="store_true")
     parser.add_argument("--walk", action="store_true")
@@ -172,6 +173,39 @@ def main():
             registry["providers"][1].update(data_policy="external", processing_chain_private=False)
             registry["deployments"][1].update(base_url=origin,
                 auth={"mode": "file", "ref": "file:/run/secrets/synthetic"})
+
+        if args.review:
+            from core import issue
+            from mock_chat import MODEL
+            public = "sample-cloud/qwen3.6-unlim-noreason"
+            long_id = "pyannote/wespeaker-voxceleb-resnet34-LM"
+            servers = {"a": a, "b": b}
+
+            def setup(registry, routes, bindings):
+                configure(registry)
+                home, away = registry["deployments"]
+                for model in [public, long_id]:
+                    registry["models"].append(dict(registry["models"][0], id=model))
+                home["offerings"].append(dict(home["offerings"][0], id="a.long",
+                                               upstream_model="long", model=long_id))
+                away["offerings"][0]["model"] = public
+                registry["aliases"].update({"chat/unlim": public, "chat/old": MODEL})
+
+            def update(registry):
+                del registry["aliases"]["chat/old"]
+                registry["aliases"].update({"speaker/wespeaker": long_id, "chat/default": public})
+
+            with patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
+                    root, servers, extra=setup) as (data, admin, op, _):
+                issue(admin, op, providers=["a"], models=[MODEL, long_id])
+                stage = root / "staged" / "new"
+                stage.mkdir(parents=True)
+                digest = bundle(stage, servers, update, extra=setup)
+                stage.rename(stage.with_name(digest))
+                rev = call(admin, ADMIN + "/config", op)
+                run_browser(args, admin, data, op, digest, Path(__file__).with_name("review.cjs"))
+                assert call(admin, ADMIN + "/config", op) == rev and not b.calls
+            return
 
         with backend(handler=Collector) as sink, patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
                 root, {"a": a}, stderr_logs=False,

@@ -116,6 +116,11 @@ function plotHours(count){
 }
 plotHours(12);
 const sampleIds=['chat/default','asr/local','embed/local','speaker/wespeaker'];
+$('sampleAliases').innerHTML=aliasChanges([
+  {alias:'chat/default',previous:'local-chat-v1',model:'local-chat-v2'},
+  {alias:'speaker/wespeaker',model:'pyannote/wespeaker-voxceleb-resnet34-LM'},
+  {alias:'asr/old',previous:'speech-v1'}
+]);
 $('samplePreview').innerHTML=listPreview(sampleIds);
 $('sampleList').innerHTML=sampleIds.map(code).join('<br>');
 $('sampleRange').addEventListener('select-option',e=>plotHours(Number(e.detail)));

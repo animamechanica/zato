@@ -3,6 +3,21 @@ const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
 const code = v => '<code>'+esc(v)+'</code>';
 
+// A target can be much wider than its alias. Keep both names selectable.
+function aliasChanges(entries) {
+  if(!entries.length)return '';
+  const target=(title,name)=>'<div><dt>'+title+'</dt><dd>'+code(name)+'</dd></div>';
+  return '<section class="inset ui-aliases"><h3>'+msg("Псевдонимы моделей")+' · '+entries.length+'</h3>'+
+    entries.map(({alias,previous,model})=>{
+      const label=!model?msg("Удалится"):previous?msg("Изменится"):msg("Добавится");
+      const values=previous&&model
+        ?target(msg("Было"),previous)+target(msg("Станет"),model)
+        :target(msg("Модель"),model||previous);
+      return '<div class="ui-alias"><div>'+code(alias)+'<span class="ui-badge badge-pill '+
+        (previous?'badge-warning':'badge-success')+'">'+label+'</span></div><dl>'+values+'</dl></div>';
+    }).join('')+'</section>';
+}
+
 // Keep the full list in the row's keyboard-accessible details.
 function listPreview(items){
   if(!items.length)return '—';

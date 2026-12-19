@@ -245,6 +245,8 @@ def alias_change(root, a):
         call(data, ROUTE, "invalid", chat(), 401)
         call(data, ROUTE, token, chat("hit"))
         rev = call(admin, CONFIG, op)["revision"]
+        preview = call(admin, ADMIN + "/console/inspect", op, dict(digest=digest))
+        assert preview["alias_changes"] == [dict(alias=ALIAS, previous=MODEL, model=new)]
         change(admin, op, rev, CONFIG + "/activate", dict(digest=digest))
         wait_until(ready)
         call(data, ROUTE, token, chat("miss"))

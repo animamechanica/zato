@@ -106,13 +106,13 @@ pub struct Credential {
     pub reference: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 pub struct Relay {
     pub deployment: String,
     pub response_model: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 pub struct Offer {
     pub relay: Option<Relay>,
     pub id: String,
@@ -145,13 +145,13 @@ impl Offer {
     }
 }
 
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Deserialize, serde::Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum Domain {
     Range { min: i64, max: i64 },
     Enum(Vec<String>),
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 pub struct Limits {
     pub max_input_bytes: u64,
     pub max_audio_seconds: Option<u32>,
