@@ -465,6 +465,7 @@ impl Recent {
         let row = json!({
             "id":event["request_id"], "at":event["timestamp_ms"],
             "operation":event["operation"], "model":event["requested_model"], "resolved":event["model"],
+            "model_revision":event["model_revision"], "generations":event["generations"],
             "node":event["deployment"], "code":event["http_status"],
             "outcome":event["outcome"], "ms":event["duration_ms"],
             "tenant":event["tenant_id"], "key_id":event["key_id"],
@@ -627,6 +628,12 @@ impl Trace {
         (ms(gateway), (self.attempts > 0).then(|| ms(upstream)))
     }
 
+    pub fn model_revision(&mut self, model: Option<&crate::registry::Model>) {
+        self.meta["model_revision"] = json!(model.map(|m| &m.revision));
+    }
+    pub fn generations(&mut self, count: usize) {
+        self.meta["generations"] = json!(count);
+    }
     pub fn attempt(
         &mut self,
         requested: &str,

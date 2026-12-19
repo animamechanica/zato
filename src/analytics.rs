@@ -51,9 +51,20 @@ pub async fn report(State(s): State<Shared>, req: Request) -> Result<Json<Value>
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as i64;
-        aggregate(&history, q, now)
-            .map(Json)
-            .map_err(|_| UNAVAILABLE)
+        let node = q.filters.get("node").cloned();
+        let mut report = aggregate(&history, q, now).map_err(|_| UNAVAILABLE)?;
+        let mut events = s
+            .store
+            .timeline(
+                report["start"].as_i64().ok_or(UNAVAILABLE)?,
+                report["end"].as_i64().ok_or(UNAVAILABLE)?,
+                node.as_deref(),
+            )
+            .map_err(|_| UNAVAILABLE)?;
+        report["events_truncated"] = json!(events.len() > 200);
+        events.truncate(200);
+        report["events"] = json!(events);
+        Ok(Json(report))
     })
     .await
     .map_err(|_| UNAVAILABLE)?

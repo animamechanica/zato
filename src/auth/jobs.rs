@@ -227,7 +227,19 @@ impl Store {
 
     /// Only for validated replies from this job's pinned owner. Persist evidence
     /// of acceptance even if the submitting key was revoked during the request.
+    #[cfg(test)]
     pub async fn job_update(&self, id: String, upstream: String, status: String) -> Result<Job> {
+        self.job_transition(id, upstream, status)
+            .await
+            .map(|(job, _)| job)
+    }
+
+    pub async fn job_transition(
+        &self,
+        id: String,
+        upstream: String,
+        status: String,
+    ) -> Result<(Job, bool)> {
         let terminal = matches!(status.as_str(), "succeeded" | "failed" | "cancelled");
         if !valid_upstream(&upstream)
             || !(terminal || matches!(status.as_str(), "queued" | "running"))
@@ -256,7 +268,8 @@ impl Store {
                 row.upstream = Some(upstream);
                 row.status = status;
             }
-            Ok(row)
+            let completed = advance && row.status == "succeeded";
+            Ok((row, completed))
         })
         .await
     }

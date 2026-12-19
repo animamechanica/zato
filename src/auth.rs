@@ -404,6 +404,34 @@ impl Store {
             .map(|(digest, _, state)| (digest, state.drained)))
     }
 
+    /// Small operator-facing timeline. Never expose audit reasons or secrets.
+    pub fn timeline(&self, from: i64, until: i64, node: Option<&str>) -> Result<Vec<Value>> {
+        let db = self.open(false)?;
+        let mut stmt=db.prepare(
+            "SELECT event_id, occurred_at, action, json_extract(details_json,'$.id'),
+             json_extract(details_json,'$.settings')
+             FROM audit_events WHERE occurred_at>=?1 AND occurred_at<?2
+             AND action IN ('config.activate','config.sync','deployment.settings','deployment.drain')
+             AND (?3 IS NULL OR action LIKE 'config.%' OR json_extract(details_json,'$.id')=?3)
+             ORDER BY event_id DESC LIMIT 201")?;
+        let mut events = Vec::new();
+        let mut rows = stmt.query(params![from / 1000, until / 1000, node])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get::<_, Option<String>>(3)?;
+            let settings = row
+                .get::<_, Option<String>>(4)?
+                .and_then(|v| serde_json::from_str::<Value>(&v).ok());
+            let limits = id.as_ref().and_then(|key| settings.as_ref()?.get(key));
+            events.push(
+                json!({"revision":row.get::<_,i64>(0)?,"at":row.get::<_,i64>(1)?*1000,
+                "action":row.get::<_,String>(2)?,"node":id,
+                "max_inflight":limits.and_then(|v|v.get("max_inflight")),
+                "timeout_secs":limits.and_then(|v|v.get("timeout_secs"))}),
+            );
+        }
+        Ok(events)
+    }
+
     pub fn committed_state(&self) -> Result<Option<(String, i64, Activation)>> {
         let db = self.open(false)?;
         let row: Option<(String, i64, String)> = db

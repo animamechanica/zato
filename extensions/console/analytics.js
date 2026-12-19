@@ -1,6 +1,7 @@
 'use strict';
 
-const dimensions={tenant:msg("Клиент"),key_id:msg("Ключ"),node:msg("Узел"),model:msg("Модель")};
+const dimensions={tenant:msg("Клиент"),key_id:msg("Ключ"),node:msg("Узел"),model:msg("Модель"),
+  operation:msg("Операция"),resolved:msg("Назначение"),model_revision:msg("Версия"),outcome:msg("Итог")};
 const periods=[['1',msg("За час")],['6',msg("За 6 часов")],['24',msg("За сутки")],['168',msg("За 7 дней")],['720',msg("За 30 дней")],
   ['2160',msg("За 90 дней")],['8760',msg("За год")],['17520',msg("За 2 года")]];
 const fmt=new Intl.NumberFormat(uiLocale,{maximumFractionDigits:2});
@@ -83,6 +84,8 @@ function nodeSummary(node) {
     metricDetails(msg("Все показатели Gufo"),g,nodeMetrics)+'</section>';
 }
 const charts={
+  model_calls:[msg("Вызовы модели"),number],attempts:[msg("Попытки"),number],
+  generations:[msg("Генерации"),number],model_success:[msg("Успешность модели"),pct],
   requests:[msg("Запросы"),number],errors:[msg("Ошибки и обрывы"),number],
   hit_rate:[msg("Попадания в кеш"),pct],p95_ms:[msg("Время ответа · p95"),elapsed],
   p50_ms:[msg("Время ответа · p50"),elapsed],
@@ -98,33 +101,49 @@ const stamp=(at,step)=>new Date(at).toLocaleString(uiLocale,step>=86400000?
   {hour:'2-digit',minute:'2-digit'}:{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 const interval=step=>step>=86400000?number(step/86400000)+" "+msg("дн."):
   step>=3600000?number(step/3600000)+" "+msg("ч"):number(step/60000)+" "+msg("мин");
+function eventLabel(e){
+  const title=e.action==='deployment.settings'?msg("Настройки узла"):
+    e.action==='deployment.drain'?msg("Вывод узла"):msg("Смена пакета");
+  return [title+' #'+e.revision,e.node,e.max_inflight?msg("Параллельно")+' '+e.max_inflight:'',
+    e.timeout_secs?msg("Таймаут")+' '+e.timeout_secs+' '+msg("с"):''].filter(Boolean).join(' · ');
+}
 function chart(report,field) {
+  const events=new Map();
+  for(const e of report.events||[]){
+    const i=Math.floor((e.at-report.start)/report.step);
+    if(!events.has(i))events.set(i,[]);
+    events.get(i).push(eventLabel(e));
+  }
   const [title,format]=charts[field];
   const values=report.series.map((row,i)=>{
     if(!row.requests&&report.covered_ms[i]<report.step)return null;
+    if(row.work_samples<row.requests&&['model_calls','attempts','generations','model_success'].includes(field))return null;
     return field==='cached'&&!row.cache_samples?null:row[field];
   });
-  const max=field==='hit_rate'?1:Math.max(...values.filter(Number.isFinite),0)||1;
+  const max=['hit_rate','model_success'].includes(field)?1:Math.max(...values.filter(Number.isFinite),0)||1;
   const x=i=>stamp(report.start+i*report.step,report.step);
   const width=300/values.length;
   const bars=values.map((n,i)=>{
     const y=n==null?0:Math.min(96,Math.max(2,96*n/max));
     const row=report.series[i];
-    const count=field.startsWith('ttft')?row.ttft_samples:
+    const count=field==='model_success'?row.model_calls:field.startsWith('ttft')?row.ttft_samples:
       ['hit_rate','cached'].includes(field)?row.cache_samples:
       field.startsWith('gateway')?row.gateway_samples:field.startsWith('upstream')?row.upstream_samples:row.requests;
     const quality=report.covered_ms[i]===report.step?'':i===values.length-1?msg(" · текущий"):msg(" · неполные данные");
+    const changes=events.get(i)||[];
+    const note=changes.length?' · '+changes.slice(0,2).join(' · ')+(changes.length>2?' +'+(changes.length-2):''):'';
     const text=x(i)+' – '+x(i+1)+' · '+(n==null?msg('Нет замеров'):format(n))+
-      (row.requests?' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests:'')+quality;
+      (row.requests?' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests:'')+quality+note;
     return '<g tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'"><title>'+esc(text)+'</title>'+
       '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
-      (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+'</g>';
+      (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+
+      (changes.length?'<circle class="marker" cx="'+(i+.5)*width+'" cy="5" r="3"/>':'')+'</g>';
   }).join('');
   const body='<svg role="group" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
     '<path d="M0 2H300 M0 50H300 M0 98H300"/>'+bars+'</svg>'+
     '<div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
     '<p role="status">'+(values.some(Number.isFinite)?msg("Интервал ·")+" "+interval(report.step):msg("Нет замеров за период"))+'</p>';
-  return {body,peak:format(max)};
+  return {body,peak:values.some(Number.isFinite)?format(max):'—'};
 }
 function plotPanel(id,heading){
   return '<div class="sheet plot"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
@@ -152,14 +171,24 @@ function metricTable(metrics) {
 
 function filterBar(report) {
   const box=(label,id,items,selected)=>'<label>'+label+'<select id="'+id+'" class="ui-control">'+options(items,selected)+'</select></label>';
-  return box(msg("Период"),'period',periods,String(statsQuery.hours))+
-    Object.entries(dimensions).map(([field,title])=>{
+  const fields=Object.entries(dimensions).map(([field,title])=>{
       const selected=statsQuery.filters[field]||'';
       const ids=new Set(report.filters[field]||[]);
       if(selected)ids.add(selected);
       const entries=Array.from(ids,id=>[id,labelFor(field,id)]);
       return box(title,'by-'+field,[['',msg("Все")],...entries],selected);
-    }).join('');
+    });
+  const extra=Object.keys(dimensions).slice(4).some(k=>statsQuery.filters[k]);
+  return box(msg("Период"),'period',periods,String(statsQuery.hours))+fields.slice(0,4).join('')+
+    '<details id="moreFilters"'+(extra?' open':'')+'><summary>'+msg("Операция, назначение, версия и итог")+'</summary>'+
+    '<div>'+fields.slice(4).join('')+'</div></details>';
+}
+function workSummary(t){
+  const values=[[msg('Вызовы модели'),number(t.model_calls)],[msg('Попытки'),number(t.attempts)],
+    [msg('Генерации'),number(t.generations)],[msg('Успешность модели'),pct(t.model_success)]];
+  const missing=t.requests-t.work_samples;
+  return (t.work_samples?'<div class="workCounts">'+values.map(([k,v])=>'<span>'+k+' <strong>'+v+'</strong></span>').join('')+'</div>':'')+
+    (missing?'<p class="help">'+msg('Без детализации в старой истории ·')+' '+number(missing)+'</p>':'');
 }
 function drawReport(data) {
   const t=data.total;
@@ -173,8 +202,9 @@ function drawReport(data) {
     stat(msg("Первый байт"),ms(t.ttfb_ms),msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms))+
     stat(msg("Ответ · p95"),elapsed(t.p95_ms),msg("Медиана ·")+" "+elapsed(t.p50_ms))+
     timing('ZATO · p95',t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
-    timing(msg("Узел · p95"),t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+'</section>';
-  const notes="<p class=\"help\">"+msg("ZATO учитывает обработку и проксирование без ожидания клиента и узла.")+" "+
+    timing(msg("Узел · p95"),t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+'</section>'+workSummary(t);
+  const notes='<p class="help">'+msg("Повторы отправки считаются попытками. Опрос статуса и скачивание не запускают модель. Генерации учитывают готовые ответы, аудио, изображения и впервые завершённые музыкальные задания.")+'</p>'+
+    "<p class=\"help\">"+msg("ZATO учитывает обработку и проксирование без ожидания клиента и узла.")+" "+
     msg("Ожидание узла включает сеть и все попытки. Для WebSocket измерено только подключение.")+" "+
     msg("Процентили рассчитаны отдельно, складывать их нельзя.")+"</p>"+
     "<p class=\"help\">"+msg("Кеш — доля входных токенов из кеша. Счётчик получен для")+" "+t.cache_samples+
@@ -215,6 +245,7 @@ function drawReport(data) {
       const drill=e.target.closest('[data-label]');
       if(!drill||root.hasAttribute('aria-busy'))return;
       statsQuery.filters[statsQuery.group]=drill.dataset.label;
+      if($('by-'+statsQuery.group).closest('details'))$('moreFilters').open=true;
       renderAnalytics();
     };
   }
@@ -235,7 +266,9 @@ function drawReport(data) {
       }
     }
   };
-  update(part('warning'),warning);
+  const marks=data.events?.length?'<p class="help configurationKey">'+msg("Точки на графиках отмечают изменения конфигурации.")+
+    (data.events_truncated?' '+msg("Показаны последние 200 изменений."):'')+'</p>':'';
+  update(part('warning'),warning+marks);
   update(part('summary'),summary);
   update(part('notes'),notes);
   update(part('insights'),insights(data));
@@ -328,7 +361,8 @@ function insights(data){
     msg("Дольше всего занимает ожидание узла. Проверьте очередь, сеть и размер запроса."):
     t.gateway_p95_ms>=2*t.upstream_p95_ms&&t.gateway_p95_ms>=10?
       msg("Задержка выше в ZATO. Проверьте нагрузку шлюза."):'';
-  const details=(slower?'<p><strong>'+slower+'</strong></p>':'')+load+
+  const timeline=(data.events||[]).slice(0,5).map(e=>'<p>'+esc(stamp(e.at,3600000)+' · '+eventLabel(e))+'</p>').join('');
+  const details=timeline+(slower?'<p><strong>'+slower+'</strong></p>':'')+load+
     '<p>'+msg("Время наблюдения")+' · '+pct(coverage)+'</p>'+
     (t.requests?'<p>'+msg('Замеры')+' · '+msg('Кеш')+' '+t.cache_samples+' / '+t.requests+
       ' · TTFT '+t.ttft_samples+' / '+t.requests+'</p>':'')+
@@ -336,6 +370,7 @@ function insights(data){
     (t.ttft_samples?'<p>TTFT · p95 · '+ms(t.ttft_p95_ms)+'</p>':'');
   const labels=[
     ['requests',msg('Запросы'),number],['p95_ms',msg('Ответ · p95'),elapsed],
+    ['gateway_p50_ms','ZATO · p50',ms],['upstream_p50_ms',msg('Узел · p50'),ms],
     ['upstream_p95_ms',msg('Узел · p95'),ms],['gateway_p95_ms','ZATO · p95',ms],
     ['ttft_p95_ms','TTFT · p95',ms],['queue',msg("Среднее в очереди"),ms],
     ['tokens',msg("Средний вход в токенах"),number],
@@ -366,5 +401,21 @@ function insights(data){
   });
   const hint=ok?msg("Отмечены рост задержки от 25% и 10 мс, рост ошибок от 5 п. п. и падение кеша от 10 п. п."):
     msg("Для подсветки нужны два полных периода. Минимум 20 наблюдений в каждом, для p95 — 100.");
-  return details+header+'<dl>'+diff.join('')+'</dl><p class="help">'+hint+'</p>';
+  const reasons=ok?diagnosis(before,after,c):[];
+  return (reasons.length?'<p><strong>'+msg("Что проверить")+'</strong> · '+reasons.join(' ')+'</p>':'')+details+header+'<dl>'+diff.join('')+'</dl><p class="help">'+hint+'</p>';
+}
+
+function diagnosis(before,after,comparison){
+  const reasons=[];
+  const increased=(a,b)=>a!=null&&b!=null&&b>=1.25*a&&b-a>=10;
+  if(Math.min(before.gateway_samples,after.gateway_samples)>=100&&
+      increased(before.gateway_p95_ms,after.gateway_p95_ms))
+    reasons.push(msg("Выросло время внутри ZATO. Проверьте загрузку шлюза."));
+  if(Math.min(before.upstream_samples,after.upstream_samples)>=100&&
+      increased(before.upstream_p95_ms,after.upstream_p95_ms))
+    reasons.push(msg("Дольше ждём узел. Проверьте сеть и общую очередь узла."));
+  if(Math.min(comparison.previous_metrics.prompt_tokens?.[1]||0,comparison.current_metrics.prompt_tokens?.[1]||0)>=20&&
+      before.tokens>0&&after.tokens>=1.25*before.tokens)
+    reasons.push(msg("Вход стал длиннее. Сравните размер контекста и долю кеша."));
+  return reasons;
 }

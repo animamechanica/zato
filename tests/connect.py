@@ -149,6 +149,11 @@ def test(root, app, peer):
         wait_until(lambda:all(n["state"]=="ready" for n in call(admin,CONSOLE,op)["nodes"]))
         assert call(admin,CONSOLE,op)["nodes"][1]["reserve_for"]=="owner"
         assert post(dict(node="peer",action="view"),path=DISC)["history"]==events
+        markers=call(admin,ADMIN+"/analytics",op,dict(hours=1,group="operation"))["events"]
+        assert any(m["action"]=="config.activate" for m in markers)
+        limits,=[m for m in markers if m["action"]=="deployment.settings"]
+        assert limits["node"]=="peer" and limits["max_inflight"]==2 and limits["timeout_secs"]==30
+        assert "reason" not in limits
         assert call(data,ROUTE,key,chat(model="tiny"))["model"]=="tiny"
 
         assert peer.calls[-1][1]["Authorization"]=="Bearer "+second

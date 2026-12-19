@@ -125,7 +125,7 @@ async function run(page) {
   await page.click('.scanNode');
   await shown('#inventoryRows [data-link]');
   assert.match(await page.innerText('#inventoryRows'),/request type/);
-  assert.match(await page.innerText('#inventoryRows'),/voice activity detection/);
+  assert.match(await page.innerText('#inventoryRows'),/requires a private node/);
   assert.match(await page.innerText('#inventoryRows'),/Already connected on peer/);
   assert.equal(await page.locator('#inventoryRows button').count(),1);
   await shot('manual-models-390');
@@ -626,6 +626,26 @@ async function run(page) {
   assert.equal(await page.evaluate(()=>scrollY),mobileTop);
   assert.equal(await page.inputValue('#chooseMetric'),'ttfb_ms');
   await shot('analytics-390');
+  for(const field of ['operation','resolved','model_revision','outcome']){
+    await page.click('[data-group='+field+']');
+    await shown('#report:not([aria-busy])');
+    assert(await page.locator('#by-'+field+' option').count()>1,field);
+    assert.equal(await page.inputValue('#by-tenant'),'browser-client');
+  }
+  await page.click('.drill');
+  await shown('#report:not([aria-busy])');
+  assert(await page.locator('#moreFilters').evaluate(el=>el.open));
+  await page.selectOption('#by-outcome','');
+  await shown('#report:not([aria-busy])');
+  const reasons=await page.evaluate(()=>{
+    const a={gateway_samples:100,upstream_samples:100,gateway_p95_ms:10,upstream_p95_ms:40,tokens:100};
+    const metrics={prompt_tokens:[10000,100]};
+    return ['gateway_p95_ms','upstream_p95_ms','tokens'].map(k=>
+      diagnosis(a,{...a,[k]:a[k]*3},{previous_metrics:metrics,current_metrics:metrics}));
+  });
+  assert(reasons.every(r=>r.length===1)&&new Set(reasons.flat()).size===3);
+  await page.click('[data-group=model]');
+  await shown('#report:not([aria-busy])');
   await page.setViewportSize({width:320,height:710});
   await shot('analytics-320');
   await page.setViewportSize({width:1366,height:840});

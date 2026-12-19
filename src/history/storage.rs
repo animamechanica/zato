@@ -225,8 +225,14 @@ pub(super) fn visit(
         db.prepare("SELECT at,labels,stats FROM rollups WHERE at>=?1 AND at<?2 ORDER BY at DESC")?;
     let mut rows = q.query(params![start, end])?;
     while let Some(row) = rows.next()? {
-        let labels =
+        let mut values: Vec<String> =
             serde_json::from_str(&row.get::<_, String>(1)?).map_err(|_| Error::InvalidQuery)?;
+        // v1 summaries have four dimensions. Never project current aliases
+        // or model revisions onto historical requests.
+        if values.len() == 4 {
+            values.resize_with(DIMENSIONS.len(), String::new);
+        }
+        let labels: Labels = values.try_into().map_err(|_| Error::InvalidQuery)?;
         let summary =
             serde_json::from_str(&row.get::<_, String>(2)?).map_err(|_| Error::InvalidQuery)?;
         f(row.get(0)?, labels, summary);

@@ -97,6 +97,7 @@ pub async fn open(
     if !s.ready(&d.id) {
         return Err(UNAVAILABLE);
     }
+    trace.model_revision(s.bundle.registry.model(&o.model));
     trace.attempt(&q.model, &o.model, &d.provider, &d.id, 0);
     let mut health = 502;
     let result = timeout(WRITE, connect(request, &key, trace, &mut health))

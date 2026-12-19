@@ -101,6 +101,8 @@ def reports(admin, op, ids, rows):
     assert report(hours=720)["comparison"] is not None
     assert full["dropped"] == 0 and not full["filters_truncated"]
     assert total["requests"] == 21 and total["errors"] == 1 and total["complete"] == 3
+    assert total["attempts"] == total["model_calls"] == total["work_samples"] == 21
+    assert total["generations"] == 20 and total["model_errors"] == 1
     assert (total["input"], total["output"]) == (200, 12)
     # 20/20 and 0/80 give 20%. Missing counters never enter the denominator.
     assert total["cache_samples"] == 2 and total["cache_input"] == 100
@@ -133,7 +135,8 @@ def reports(admin, op, ids, rows):
     assert metrics["ttft_ms"] == [first_tokens[0], 1]
 
     groups = dict(tenant={"alpha": 2, "beta": 19}, key_id=dict(zip(ids, [1, 1, 19])),
-                  node={"a-01": 19, "b-01": 2}, model={ALIAS: 20, MODEL: 1})
+                  node={"a-01": 19, "b-01": 2}, model={ALIAS: 20, MODEL: 1},
+                  operation={"llm.chat":21},resolved={MODEL:21},model_revision={"test-r1":21})
     for field, counts in groups.items():
         result = report(field)
         assert result["total"] == total and result["group_count"] == len(counts)

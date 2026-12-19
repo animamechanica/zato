@@ -128,6 +128,7 @@ pub async fn send(
             .checked_sub(trace.elapsed())
             .filter(|t| !t.is_zero())
             .ok_or(TIMEOUT)?;
+        trace.model_revision(s.bundle.registry.model(&o.model));
         trace.attempt(
             &q.model,
             &o.model,
@@ -259,7 +260,10 @@ pub async fn send(
         }
         let mut outcome = "ok";
         trace.usage = match payload {
-            Payload::Image(_) => Usage::default(),
+            Payload::Image(_) => {
+                trace.generations(body["data"].as_array().ok_or(UPSTREAM)?.len());
+                Usage::default()
+            }
             Payload::Decision(d) => {
                 let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
                 d.validate(&body, model, o)?

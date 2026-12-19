@@ -834,6 +834,7 @@ async fn check_model(
         "/admin/v1/check-model",
     );
     trace.check_mode(check.stream);
+    trace.model_revision(s.bundle.registry.model(&o.model));
     trace.attempt(&o.model, &o.model, &d.provider, &d.id, len);
     let request = s.upstreams[&d.id]
         .routed(&binding.path, s.gateway_id, &[], o)?

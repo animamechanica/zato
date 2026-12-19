@@ -3,8 +3,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub const DIMENSIONS: [&str; 4] = ["tenant", "key_id", "node", "model"];
-pub type Labels = [String; 4];
+pub const DIMENSIONS: [&str; 8] = [
+    "tenant",
+    "key_id",
+    "node",
+    "model",
+    "operation",
+    "resolved",
+    "model_revision",
+    "outcome",
+];
+pub type Labels = [String; DIMENSIONS.len()];
 pub type Metrics = BTreeMap<String, (f64, usize)>;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -124,6 +133,8 @@ impl Histogram {
 pub struct Totals {
     pub requests: usize,
     errors: usize,
+    #[serde(default)]
+    work: Work,
     complete: usize,
     prompt: Option<u64>,
     output: Option<u64>,
@@ -139,6 +150,43 @@ pub struct Totals {
     ttft: Histogram,
 }
 
+// A request may have zero model attempts, multiple retries, or many images.
+// Music completion belongs to the single committed terminal transition.
+#[derive(Default, Serialize, Deserialize)]
+struct Work {
+    known: usize,
+    attempts: usize,
+    calls: usize,
+    failed: usize,
+    generations: usize,
+}
+impl Work {
+    fn record(&mut self, row: &Value) {
+        let (Some(op), Some(n)) = (row["operation"].as_str(), row["attempts"].as_u64()) else {
+            return;
+        };
+        self.known += 1;
+        if let Some(count) = row["generations"].as_u64() {
+            self.generations += count as usize;
+        }
+        if n == 0 || op.starts_with("job.") {
+            return;
+        }
+        self.attempts += n as usize;
+        self.calls += 1;
+        if row["outcome"] != "ok" {
+            self.failed += 1;
+        } else if row["generations"].is_null()
+            && matches!(
+                op,
+                "llm.chat" | "llm.responses" | "audio.speak" | "audio.transcribe"
+            )
+        {
+            self.generations += 1;
+        }
+    }
+}
+
 fn tokens(value: &Value) -> Option<u64> {
     // Limit outliers to a range that can also be added exactly by the UI.
     value.as_u64().filter(|n| *n <= u32::MAX.into())
@@ -148,6 +196,11 @@ impl Totals {
     pub fn merge(&mut self, other: &Self) {
         self.requests += other.requests;
         self.errors += other.errors;
+        self.work.known += other.work.known;
+        self.work.attempts += other.work.attempts;
+        self.work.calls += other.work.calls;
+        self.work.failed += other.work.failed;
+        self.work.generations += other.work.generations;
         self.complete += other.complete;
         if let Some(n) = other.prompt {
             *self.prompt.get_or_insert(0) += n;
@@ -166,6 +219,7 @@ impl Totals {
     }
     fn record(&mut self, r: &Value) {
         self.requests += 1;
+        self.work.record(r);
         self.errors += usize::from(r["outcome"] != "ok");
         self.durations.observe(&r["ms"]);
         self.gateway_us.observe_fractional_ms(&r["gateway_ms"]);
@@ -190,6 +244,9 @@ impl Totals {
     pub fn result(self) -> Value {
         json!({
             "requests": self.requests,"errors":self.errors,"complete":self.complete,
+            "work_samples":self.work.known,"attempts":self.work.attempts,"model_calls":self.work.calls,
+            "model_errors":self.work.failed,"generations":self.work.generations,
+            "model_success":(self.work.calls>0).then(||1.-self.work.failed as f64/self.work.calls as f64),
             "input": self.prompt, "output": self.output, "cache_samples":self.cache_samples,
             "cache_input":self.cache_input, "cached":self.cached,
             "hit_rate":(self.cache_input>0).then(||self.cached as f64/self.cache_input as f64),
@@ -230,6 +287,25 @@ mod tests {
         assert_eq!(t["gateway_p95_ms"], 0.923);
         assert!((119.1..=119.35).contains(&t["upstream_p95_ms"].as_f64().unwrap()));
         assert_eq!(merged.metrics["upstream_ms"], (119.35, 1));
+    }
+
+    #[test]
+    fn work_excludes_preflight_and_counts_verified_results() {
+        let mut t = Totals::default();
+        for row in [
+            json!({"operation":"llm.chat","attempts":0,"outcome":"invalid_key"}),
+            json!({"operation":"llm.chat","attempts":2,"outcome":"ok"}),
+            json!({"operation":"image.generate","attempts":1,"outcome":"ok","generations":3}),
+            json!({"operation":"llm.chat","attempts":1,"outcome":"disconnected"}),
+        ] {
+            t.record(&row);
+        }
+        let v = t.result();
+        assert_eq!(v["requests"], 4);
+        assert_eq!(v["attempts"], 4);
+        assert_eq!(v["model_calls"], 3);
+        assert_eq!(v["model_errors"], 1);
+        assert_eq!(v["generations"], 4);
     }
 
     #[test]

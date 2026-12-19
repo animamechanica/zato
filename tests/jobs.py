@@ -331,7 +331,29 @@ def exercise(root, a, b):
         assert RESULT not in raw
 
 
+def count_work(root, app):
+    from core import gateway
+    with gateway(root, {"a":app}, extra=music) as (data,admin,op,_):
+        key = grant(admin,op,providers=["a"])["secret"]
+        first = submit(data,key,"one")
+        assert submit(data,key,"one")["id"] == first["id"]
+        path = first["status_url"]
+        app.jobs[first["id"]]["status"]="succeeded"
+        for _ in range(58):
+            assert wire(data,path,key)["status"]=="succeeded"
+        wire(data,path+"/result",key)
+        def totals():
+            return call(admin,ADMIN+"/analytics",op,dict(hours=1,group="operation"))["total"]
+        wait_until(lambda:totals()["requests"]==61)
+        result=totals()
+        assert result["attempts"]==result["model_calls"]==result["generations"]==1, result
+        assert result["model_success"]==1
+        assert len(app.submits)==1
+
+
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp, adapter() as a:
+        count_work(Path(temp),a)
     with tempfile.TemporaryDirectory() as temp, adapter() as a, adapter() as b:
         exercise(Path(temp), a, b)
     print("PASS music jobs, idempotency, timeout, restart, owner pin, privacy, cancellation, WAV")

@@ -159,13 +159,18 @@ async fn update(
     {
         return Err(UPSTREAM);
     }
-    s.store
-        .job_update(job.id.clone(), native.id, native.status)
+    let (saved, completed) = s
+        .store
+        .job_transition(job.id.clone(), native.id, native.status)
         .await
         .map_err(|e| match e {
             zato::auth::Error::Unavailable => http::Fault::from(e),
             _ => UPSTREAM,
-        })
+        })?;
+    if completed {
+        trace.generations(1);
+    }
+    Ok(saved)
 }
 
 pub async fn submit(
@@ -239,6 +244,7 @@ pub async fn submit(
     }
     // From here on a cancellation, timeout or lost acknowledgement must not
     // release the idempotency key. Only the original app can resolve it.
+    trace.model_revision(s.bundle.registry.model(&o.model));
     trace.attempt(
         &q.model,
         &o.model,
@@ -307,6 +313,7 @@ async fn follow(
             Method::GET
         }
     };
+    trace.model_revision(s.bundle.registry.model(&job.owner.model));
     trace.attempt(&job.owner.model, &job.owner.model, &d.provider, &d.id, 0);
     let request = s.upstreams[&d.id]
         .inference(method, &path, trace.id, ip)
