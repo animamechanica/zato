@@ -119,6 +119,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--remote", metavar="SSH_HOST")
     parser.add_argument("--peers",action="store_true")
+    parser.add_argument("--layout", action="store_true")
     parser.add_argument("--walk", action="store_true")
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
@@ -158,6 +159,9 @@ def main():
                 otlp_port=sink.server_port if args.browser == "webkit" else None
         ) as (data, admin, op, path):
             sink.mode = "ok"
+            if args.layout:
+                run_browser(args, admin, data, op, None, Path(__file__).with_name("layout.cjs"))
+                return
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"
             stage.mkdir(parents=True)

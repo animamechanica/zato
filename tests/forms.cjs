@@ -70,6 +70,10 @@ async function run(page) {
   await page.click('#kitGroup [value=node]');
   assert.match(await page.innerText('#kitGroupValue'),/alpha/);
   await shot('kit-mobile');
+  await page.locator('#samplePreview').press('Enter');
+  await shown('#sampleList');
+  assert.equal(await page.locator('#sampleList code').count(),4);
+  await shot('kit-preview-390');
   await page.click('#sampleFilter [value="Занят"]');
   assert.equal(await page.locator('#sampleTable tbody tr:visible').count(),1);
   await page.fill('#sampleSearch','missing');

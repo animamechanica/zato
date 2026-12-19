@@ -120,11 +120,15 @@ function chart(report,field) {
       '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
       (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+'</g>';
   }).join('');
-  return '<div class="sheet plot"><div class="detailAction"><h3>'+title+'</h3><span>'+format(max)+'</span></div>'+
-    '<svg role="group" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
+  const body='<svg role="group" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
     '<path d="M0 2H300 M0 50H300 M0 98H300"/>'+bars+'</svg>'+
     '<div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
-    '<p role="status">'+(values.some(Number.isFinite)?msg("Интервал ·")+" "+interval(report.step):msg("Нет замеров за период"))+'</p></div>';
+    '<p role="status">'+(values.some(Number.isFinite)?msg("Интервал ·")+" "+interval(report.step):msg("Нет замеров за период"))+'</p>';
+  return {body,peak:format(max)};
+}
+function plotPanel(id,heading){
+  return '<div class="sheet plot"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
+    '<div class="plotBody" id="'+id+'"></div></div>';
 }
 function breakdown(data) {
   const field=statsQuery.group;
@@ -180,10 +184,11 @@ function drawReport(data) {
     const tabs=Object.entries(dimensions).map(([id,title])=>
       '<button type="button" value="'+id+'" data-group="'+id+'" aria-pressed="'+(statsQuery.group===id)+'">'+title+'</button>').join('');
     const select=Object.entries(charts).map(([field,[title]])=>[field,title]);
+    const chooser='<select class="ui-control" id="chooseMetric" aria-label="'+msg("Метрика на графике")+'">'+
+      options(select,t.gateway_samples?'gateway_p95_ms':'p95_ms')+'</select>';
     root.innerHTML='<div data-part="warning"></div><div data-part="summary"></div><details class="sheet insights"><summary>' + msg("Что изменилось и где задержка") + '</summary><div data-part="insights"></div><details><summary>' + msg("Как читать показатели") + '</summary><div data-part="notes"></div></details></details>'+
-      '<section class="plots"><div id="requestsPlot"></div><div id="cachePlot"></div>'+
-      "<div class=\"selectPlot\"><label><select class=\"ui-control\" id=\"chooseMetric\" aria-label=\""+msg("Метрика на графике")+"\">"+
-      options(select,t.gateway_samples?'gateway_p95_ms':'p95_ms')+'</select></label><div id="thirdPlot"></div></div></section>'+
+      '<section class="plots">'+plotPanel('requestsPlot','<h3>'+charts.requests[0]+'</h3>')+
+      plotPanel('cachePlot','<h3>'+charts.hit_rate[0]+'</h3>')+plotPanel('thirdPlot',chooser)+'</section>'+
       "<section class=\"sheet split\"><div class=\"detailAction\"><h2>"+msg("Сравнение")+"</h2>"+
       "<vetka-segments aria-label=\""+msg("Группировать по")+"\">"+tabs+'</vetka-segments></div>'+
       '<div data-part="groups"></div></section><div data-part="metrics"></div><div data-part="nodes"></div>'+
@@ -234,11 +239,15 @@ function drawReport(data) {
   update(part('summary'),summary);
   update(part('notes'),notes);
   update(part('insights'),insights(data));
-  update($('requestsPlot'),chart(data,'requests'));
-  update($('cachePlot'),chart(data,'hit_rate'));
-  const plot=()=>update($('thirdPlot'),chart(data,$('chooseMetric').value));
-  $('chooseMetric').onchange=plot;
-  plot();
+  function drawPlot(id,field){
+    const el=$(id),{peak,body}=chart(data,field);
+    el.parentElement.querySelector('.plotHead span').textContent=peak;
+    update(el,body);
+  }
+  drawPlot('requestsPlot','requests');
+  drawPlot('cachePlot','hit_rate');
+  $('chooseMetric').onchange=()=>drawPlot('thirdPlot',$('chooseMetric').value);
+  $('chooseMetric').onchange();
   update(part('groups'),breakdown(data));
   const expanded=$('extra')?.open;
   update(part('metrics'),metricTable(data.metrics));

@@ -115,6 +115,9 @@ function plotHours(count){
   });
 }
 plotHours(12);
+const sampleIds=['chat/default','asr/local','embed/local','speaker/wespeaker'];
+$('samplePreview').innerHTML=listPreview(sampleIds);
+$('sampleList').innerHTML=sampleIds.map(code).join('<br>');
 $('sampleRange').addEventListener('select-option',e=>plotHours(Number(e.detail)));
 for(const card of document.querySelectorAll('.kit-fields')){
   const details=document.createElement('details');

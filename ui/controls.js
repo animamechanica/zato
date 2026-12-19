@@ -1,4 +1,15 @@
 'use strict';
+const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
+const code = v => '<code>'+esc(v)+'</code>';
+
+// Keep the full list in the row's keyboard-accessible details.
+function listPreview(items){
+  if(!items.length)return '—';
+  return '<span class="ui-list-preview" title="'+esc(items.join(', '))+'">'+code(items[0])+
+    (items.length>1?'<span class="ui-badge badge-neutral badge-pill">+'+(items.length-1)+'</span>':'')+'</span>';
+}
+
 // Vetka RunFilter. The selected button stays in the DOM during data updates.
 class VetkaSegments extends HTMLElement {
   connectedCallback(){

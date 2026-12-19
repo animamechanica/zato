@@ -1,9 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
-  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
 const icon = name => '<svg aria-hidden="true"><use href="#'+name+'"/></svg>';
-const code = v => '<code>'+esc(v)+'</code>';
 const time = t => new Date(t).toLocaleTimeString(uiLocale);
 const state = (text,tone='') => {
   const [variant,glyph]=({ok:['','check'],warn:['badge-warning','pulse'],bad:['badge-danger','stop']})[tone]||['badge-neutral',''];
@@ -237,18 +234,24 @@ const columns={
   keys:[msg("Клиент и ключ"),msg("Провайдеры"),msg("Модели"),msg("Лимит"),msg("Истекает")],
   requests:[msg("Время"),msg("Модель"),msg("Узел"),msg("Задержка"),msg("Токены"),msg("Статус")]
 };
-const narrow={nodes:[0,2,4], models:[0,1,3],keys:[0,1,3],requests:[0,1,5]};
+const narrow={nodes:[0,2,4],models:[0,1,3],keys:[0,1,2,3,4],requests:[0,1,5]};
+function keyExpiry(expires){
+  if(!expires)return msg("Бессрочно");
+  const date=new Date(expires*1000);
+  return esc(date.toLocaleDateString(uiLocale))+'<small>'+esc(date.toLocaleTimeString(uiLocale))+'</small>';
+}
 function cells(section,item) {
   switch(section) {
     case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.name||item.id)+'</strong></span>'+
       (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':''),
       code(item.provider)+(item.external?"<small>"+msg("Внешний")+"</small>":''),nodeState(item)+(item.discovery?.error?"<small>"+msg("Ошибка сверки")+"</small>":item.discovery?.changes?"<small>"+msg("Изменений ·")+" "+item.discovery.changes+'</small>':item.discovery?.updated?"<small>"+msg("Модель обновлена")+"</small>":''),code(item.capacity_group),
       item.inflight+(item.max_inflight?' / '+item.max_inflight:'')];
-    case 'models': return [code(item.id),code(item.aliases.join(', ')||'—'),
+    case 'models': return [code(item.id),item.aliases.map(code).join('<br>')||'—',
       '<code title="'+esc(item.revision)+'">'+esc(short(item.revision))+'</code>',new Set(item.offers.map(o=>o.node)).size];
     case 'keys': return ['<strong>'+esc(snapshot.stand?keyName(item):item.tenant)+'</strong><small>'+esc(short(item.id))+(item.policy.gateway?' · ZATO':'')+'</small>',
-      code(item.policy.providers.join(', ')),code(item.policy.models.join(', ')),
-      item.policy.max_inflight,item.expires?esc(new Date(item.expires*1000).toLocaleString(uiLocale)):msg("Бессрочно")];
+      item.policy.providers.length>2?listPreview(item.policy.providers):item.policy.providers.map(code).join(', '),
+      '<span class="wide">'+listPreview(item.policy.models)+'</span><span class="modelCount">'+item.policy.models.length+'</span>',
+      item.policy.max_inflight,keyExpiry(item.expires)];
     case 'requests': return [code(time(item.at)),code(item.model),code(item.node),
       code(elapsed(item.ms))+(Number.isFinite(item.gateway_ms)?'<small>ZATO · '+ms(item.gateway_ms)+'</small>':''),
       code(total(item.usage)),outcome(item)];
@@ -315,7 +318,7 @@ function table(section,limit) {
   const all=section==='nodes'&&!snapshot.stand&&snapshot.nodes.some(n=>n.discovery)?
     "<button class=\"scanAll secondary\" title=\""+msg("Обновить модели всех узлов")+"\" aria-label=\""+msg("Обновить модели всех узлов")+"\""+
     (scanning?' disabled':'')+'>'+icon('reload')+"<span>"+msg("Обновить все")+"</span></button>":'';
-  return '<div class="sheet registryTable"><table><thead><tr>'+header+'<th'+(all?'':" aria-label=\""+msg("Подробности")+"\"")+'>'+all+'</th></tr></thead><tbody>'+body+'</tbody></table></div>';
+  return '<div class="sheet registryTable"><table class="'+section+'"><thead><tr>'+header+'<th'+(all?'':" aria-label=\""+msg("Подробности")+"\"")+'>'+all+'</th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 function options(items,selected) {
@@ -378,9 +381,15 @@ function show(title,html,glyph='list') {
   const first=$('detail').querySelector('[autofocus]');
   (first||$('dismiss')).focus({preventScroll:true});
 }
+function detailRows(fields){
+  return fields.map(([name,value])=>{
+    const list=Array.isArray(value);
+    const body=list?value.map(code).join('')||'—':esc(value);
+    return '<div'+(list?' class="detailList"':'')+'><dt>'+esc(name)+'</dt><dd>'+body+'</dd></div>';
+  }).join('');
+}
 function details(label,fields) {
-  const entries=fields.map(([name,value])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value)+'</dd></div>');
-  show(label,'<dl>'+entries.join('')+'</dl>');
+  show(label,'<dl>'+detailRows(fields)+'</dl>');
 }
 function inspect(section,v) {
   if(section==='nodes'){
@@ -391,19 +400,20 @@ function inspect(section,v) {
       ...(v.state==='closed'?[[msg("Ближайшее открытие"),v.next_open?new Date(v.next_open*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Срок истёк")]]:[]),
       [msg("Проверка"),v.check?probe(v.check):msg("Нет данных")],
       ...(v.last_error?[[msg("Последний сбой проверки"),probe(v.last_error)]]:[]),
-      [msg("В работе"),v.inflight],...(v.max_inflight?[[msg("Лимит узла"),v.max_inflight]]:[]),[msg("Модели"),models.map(m=>m.id).join(', ')||'—']]);
+      [msg("В работе"),v.inflight],...(v.max_inflight?[[msg("Лимит узла"),v.max_inflight]]:[]),[msg("Модели"),models.map(m=>m.id)]]);
   }else if(section==='models'){
     const pinned=Object.keys(v.pinned||{});
-    details(v.id,[[msg("Ревизия"),v.revision],[msg("Псевдонимы"),v.aliases.join(', ')||'—'],
-      ...(pinned.length?[[msg("С провайдером"),pinned.join(', ')]]:[]),
+    details(v.id,[[msg("Ревизия"),v.revision],[msg("Псевдонимы"),v.aliases],
+      ...(pinned.length?[[msg("С провайдером"),pinned]]:[]),
       ...(v.output_fingerprint?[[msg("Отпечаток"),v.output_fingerprint]]:[]),
       ...v.offers.map(o=>[o.node+(o.external?" "+msg("· внешний"):''),!isText(o)?(isApp(o)?appTypes[o.operation].label+' · '+o.profile:o.operation):
         textOperations[o.operation][0]+' · '+(o.dimensions?o.dimensions+'D · '+o.features.join(', '):
           o.features.includes('sse')?msg("JSON и SSE"):'JSON')])]);
   }else if(section==='keys'){
     const p=v.policy;
-    details(keyName(v),[['ID',v.id],...(p.gateway?[[msg('Тип узла'),'ZATO']]:[]),[msg("Клиент"),v.tenant],[msg("Модели"),p.models.join(', ')],
-      [msg("Провайдеры"),p.providers.join(', ')],[msg("Операции"),p.operations.join(', ')],
+    details(keyName(v),[['ID',[v.id]],...(p.gateway?[[msg('Тип узла'),'ZATO']]:[]),[msg("Клиент"),v.tenant],
+      [msg("Истекает"),v.expires?new Date(v.expires*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Бессрочно")],[msg("Модели"),p.models],
+      [msg("Провайдеры"),p.providers.join(', ')],[msg("Операции"),p.operations.length>2?p.operations:p.operations.join(', ')],
       [msg("Частная сеть"),p.private_only?msg("Обязательна"):msg("По выбору")],[msg("Параллельных"),p.max_inflight],
       [msg("Резервный узел"),p.allow_fallbacks?msg("Разрешён"):msg("Запрещён")]]);
   }else{

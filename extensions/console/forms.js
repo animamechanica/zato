@@ -522,13 +522,13 @@ async function editNode(item) {
   const chat=info.offerings.some(o=>['llm.chat','llm.responses'].includes(o.operation));
   const models=[...new Set(info.offerings.map(o=>o.upstream_model))];
   const wasOff=item.state==='draining';
-  const bindings=[
+  const bindings=detailRows([
     [msg("Тип узла"),item.kind==='zato'?'ZATO':'OpenAI Compatible'],
     [msg("Приложение"),info.app.startsWith('linked-')?'HTTP API':info.app],
     ...(item.owner?[[msg("Владелец"),item.owner]]:[]),
     ...(item.window?[[msg("Расписание"),scheduleLabel(item.window)]]:[]),[msg("Доступ"),info.auth_mode==='file'?msg("Ключ на шлюзе"):msg("Без ключа")],
-    [msg("Модели"),models.join(', ')],[msg("Группа"),item.capacity_group]
-  ].map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('');
+    [msg("Модели"),models],[msg("Группа"),item.capacity_group]
+  ]);
   form(msg("Изменить узел"),'pencil',
     '<div class="inset nodeInfo"><div class="detailAction"><h3>'+esc(item.id)+'</h3>'+
     state(item.external?msg("Внешний"):msg("Частный"),item.external?'warn':'ok')+'</div>'+

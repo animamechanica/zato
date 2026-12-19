@@ -306,6 +306,9 @@ vetka-segments.ui-segmented button:focus-visible {outline-offset:-3px}
 }
 :root[data-tone=ink] vetka-segments.ui-segmented {border-color:var(--border-subtle)}
 .ui-row {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.ui-list-preview {display:flex;align-items:center;gap:8px;min-width:0}
+.ui-list-preview code {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ui-list-preview .ui-badge {flex:none;min-height:22px;padding:0 7px;font-size:12px}
 button.ui-button.ghost {border-color:transparent;color:var(--muted-foreground)}
 button.ui-button:is(.outline,.ghost):hover {background:var(--surface-2);color:var(--foreground)}
 button.ui-button.sm {min-height:32px;padding:4px 10px;--button-font:14px;--button-icon:18px}
