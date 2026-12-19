@@ -3,7 +3,7 @@ use crate::server::Runtime;
 use axum::{Router, response::IntoResponse, routing::get};
 
 macro_rules! file {
-    ($mime:literal, $path:literal) => {
+    ($mime:literal, $path:expr) => {
         get(
             |axum::Extension(addr): axum::Extension<std::net::SocketAddr>| async move {
                 asset(addr, $mime, include_bytes!(concat!("../", $path)))
@@ -13,7 +13,23 @@ macro_rules! file {
 }
 
 pub fn pages() -> Router<Runtime> {
-    Router::new()
+    let mut pages = Router::new();
+    macro_rules! catalog {
+        ($lang:literal) => {
+            pages = pages.route(
+                concat!("/ui/locales/", $lang, ".json"),
+                file!("application/json", concat!("ui/locales/", $lang, ".json")),
+            );
+        };
+    }
+    catalog!("en");
+    catalog!("de");
+    catalog!("es");
+    catalog!("fr");
+    catalog!("pt");
+    catalog!("ja");
+    catalog!("zh");
+    pages
         .route(
             "/",
             file!("text/html; charset=utf-8", "extensions/console/index.html"),

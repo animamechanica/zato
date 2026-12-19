@@ -7,13 +7,13 @@
   <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/console.css">
   <script defer src="/i18n.js"></script>
-  <script defer src="/ui/controls.js"></script>
-  <script defer src="/console.js"></script>
-  <script defer src="/analytics.js"></script>
-  <script defer src="/forms.js"></script>
-  <script defer src="/app-forms.js"></script>
+  <link rel="preload" as="script" href="/ui/controls.js">
+  <link rel="preload" as="script" href="/console.js">
+  <link rel="preload" as="script" href="/analytics.js">
+  <link rel="preload" as="script" href="/forms.js">
+  <link rel="preload" as="script" href="/app-forms.js">
 </head>
-<body class="shell-grid locked">
+<body hidden class="shell-grid locked">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
   <symbol id="brand" viewBox="0 0 30 30"><path fill="currentColor" stroke="none" d="M1 3H29L24 9H1ZM13 11H22L8 27H0ZM14 21H29V27H9Z"/></symbol>
   <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
@@ -79,7 +79,10 @@
 </aside>
 <main id="main">
   <div class="utilities">
-    <button id="language" type="button" class="square" lang="en" aria-label="English" title="English">EN</button>
+    <label class="localePicker square">
+      <span aria-hidden="true"></span>
+      <select id="language" aria-label="Язык"></select>
+    </label>
     <a class="square" id="kitLink" href="/ui" title="Компоненты" aria-label="Компоненты" target="_blank" rel="noopener"><svg><use href="#palette"/></svg></a>
     <button id="theme" class="square" title="Сменить тему" aria-label="Тёмная тема">
       <svg class="sun"><use href="#sun"/></svg><svg class="moon"><use href="#moon"/></svg>

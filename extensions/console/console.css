@@ -89,8 +89,8 @@ main {min-width:0;position:relative;padding:22px 24px 44px}
 
 /* Metrics and compact registries */
 .stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.stat {padding:12px 14px;min-width:0;display:block;background:var(--surface-1);border:2px solid var(--border-subtle);border-radius:var(--radius-md)}
-.metric-label {display:inline-flex;align-items:center;gap:8px;padding:3px 10px;
+.stat {padding:12px 14px;min-width:0;overflow-wrap:anywhere;hyphens:auto;display:block;background:var(--surface-1);border:2px solid var(--border-subtle);border-radius:var(--radius-md)}
+.metric-label {display:inline-flex;align-items:center;max-width:100%;gap:8px;padding:3px 10px;
   border-radius:var(--radius-pill);background:var(--ink);color:var(--paper);font:800 14px/20px var(--font-display)}
 .metric-label:before,.diamond,#host:before {content:"";width:10px;height:10px;transform:rotate(45deg);background:var(--accent);flex:none}
 .stat strong {display:block;margin-top:7px;font:850 36px/1.1 var(--font-display);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
@@ -187,7 +187,7 @@ td .row svg {width:18px}
   :is(.models,.nodes,.requests) tbody tr {border-top:1px solid var(--border-subtle);padding-block:8px}
   :is(.models,.nodes,.requests) td {height:auto;border:0;padding-block:0}
   :is(.models,.nodes,.requests) :is(th,td):last-child {grid-row:1/3;grid-column:-2;width:auto}
-  .models tr {grid-template-columns:minmax(0,1fr) 48px calc(32px + var(--gutter))}
+  .models tr {grid-template-columns:minmax(0,1fr) 64px calc(32px + var(--gutter))}
   .models :is(th,td):nth-child(4) {grid-area:1/2/3/3;text-align:center;padding:0}
   .models th:nth-child(2),.registryTable .nodes thead,.nodes td:nth-child(5) {display:none}
   .models td:nth-child(2),.nodes td:nth-child(3) {padding-left:var(--gutter);color:var(--muted-foreground)}
@@ -564,7 +564,12 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   border-top:1px solid var(--border-subtle);padding-block:6px}
 .directoryKey:hover {background:var(--surface-2)}
 
-#language {font:800 14px var(--font-display)}
+label.localePicker {position:relative;display:inline-flex;align-items:center;justify-content:center;
+  gap:4px;font:800 14px var(--font-display)}
+.localePicker::after {content:"";width:5px;height:5px;border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
+.localePicker select {position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.localePicker:focus-within {outline:2px solid var(--focus-ring);outline-offset:2px}
 @media(max-width:369px){
   .sidebar-brand .square {width:34px}
 }

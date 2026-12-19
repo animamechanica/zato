@@ -7,10 +7,10 @@
   <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/console.css">
   <script defer src="/i18n.js"></script>
-  <script defer src="/ui/controls.js"></script>
-  <script defer src="/ui/kit.js"></script>
+  <link rel="preload" as="script" href="/ui/controls.js">
+  <link rel="preload" as="script" href="/ui/kit.js">
 </head>
-<body class="shell-grid">
+<body hidden class="shell-grid">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
   <symbol id="brand" viewBox="0 0 30 30"><path fill="currentColor" stroke="none" d="M1 3H29L24 9H1ZM13 11H22L8 27H0ZM14 21H29V27H9Z"/></symbol>
   <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
@@ -67,7 +67,10 @@
  <div class="wrap kit">
   <header class="app-header" id="kit">
     <h1>Компоненты</h1>
-    <button id="language" type="button" class="square" lang="en" aria-label="English" title="English">EN</button>
+    <label class="localePicker square">
+      <span aria-hidden="true"></span>
+      <select id="language" aria-label="Язык"></select>
+    </label>
     <button class="ui-button secondary" id="theme"><svg><use href="#moon"/></svg><span>Тёмная тема</span></button>
   </header>
   <section class="kit-hero" data-tone="ink">

@@ -103,7 +103,7 @@ function nodeSummary(node,history) {
     if(g.ttft_ms!=null||g.queue_ms!=null)cards.push(stat(msg("Первый токен"),ms(g.ttft_ms),msg("Очередь ·")+" "+ms(g.queue_ms)));
   }
   return '<section class="sheet telemetry" data-node="'+esc(node.id)+'"><div class="detailAction"><h2>'+esc(name)+'</h2>'+
-    code(node.telemetry?number(sample.age_secs)+" "+msg("с назад"):msg("Нет данных"))+'</div><p>'+note+'</p>'+
+    code(node.telemetry?msg("{n} с назад").replace('{n}',number(sample.age_secs)):msg("Нет данных"))+'</div><p>'+note+'</p>'+
     '<div class="stats">'+cards.join('')+'</div><div class="nodeHistory"><div class="detailAction"><h3></h3>'+
     '<select class="ui-control" aria-label="'+esc(msg("Метрика на графике")+' · '+name)+'"></select></div><div class="nodePlot"></div></div>'+
     '<div class="readings">'+(node.telemetry?telemetryDetails(sample):'')+'</div></section>';
@@ -281,7 +281,7 @@ function performanceView(data){
     const value=speed?m.generation?.[0]/n:m[metric.value];
     if(!n||!Number.isFinite(value))continue;
     const version=m.revision&&models.some(other=>other.model===m.model&&other.revision!==m.revision)?' · '+m.revision:'';
-    rows.push({title:m.model+version,value,note:msg(speed?'Замеры':'Вызовы')+' · '+number(n)});
+    rows.push({title:m.model+version,value,note:(speed?msg('Замеры'):msg('Вызовы'))+' · '+number(n)});
   }
   rows.sort((a,b)=>speed?b.value-a.value:a.value-b.value);
   const format=speed?n=>number(n)+' '+msg('ток/с'):elapsed;
@@ -367,7 +367,7 @@ function drawReport(data) {
   const timing=(label,p95,p50,count,id)=>stat(label,ms(p95),count?
     msg("Медиана ·")+" "+ms(p50)+" "+msg("· замеров")+" "+number(count):msg("Нет замеров"),id);
   const summary='<section class="stats">'+stat(msg("Запросы"),number(t.requests),msg("Сбои и обрывы ·")+" "+number(t.errors),'requestCount')+
-    stat('Cache hit rate',pct(t.hit_rate),cached,'hitRate')+
+    stat(msg('Доля попаданий в кеш'),pct(t.hit_rate),cached,'hitRate')+
     stat(msg("Первый байт"),ms(t.ttfb_ms),msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms))+
     stat(msg("Ответ · p95"),elapsed(t.p95_ms),msg("Медиана ·")+" "+elapsed(t.p50_ms))+
     timing('ZATO · p95',t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+

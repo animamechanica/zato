@@ -50,7 +50,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     await page.press('#token','Enter');
     for(const lang of ['ru','en']){
       if(lang==='en'){
-        await Promise.all([page.waitForEvent('load'),page.click('#language')]);
+        await Promise.all([page.waitForEvent('load'),page.selectOption('#language',lang)]);
         await page.click('#theme');
       }
       await page.waitForSelector('.telemetry');

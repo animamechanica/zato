@@ -206,7 +206,34 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
     '<button class="'+(danger?'danger':'primary')+'" id="submit" type="submit">'+submit+'</button></div></form>',glyph);
   const edit=$('edit');
   $('cancel').onclick=()=>$('modal').close();
+  function clearFieldError(){
+    const field=edit.querySelector('[aria-errormessage="fieldError"]');
+    field?.removeAttribute('aria-errormessage');
+    field?.removeAttribute('aria-invalid');
+    $('fieldError')?.remove();
+  }
+  // Keep the browser's constraints, but show the first error in the UI language.
+  edit.addEventListener('invalid',e=>{
+    e.preventDefault();
+    const field=e.target;
+    if(field!==edit.querySelector('input:invalid,textarea:invalid,select:invalid'))return;
+    const error=document.createElement('p');
+    error.id='fieldError';
+    error.className='feedback';
+    error.setAttribute('role','alert');
+    error.textContent=field.type==='checkbox'?msg('Подтвердите выбор.'):
+      field.validity.patternMismatch?msg('Латинские буквы, цифры, дефис, точка и подчёркивание.'):
+      field.validity.typeMismatch?msg('Проверьте адрес.'):
+      field.type==='number'?msg('Введите целое число от {min} до {max}.')
+        .replace('{min}',field.min).replace('{max}',field.max):msg('Заполните поле.');
+    clearFieldError();
+    (field.closest('label,.numeric')||field).after(error);
+    field.setAttribute('aria-invalid','true');
+    field.setAttribute('aria-errormessage',error.id);
+    field.focus();
+  },true);
   edit.oninput=e=>{
+    if(e.target.getAttribute('aria-errormessage')==='fieldError')clearFieldError();
     e.target.removeAttribute('aria-invalid');
     feedback('');
   };
@@ -1401,7 +1428,7 @@ function nodeKey(item,info){
   const peer=item.kind==='zato';
   form(info.auth_mode==='file'?msg('Заменить ключ'):msg('Добавить ключ'),'key',
     '<div class="inset"><strong>'+esc(item.id)+'</strong>'+code(info.base_url)+'</div>'+
-    '<label>'+msg(peer?'Ключ другого ZATO':'Ключ провайдера')+
+    '<label>'+(peer?msg('Ключ другого ZATO'):msg('Ключ провайдера'))+
     '<input type="password" id="replacement" required autofocus maxlength="4096" autocomplete="new-password" spellcheck="false">'+
     (peer?'<small>'+keyHint('zato')+'</small>':'')+'</label>'+
     '<p class="help">'+msg('Сначала проверим каталог с новым ключом. При ошибке настройки сохранятся без изменений.')+'</p>',

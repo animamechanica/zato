@@ -413,7 +413,7 @@ function inspect(section,v) {
   if(section==='nodes'){
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
     const probe=c=>[({timeout:msg("Таймаут"),connect:msg("Нет соединения"),transport:msg("Ошибка сети")})[c.result]||c.result,
-      ms(c.ms),c.age+" "+msg("с назад")].join(' · ');
+      ms(c.ms),msg("{n} с назад").replace('{n}',number(c.age))].join(' · ');
     details(nodeLabel(v.id),[[msg("Тип узла"),v.kind==="zato"?"ZATO":"OpenAI Compatible"],[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],[msg("Группа"),v.capacity_group],
       ...(v.state==='closed'?[[msg("Ближайшее открытие"),v.next_open?new Date(v.next_open*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Срок истёк")]]:[]),
       [msg("Проверка"),v.check?probe(v.check):msg("Нет данных")],

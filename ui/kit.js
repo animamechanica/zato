@@ -42,7 +42,7 @@ reason.oninput=()=>{
 };
 const updateModels=modelSelection($('sampleModels'));
 $('resetKit').onclick=()=>{
-  document.querySelectorAll('input,textarea,select').forEach(field=>{
+  document.querySelectorAll('input,textarea,select:not(#language)').forEach(field=>{
     if(field.type==='checkbox')field.checked=field.defaultChecked;
     else if(field.tagName==='SELECT')field.selectedIndex=0;
     else field.value=field.defaultValue;

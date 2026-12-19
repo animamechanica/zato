@@ -89,7 +89,7 @@ function modelSelection(fieldset){
   function update(){
     const n=fields.filter(input=>input.checked).length;
     count.textContent=n+' / '+fields.length;
-    button.textContent=msg(n===fields.length&&n>0?'Снять выбор':'Выбрать все модели');
+    button.textContent=n===fields.length&&n>0?msg('Снять выбор'):msg('Выбрать все модели');
     button.disabled=fields.length===0;
   }
   button.onclick=()=>{

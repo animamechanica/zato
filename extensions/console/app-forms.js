@@ -66,7 +66,7 @@ function decisionQuestion(){
     const lines=$('criteria').value.split('\n').map(s=>s.trim()).filter(Boolean);
     const max=type==='choice'?52:10;
     if(lines.length<2||lines.length>max||new Set(lines).size!==lines.length)
-      return feedback(msg("Укажите от 2 до")+" "+max+" "+msg("разных вариантов. Введите каждый с новой строки."),$('criteria'));
+      return feedback(msg("Укажите от 2 до {n} разных вариантов. Введите каждый с новой строки.").replace('{n}',max),$('criteria'));
     question.criteria=type==='choice'?Object.fromEntries(lines.map(k=>[k,null])):lines;
   }
   return question;
@@ -82,7 +82,7 @@ function decisionResult(answer){
       '<strong>'+pct(p)+'</strong></div>').join('')+
     '<small class="help">'+(provider?msg("Уверенность сообщает модель. Полосы показывают вероятности вариантов."):
       choice?msg("Уверенность учитывает число вариантов. Полосы показывают вероятность каждого."):
-      msg("Оценка — средний балл по шкале от 0 до")+" "+(Object.keys(answer.legend).length-1)+'.')+'</small>';
+      msg("Оценка — средний балл по шкале от 0 до {n}.").replace('{n}',Object.keys(answer.legend).length-1))+'</small>';
 }
 const audioFormats=['wav','mp3','m4a','mp4','ogg','opus','aac','flac','webm'];
 function speechFields(upload){
@@ -142,8 +142,9 @@ function audioUpload(model,offer,diarized){
   body.append('file',file,'audio.'+ext);
   return body;
 }
+const decimalSeparator=new Intl.NumberFormat(uiLocale).formatToParts(1.1).find(p=>p.type==='decimal').value;
 const segmentTime=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')+
-  (uiLocale.startsWith('ru')?',':'.')+Math.floor(t*10)%10;
+  decimalSeparator+Math.floor(t*10)%10;
 function intervalsResult({segments},diarize){
   if(!segments.length)return '<p>'+msg("Речь не обнаружена.")+'</p>';
   const badge=diarize?msg("Говорящих ·")+" "+new Set(segments.map(s=>s.speaker)).size:

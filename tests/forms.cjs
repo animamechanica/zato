@@ -56,10 +56,10 @@ async function run(page) {
   assert.equal(await page.locator('#sampleHistory .mean').count(),5);
   assert.equal(await page.locator('#sampleHours button').count(),168);
   assert.equal(await page.locator('#sampleRank progress').count(),2);
-  await Promise.all([page.waitForEvent('load'),click('language')]);
+  await Promise.all([page.waitForEvent('load'),page.selectOption('#language','en')]);
   await shown('html[lang=en] #kit');
   assert.equal(await page.innerText('#kit h1'),'Components');
-  await Promise.all([page.waitForEvent('load'),click('language')]);
+  await Promise.all([page.waitForEvent('load'),page.selectOption('#language','ru')]);
   await shown('html[lang=ru] #kit');
   await page.fill('#client','нельзя');
   await shown('#client[aria-invalid=true]');
@@ -112,7 +112,7 @@ async function run(page) {
   await page.keyboard.press('Escape');
   await page.click('.sectionHead a[href="#nodes"]');
   await shown('.commands .scanAll');
-  await Promise.all([page.waitForEvent('load'),click('language')]);
+  await Promise.all([page.waitForEvent('load'),page.selectOption('#language','en')]);
   await shown('html[lang=en] .scanAll');
   await page.reload();
   await shown('html[lang=en] .scanAll');
@@ -156,7 +156,7 @@ async function run(page) {
   await page.click('.scanAll');
   await page.getByText('Nodes refreshed · 1 / 1').waitFor();
   assert.equal(await page.innerText('.scanAll'),'Refresh models');
-  await Promise.all([page.waitForEvent('load'),click('language')]);
+  await Promise.all([page.waitForEvent('load'),page.selectOption('#language','ru')]);
   await shown('html[lang=ru] .scanAll');
   await storage(true);
   await nav('overview');

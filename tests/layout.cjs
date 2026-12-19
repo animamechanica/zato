@@ -2,6 +2,7 @@
 const {readFileSync}=require('node:fs');
 const assert=require('node:assert/strict');
 const {op,admin,browser:engine}=JSON.parse(readFileSync(0,'utf-8'));
+const titles={ru:'Узлы',en:'Nodes',de:'Knoten',es:'Nodos',ja:'ノード',zh:'节点',fr:'Nœuds',pt:'Nós'};
 const ids=['speech/multilingual','qwen3.8-flash-next@ud-q4-k-xl',
   'pyannote/wespeaker-voxceleb-resnet34-LM','lab260/redimnet2-plus',
   'google/embeddinggemma-2@q8-0','sample-cloud/qwen3.6-unlim-noreason'];
@@ -51,6 +52,14 @@ function fixture(data){
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         await document.fonts.ready;
         const issues=[];
+        if(document.documentElement.lang!=='ru'){
+          for(const el of document.querySelectorAll('#workspace,.kit,dialog[open],#login:not([hidden])')){
+            if(el.closest('[hidden]'))continue;
+            const copy=el.innerText.split('\n').filter(line=>line.trim()!=='Русский').join(' ');
+            const untranslated=copy.match(/[а-яё]+/ig);
+            if(untranslated)issues.push('untranslated '+untranslated.slice(0,5).join(' '));
+          }
+        }
         const select=document.querySelector('#chooseMetric');
         if(select){
           const box=select.getBoundingClientRect();
@@ -70,18 +79,42 @@ function fixture(data){
         return issues;
       });
       if(issues.length)failures.push(name+' '+issues.join(', '));
-      if(process.env.ZATO_SHOTS==='-'&&/ru-(1234|390|320|1024|717|450|600)-/.test(name)){
+      if(process.env.ZATO_SHOTS==='-'&&
+          (/ru-(1234|390|320|1024|717|450|600)-/.test(name)||/-(390|1234)-(nodes|kit|login)$/.test(name))){
         console.log('PNG',name,(await page.screenshot({animations:'disabled'})).toString('base64'));
       }
     };
-    await page.goto(admin);
+    const langs=Object.keys(titles);
+    await page.setViewportSize({width:390,height:840});
+    for(const lang of langs){
+      const locale=({zh:'zh-CN',pt:'pt-BR'})[lang]||lang;
+      await page.goto(admin+'/?lang='+locale);
+      await page.waitForSelector('#token');
+      assert.equal(await page.inputValue('#language'),lang);
+      assert.equal(await page.getAttribute('html','lang'),locale);
+      assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),null);
+      await check(lang+'-390-login');
+      await page.goto(admin+'/ui?lang='+lang);
+      await page.waitForSelector('#sampleHours button');
+      await page.click('#resetKit');
+      assert.equal(await page.inputValue('#language'),lang);
+      assert.equal(await page.locator('#language option').count(),langs.length);
+      await page.evaluate(()=>window.scrollTo(0,0));
+      await check(lang+'-390-kit');
+    }
+    await page.goto(admin+'/?lang=invalid');
     await page.fill('#token',op);
+    assert.equal(await page.inputValue('#language'),'ru');
     await page.press('#token','Enter');
     await page.waitForSelector('#workspace');
-    for(const lang of ['ru','en']){
-      if(lang==='en'){
-        await Promise.all([page.waitForEvent('load'),page.click('#language')]);
-        await page.waitForSelector('html[lang=en] #workspace');
+    for(const lang of langs){
+      const initial=lang==='ru'||lang==='en';
+      if(lang!=='ru'){
+        await Promise.all([page.waitForEvent('load'),page.selectOption('#language',lang)]);
+        await page.waitForSelector('#workspace');
+        assert.equal(await page.inputValue('#language'),lang);
+        assert.equal(new URL(page.url()).hash,'#analytics');
+        assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),lang);
       }
       for(const section of ['keys','overview','nodes','models','requests','analytics']){
         await page.click('nav a[href="#'+section+'"]');
@@ -95,22 +128,33 @@ function fixture(data){
           assert.equal(await page.locator('.nodes tbody tr').count(),5);
           assert.equal(await page.locator('.nodes button').count(),5);
           assert.equal(await page.locator('.nodes .scanNode,.nodes .editNode,.scanAll:visible').count(),0);
-          assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),lang==='ru'?'Показать все 6':'View all 6');
+          if(initial)assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),lang==='ru'?'Показать все 6':'View all 6');
         }
         if(section==='nodes'){
           assert.equal(await page.locator('.nodes .scanNode.ghost').count(),6);
           assert.equal(await page.locator('.nodes .editNode').count(),0);
           assert.equal(await page.locator('.commands button:visible').count(),2);
-          assert.equal(await page.innerText('.commands .scanAll'),lang==='ru'?'Обновить модели':'Refresh models');
+          assert.equal(await page.innerText('#pageTitle'),titles[lang]);
+          if(initial)assert.equal(await page.innerText('.commands .scanAll'),lang==='ru'?'Обновить модели':'Refresh models');
         }
-        for(const width of [1440,1234,1024,937,887,768,757,717,712,600,559,480,450,390,370,320]){
+        for(const width of initial?[1440,1234,1024,937,887,768,757,717,712,600,559,480,450,390,370,320]:[1440,1234,1024,768,600,390,320]){
           await page.setViewportSize({width,height:840});
           if(section==='analytics')await page.locator('.split').evaluate(e=>e.scrollIntoView({block:'center'}));
           await check(lang+'-'+width+'-'+section);
+          if(section==='keys'&&width===390){
+            await page.click('#action');
+            await page.press('#tenant','Enter');
+            await page.waitForSelector('#tenant[aria-invalid=true]');
+            assert.equal(await page.innerText('#fieldError'),await page.evaluate(()=>msg('Заполните поле.')));
+            await check(lang+'-390-new-key');
+            await page.fill('#tenant','new-client');
+            assert.equal(await page.locator('#fieldError').count(),0);
+            await page.keyboard.press('Escape');
+          }
           if(section==='overview'||section==='nodes'){
             const external=page.locator('.nodes tbody tr').filter({hasText:'sample-cloud'});
             const label=lang==='ru'?'Внешний':'External';
-            assert.equal(await external.locator('small:visible').filter({hasText:label}).count(),1);
+            if(initial)assert.equal(await external.locator('small:visible').filter({hasText:label}).count(),1);
             if(width===1234)assert.equal(await page.locator('.nodes th:nth-child(4)').isVisible(),section==='nodes');
             if(width===390)assert.equal(await page.locator('.nodes thead').isVisible(),false);
           }
@@ -121,14 +165,22 @@ function fixture(data){
             await page.waitForSelector('dialog[open]');
             const details=await page.innerText('#detail');
             for(const model of policy.models)assert(details.includes(model));
-            assert(details.includes(lang==='ru'?'Бессрочно':'Never'));
+            if(initial)assert(details.includes(lang==='ru'?'Бессрочно':'Never'));
             await check(lang+'-'+width+'-detail');
             await page.keyboard.press('Escape');
           }
         }
       }
     }
+    await page.goto(admin+'/ui');
+    await page.waitForSelector('#sampleHours button');
+    assert.equal(await page.inputValue('#language'),langs.at(-1));
+    await page.route('**/ui/locales/de.json',route=>route.abort());
+    await page.goto(admin+'/?lang=de#nodes');
+    await page.waitForSelector('#workspace');
+    assert.equal(await page.innerText('#pageTitle'),titles.ru);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),langs.at(-1));
     assert.deepEqual(failures,[]);
-    console.log('PASS '+engine+' RU/EN, long IDs, key details and all six screens');
+    console.log('PASS '+engine+' '+langs.join('/')+', long IDs, key details and all six screens');
   }finally{await browser.close()}
 })().catch(err=>{console.error(err.message);process.exit(1)});

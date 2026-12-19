@@ -27,7 +27,7 @@ const {op,admin,digest,browser:engine}=JSON.parse(require('node:fs').readFileSyn
     for(const lang of ['ru','en']){
       const ru=lang==='ru';
       if(!ru){
-        await Promise.all([page.waitForEvent('load'),page.click('#language')]);
+        await Promise.all([page.waitForEvent('load'),page.selectOption('#language',lang)]);
         await page.click('#theme');
       }
       await page.click('nav a[href="#nodes"]');
