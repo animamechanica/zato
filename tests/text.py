@@ -8,6 +8,7 @@ import secrets
 import struct
 import subprocess
 import tempfile
+import time
 
 from activation import CONFIG, change, serve
 from core import (CONSOLE, MARKER, MODELS, PREVIEW, call, gateway, issue,
@@ -40,6 +41,8 @@ class Text(App):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.calls.append((self.path, self.headers, body))
+        if body.get("input") == "cold-start":
+            time.sleep(34)
         self.send_response(200)
         value = body["input"]
         answer = dict(model=body["model"])
@@ -222,7 +225,23 @@ def fixed_width(root, app):
     print("PASS fixed-width adapter checks both request and response")
 
 
+def cold_start():
+    with backend(handler=Text) as app, tempfile.TemporaryDirectory() as temp:
+        with gateway(Path(temp), {"a": app}, extra=text) as (data, admin, op, _):
+            key = issue(admin, op, operations=["text.embed"], models=["demo/embed@r1"],
+                        providers=["a"])["secret"]
+            c, r = request(data, EMBED, key, dict(VECTOR, input="cold-start"), timeout=65)
+            try:
+                assert r.status == 200 and len(json.load(r)["data"][0]["embedding"]) == 2
+                assert len(app.calls) == 1
+            finally:
+                c.close()
+    print("PASS 34 s cold embedding, single dispatch")
+
+
 if __name__ == "__main__":
+    if os.environ.get("ZATO_TEST_COLD") == "1":
+        cold_start()
     with backend(handler=Text) as server, tempfile.TemporaryDirectory() as temp:
         fixed_width(Path(temp), server)
     with backend(handler=Text) as server, tempfile.TemporaryDirectory() as temp:

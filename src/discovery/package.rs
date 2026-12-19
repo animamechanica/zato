@@ -115,7 +115,7 @@ pub(super) async fn vector_test(
         let bytes = read(
             up.request(reqwest::Method::POST, path).json(&body),
             "application/json",
-            30,
+            crate::dispatch::EMBED_HEADERS_SECS,
         )
         .await?;
         let answer: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;

@@ -16,6 +16,8 @@ use zato::{
 };
 
 const TOTAL: Duration = Duration::from_secs(120);
+// A cold embedding engine may page in the weights on the first request.
+pub(crate) const EMBED_HEADERS_SECS: u64 = 60;
 
 pub enum Payload {
     Chat(Chat),
@@ -107,7 +109,8 @@ pub async fn send(
                     .map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs);
                 (TOTAL, Duration::from_secs(secs))
             }
-            Payload::Decision(_) | Payload::Embeddings(_) => (TOTAL, Duration::from_secs(30)),
+            Payload::Decision(_) => (TOTAL, Duration::from_secs(30)),
+            Payload::Embeddings(_) => (TOTAL, Duration::from_secs(EMBED_HEADERS_SECS)),
             _ => (Duration::from_secs(600), Duration::from_secs(120)),
         };
         let budget = total

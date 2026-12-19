@@ -746,7 +746,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       const stop=$('abortChat');
       stop.hidden=false;
       stop.onclick=()=>controller.abort();
-      const timer=setTimeout(()=>controller.abort(),60000);
+      const timer=setTimeout(()=>controller.abort(),op==='text.embed'?125000:60000);
       try {
         const res=await fetch(endpoint+textOperations[op][1],{method:'POST',headers,body:JSON.stringify(body),
           credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
