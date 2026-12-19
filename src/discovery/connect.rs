@@ -32,6 +32,10 @@ pub(super) fn profiles(row: &Value) -> Vec<String> {
 #[serde(default, deny_unknown_fields)]
 struct RequestBody {
     node: String,
+    kind: Option<credential::Kind>,
+    gateway: Option<String>,
+    remote_revision: Option<i64>,
+    imports: Vec<relay::Selection>,
     origin: Option<String>,
     key: String,
     external: bool,
@@ -44,7 +48,7 @@ struct RequestBody {
     owner: Option<String>,
 }
 
-fn name_ok(id: &str) -> bool {
+pub(super) fn name_ok(id: &str) -> bool {
     id.len() <= 256
         && id.starts_with(|c: char| c.is_ascii_alphanumeric())
         && id
@@ -124,7 +128,7 @@ pub async fn connect(
     if crate::admin::expected(&h)? != s.revision {
         return Err(CONFLICT);
     }
-    let (q, _) = http::read_json::<RequestBody>(req, 16384).await?;
+    let (q, _) = http::read_json::<RequestBody>(req, 1024 * 1024).await?;
     let _guard = s.discovery.lock.try_lock().map_err(|_| UNAVAILABLE)?;
     if app.current.read().unwrap().revision != s.revision {
         return Err(CONFLICT);
@@ -142,6 +146,11 @@ pub async fn connect(
     let mut doc = s.bundle.document.clone();
     let mut draft = None;
     let slots = q.slots.unwrap_or(1);
+    let kind = q.kind.unwrap_or_default();
+    let gateway = kind == credential::Kind::Zato;
+    if q.origin.is_some() {
+        credential::validate(&s, &q.key, gateway, q.external).await?;
+    }
     let mut _permit = None;
     let mut _slot = None;
     let (up, app_id, provider, limit) = if let Some(origin) = q.origin {
@@ -151,12 +160,6 @@ pub async fn connect(
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
             || !(1..=64).contains(&slots)
-            || q.key.len() > 4096
-            || q.key.bytes().any(|b| !b.is_ascii_graphic())
-            || q.key.starts_with("op_")
-            || q.key.starts_with("zk_")
-            || q.key.starts_with("zs_")
-            || q.external && q.key.is_empty()
             || q.window
                 .as_ref()
                 .is_some_and(|w| !w.valid() || w.until.is_some_and(|t| t <= crate::sharing::now()))
@@ -183,7 +186,7 @@ pub async fn connect(
         let d: Deployment = serde_json::from_value(deploy.clone()).map_err(|_| INVALID)?;
         let store = s.store.clone();
         let pending = tokio::task::spawn_blocking(move || {
-            Draft::open(&store, &d, &q.key, q.external, q.window)
+            Draft::open(&store, &d, &q.key, q.external, gateway, q.window)
         })
         .await
         .map_err(|_| UNAVAILABLE)?
@@ -226,9 +229,62 @@ pub async fn connect(
             deployment: d,
             offer: d.offerings.iter().find(|o| o.approved).ok_or(INVALID)?,
         })?);
-        (&s.upstreams[node], d.app.clone(), d.provider.clone(), 1)
+        (
+            &s.upstreams[node],
+            d.app.clone(),
+            d.provider.clone(),
+            registry.capacity_groups[&d.capacity_group],
+        )
     };
+    if q.kind.is_some() && gateway != up.gateway.is_some() {
+        return Err(INVALID);
+    }
     let catalog = inventory(up).await?;
+    if let Some(id) = catalog.gateway.as_ref() {
+        if id == &s.gateway_id.to_string() {
+            return Err(crate::peer::LOOP);
+        }
+        if q.model.is_some() || !q.operation.is_empty() || q.stream || q.public.is_some() {
+            return Err(INVALID);
+        }
+        if q.imports.is_empty() {
+            return Ok(Json(relay::list(
+                &catalog,
+                registry.deployments.iter().find(|d| d.id == *node),
+            )));
+        }
+        if q.gateway.as_ref() != Some(id) || q.remote_revision != catalog.revision {
+            return Err(Fault(409, "peer_changed"));
+        }
+        if let Some(draft) = draft.as_mut() {
+            draft.target.gateway = Some(id.clone());
+        }
+        let up = if let Some(draft) = draft.as_ref() {
+            &draft.target
+        } else {
+            &s.upstreams[node]
+        };
+        let start = std::time::Instant::now();
+        let imports = relay::Import {
+            up,
+            node,
+            app_id: &app_id,
+            limit,
+            catalog: &catalog,
+        };
+        let offers = imports.prepare(&s, &mut doc, &q.imports).await?;
+        let ids = offers
+            .iter()
+            .map(|o| o["id"].as_str().unwrap().to_string())
+            .collect();
+        let digest = package::finish(&app, &s, doc, ids, draft).await?;
+        return Ok(Json(
+            json!({"digest":digest,"elapsed_ms":start.elapsed().as_millis(),"offer":offers[0],"offers":offers}),
+        ));
+    }
+    if !q.imports.is_empty() || q.gateway.is_some() || q.remote_revision.is_some() {
+        return Err(INVALID);
+    }
     let Some(id) = q.model else {
         let models = catalog
             .ids

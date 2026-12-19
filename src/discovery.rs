@@ -1,6 +1,9 @@
 //! Operator-only inventory. Only an independently checked, exact revision
 //! replacement can enter the automatic publication path.
 mod connect;
+mod credential;
+mod relay;
+pub use credential::replace_key;
 mod package;
 use crate::{
     http::{self, Fault, INVALID, UNAVAILABLE, UPSTREAM},
@@ -32,6 +35,10 @@ const INTERVAL: i64 = 300;
 
 #[derive(Default, Clone)]
 struct Scan {
+    gateway: Option<String>,
+    revision: Option<i64>,
+    capabilities: HashMap<String, Vec<Value>>,
+    aliases: HashMap<String, Vec<String>>,
     attempted: i64,
     checked: i64,
     ids: BTreeSet<String>,
@@ -85,6 +92,9 @@ fn updates(d: &Deployment, ids: &BTreeSet<String>) -> Vec<(String, String)> {
     pairs
 }
 fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
+    if scan.gateway.is_some() {
+        return relay::rows(d, scan);
+    }
     let pairs = updates(d, &scan.ids);
     let known: BTreeSet<_> = d
         .offerings
@@ -166,7 +176,7 @@ impl Cache {
             if state.discovery.contains_key(&d.id) {
                 let mut scan = self.get(&d.id);
                 if scan.checked != 0 {
-                    scan.missing = missing(d, &scan.ids);
+                    scan.missing = scan.missing_offers(d);
                     scan.updated = None;
                     cache.scans.get_mut().unwrap().insert(d.id.clone(), scan);
                 }
@@ -182,6 +192,17 @@ impl Cache {
             .is_none_or(|scan| now() - scan.attempted >= INTERVAL)
     }
 
+    pub fn without(&self, id: &str) -> Self {
+        let mut next = Self::default();
+        let scans = self.scans.lock().unwrap();
+        next.scans.get_mut().unwrap().extend(
+            scans
+                .iter()
+                .filter(|(k, _)| k.as_str() != id)
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        next
+    }
     pub fn missing(&self) -> HashSet<String> {
         self.scans
             .lock()
@@ -213,7 +234,8 @@ impl Cache {
             .iter()
             .filter(|r| !matches!(r["status"].as_str(), Some("active" | "unknown" | "linked")))
             .count();
-        json!({"mode":mode(s,id),"monitor_only":!d.offerings.iter().any(supported),"checked":scan.checked,"error":scan.error,"changes":changes,"updated":scan.updated})
+        let peer = s.upstreams.get(id).is_some_and(|up| up.gateway.is_some());
+        json!({"mode":mode(s,id),"monitor_only":!peer && !d.offerings.iter().any(supported),"checked":scan.checked,"error":scan.error,"changes":changes,"updated":scan.updated})
     }
 }
 
@@ -227,6 +249,9 @@ async fn read(
         .send()
         .await
         .map_err(|_| UPSTREAM)?;
+    if res.status().as_u16() == 508 {
+        return Err(crate::peer::LOOP);
+    }
     if matches!(res.status().as_u16(), 401 | 403) {
         return Err(Fault(502, "provider_denied"));
     }
@@ -243,6 +268,9 @@ async fn read(
     Ok(bytes)
 }
 async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault> {
+    if let Some(id) = &upstream.gateway {
+        return relay::inventory(upstream, id).await;
+    }
     let bytes = read(
         upstream.request(reqwest::Method::GET, "/v1/models"),
         "application/json",
@@ -305,14 +333,12 @@ async fn scan(s: &Shared, d: &Deployment) -> Result<Scan, Fault> {
     result.attempted = at;
     match inventory(&s.upstreams[&d.id]).await {
         Ok(catalog) => {
-            let ids = catalog.ids;
-            result.profiles = catalog.profiles;
-            result.audio = catalog.audio;
+            result = catalog;
+            result.attempted = at;
             result.checked = now();
             result.error = None;
-            result.missing = missing(d, &ids);
-            events(s, d, Some(ids.clone())).await;
-            result.ids = ids;
+            result.missing = result.missing_offers(d);
+            events(s, d, Some(result.ids.clone())).await;
         }
         Err(_) => result.error = Some("catalog"),
     }
@@ -378,7 +404,8 @@ pub async fn handle(
     match cmd.action {
         Action::Mode { mode } => {
             if mode == Mode::Auto
-                && (external(&s, d)
+                && (s.upstreams[&d.id].gateway.is_some()
+                    || external(&s, d)
                     || !d
                         .offerings
                         .iter()
@@ -407,7 +434,7 @@ pub async fn handle(
             external: consent,
             vectors,
         } => {
-            if external(&s, d) && !consent {
+            if s.upstreams[&d.id].gateway.is_some() || external(&s, d) && !consent {
                 return Err(INVALID);
             }
             let inv = scan(&s, d).await?;
@@ -471,7 +498,11 @@ pub async fn poll(app: Runtime) {
                 continue;
             }
             let Ok(inv) = scan(&s, d).await else { continue };
-            if inv.error.is_some() || mode != Mode::Auto || external(&s, d) {
+            if inv.error.is_some()
+                || mode != Mode::Auto
+                || s.upstreams[&d.id].gateway.is_some()
+                || external(&s, d)
+            {
                 continue;
             }
             for (prev, next) in updates(d, &inv.ids) {

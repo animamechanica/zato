@@ -204,6 +204,8 @@ impl IntoResponse for Fault {
                 "model_not_found"=>"Выберите модель из /api/v1/catalog.",
                 "model_name_taken"=>"Имя модели уже используется в ZATO.",
                 "invalid_model_name"=>"Проверьте формат имени модели в ZATO.",
+                "routing_loop"=>"Повтор шлюза или превышен лимит в четыре ZATO.",
+                "gateway_path_required"=>"Ключ предназначен для подключения другого ZATO.",
                 "stream_unsupported"=>"Для этого маршрута отключите stream.",
                 _=>self.1
             }}})),
@@ -343,12 +345,23 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                     {
                         if let Some(obs)=&obs {
                             let next=s.sharing.next(&d.id,at);
-                            offers.push(json!({"model":o.model,"operation":o.operation,"profile":o.profile,
+                            let mut row=json!({"model":o.model,"operation":o.operation,"profile":o.profile,
                               "provider":d.provider,"private":private,"parameters":o.parameters,"domains":o.domains,
                               "features":o.features,"max_input_bytes":o.limits.max_input_bytes,
                               "ready":!obs.missing.contains(&o.id) && obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
                               "probe_age":s.probe(&d.id).and_then(|v|v.age()),"next_open":next,
-                              "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)}));
+                              "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)});
+                            if p.gateway {
+                                let route=s.bundle.routes.iter().find(|b|b.operation==o.operation && b.profile==o.profile).ok_or(UNAVAILABLE)?;
+                                row["relay"]=json!({"deployment":d.id,"response_model":o.response_model()});
+                                row["revision"]=json!(r.model(&o.model).ok_or(UNAVAILABLE)?.revision);
+                                row["output_fingerprint"]=json!(o.output_fingerprint);
+                                row["max_audio_seconds"]=json!(o.limits.max_audio_seconds);
+                                row["max_inflight"]=json!(o.limits.max_inflight.min(r.capacity_groups[&d.capacity_group]).min(
+                                    s.activation.settings.get(&d.id).map_or(usize::MAX,|n|n.max_inflight)));
+                                row["route"]=json!({"path":route.path,"method":route.method,"request":route.request,"response":route.response});
+                            }
+                            offers.push(row);
                         }
                         visible
                             .entry(&o.model)
@@ -360,10 +373,14 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
         }
         if detailed {
             let aliases:BTreeMap<_,_>=r.aliases.iter().filter(|(_,m)|visible.contains_key(m)).collect();
-            return Ok(Json(json!({"revision":s.revision,"expires_at":identity.expires_at,"aliases":aliases,
+            let mut catalog=json!({"revision":s.revision,"expires_at":identity.expires_at,"aliases":aliases,
                 "offers":offers,"key_parallel":p.max_inflight,"private_only":p.private_only,"fallback":p.allow_fallbacks,
                 "tenant_parallel":limits.and_then(|l|l.parallel),"output_limit":limits.and_then(|l|l.output),
-                "music_per_day":limits.and_then(|l|l.music_per_day)})).into_response())
+                "music_per_day":limits.and_then(|l|l.music_per_day)});
+            if p.gateway {
+                catalog["gateway"]=json!({"id":s.gateway_id.to_string(),"protocol":1});
+            }
+            return Ok(Json(catalog).into_response())
         }
         let aliases = r
             .aliases
@@ -474,7 +491,9 @@ impl Message {
 
 pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request, Fault> {
     if h.keys().any(|k| match k.as_str() {
-        "x-zato-task"
+        crate::peer::PATH
+        | crate::peer::TARGET
+        | "x-zato-task"
         | "x-zato-conversation"
         | "x-zato-provider"
         | "x-zato-deployment"
@@ -578,6 +597,7 @@ async fn inference(
         let token = bearer(req.headers())?;
         let identity = s.store.authenticate(token.clone()).await?;
         trace.identify(&identity.tenant_id, &identity.key_id);
+        let hops = crate::peer::incoming(req.headers(), s.gateway_id, identity.policy.gateway)?;
         let key = s.admit(&identity)?;
         if !identity.policy.operations.contains(&route.operation) {
             return Err(policy_error("operation_forbidden"));
@@ -586,6 +606,7 @@ async fn inference(
             .client(peer, req.headers())
             .ok_or(Fault(400, "invalid_forwarded_for"))?;
         let mut q = requirements(req.headers(), route)?;
+        q.hops = hops;
         let cap = s
             .sharing
             .tenants

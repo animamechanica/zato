@@ -53,6 +53,7 @@ impl Prepared {
     ) -> Result<(Activation, zato::auth::Publication), Fault> {
         let rollback = old.activation.previous_digest.as_ref() == Some(&self.bundle.digest);
         let mut state = Activation {
+            credentials: old.activation.credentials.clone(),
             previous_digest: if self.bundle.digest == old.bundle.digest {
                 old.activation.previous_digest.clone()
             } else {
@@ -146,6 +147,7 @@ impl Prepared {
 }
 
 pub struct Server {
+    pub gateway_id: uuid::Uuid,
     pub bundle: Arc<Bundle>,
     pub sharing: Arc<crate::sharing::Sharing>,
     pub rules: Arc<crate::sharing::Sharing>,
@@ -525,7 +527,12 @@ fn prepare(
     let mut rules = base.clone();
     let mut origins = Origins::load()?;
     origins.managed(store, &bundle, &mut rules)?;
-    let upstreams = origins.compile(&bundle)?;
+    let mut upstreams = origins.compile(&bundle)?;
+    if let Some((_, _, state)) = store.committed_state().map_err(|e| e.to_string())? {
+        for up in upstreams.values_mut() {
+            up.restore_key(store, &state)?;
+        }
+    }
     Ok(Prepared {
         rules: Arc::new(rules),
         bundle: Arc::new(bundle),
@@ -575,7 +582,33 @@ impl Runtime {
             if old.revision != expected {
                 return Err(Fault(412, "revision_conflict"));
             }
+            let mut secret = None;
+            let mut rotated = None;
             let (next, activation, mutation) = match change {
+                Change::Credential(id, up, file) => {
+                    let mut state = old.activation.clone();
+                    let name = file
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .and_then(|s| s.strip_prefix("key-"))
+                        .ok_or(INVALID)?;
+                    state
+                        .credentials
+                        .insert(up.credential_scope.clone(), name.into());
+                    let mut upstreams = (*old.upstreams).clone();
+                    upstreams.insert(id.clone(), *up);
+                    secret = Some(file);
+                    rotated = Some(id.clone());
+                    (
+                        Prepared {
+                            rules: old.rules.clone(),
+                            bundle: old.bundle.clone(),
+                            upstreams: Arc::new(upstreams),
+                        },
+                        state,
+                        Mutation::Credential(id),
+                    )
+                }
                 Change::Discovery(id, mode) => {
                     if !old.upstreams.contains_key(&id) {
                         return Err(INVALID);
@@ -679,7 +712,11 @@ impl Runtime {
                     mutation,
                 )
                 .await?;
+            if let Some(file) = secret {
+                file.keep().map_err(|_| UNAVAILABLE)?;
+            }
             let s = Arc::new(Server {
+                gateway_id: old.gateway_id,
                 bundle: next.bundle.clone(),
                 upstreams: next.upstreams,
                 revision,
@@ -688,7 +725,9 @@ impl Runtime {
                 store: old.store.clone(),
                 live: old.live.clone(),
                 recent: old.recent.clone(),
-                discovery: if Arc::ptr_eq(&next.bundle, &old.bundle) {
+                discovery: if let Some(id) = &rotated {
+                    Arc::new(old.discovery.without(id))
+                } else if Arc::ptr_eq(&next.bundle, &old.bundle) {
                     old.discovery.clone()
                 } else {
                     Arc::new(old.discovery.carry(&next.bundle, &activation))
@@ -701,7 +740,10 @@ impl Runtime {
                 let mut holder = self.current.write().unwrap();
                 let mut live = s.live.lock().unwrap();
                 live.revision = revision;
-                if !Arc::ptr_eq(&s.upstreams, &old.upstreams) {
+                if let Some(id) = &rotated {
+                    live.probes.remove(id);
+                    live.gufo.remove(id);
+                } else if !Arc::ptr_eq(&s.upstreams, &old.upstreams) {
                     live.probes.clear();
                     live.gufo.clear();
                 }
@@ -726,6 +768,7 @@ fn effective(rules: &crate::sharing::Sharing, state: &Activation) -> Arc<crate::
     Arc::new(merged)
 }
 pub enum Change {
+    Credential(String, Box<Upstream>, tempfile::TempPath),
     Sync(String),
     Discovery(String, zato::auth::DiscoveryMode),
     Activate(String, Option<String>),
@@ -815,6 +858,7 @@ pub async fn serve(
         None => Activation::default(),
     };
     let server = Arc::new(Server {
+        gateway_id: store.gateway_id()?,
         sharing: effective(&prepared.rules, &activation),
         rules: prepared.rules,
         revision,

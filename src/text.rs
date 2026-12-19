@@ -233,7 +233,9 @@ pub fn speaker(body: &mut Value, model: &Model, offer: &Offer, fp: &str) -> Resu
     let item = &body["data"][0];
     if body["object"] != "list"
         || !body["error"].is_null()
-        || (body["model"] != offer.upstream_model && body["model"] != model.id)
+        || (body["model"] != offer.upstream_model
+            && body["model"] != offer.response_model()
+            && body["model"] != model.id)
         || body["model_revision"] != model.revision
         || body["data"].as_array().is_none_or(|rows| rows.len() != 1)
         || item["object"] != "embedding"

@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gateway: bool,
     pub operations: Vec<String>,
     pub models: Vec<String>,
     pub providers: Vec<String>,
@@ -30,6 +32,8 @@ pub struct Controls {
 pub struct Request {
     #[serde(skip)]
     pub affinity: Option<String>,
+    #[serde(skip)]
+    pub hops: Vec<uuid::Uuid>,
     pub model: String,
     pub operation: String,
     pub profile: String,

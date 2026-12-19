@@ -3,6 +3,7 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "gateway": { "type": "boolean" },
     "operations": {
       "type": "array",
       "items": {

@@ -85,7 +85,9 @@ pub async fn open(
     let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
     let key = generate_key();
     let request = s.upstreams[&d.id]
-        .inference(reqwest::Method::GET, &binding.path, trace.id, client_ip)
+        .routed(&binding.path, s.gateway_id, &q.hops, o)?
+        .header("x-request-id", trace.id.to_string())
+        .header(crate::forwarded::XFF, client_ip.to_string())
         .version(Version::HTTP_11)
         .query(&[("model", &o.upstream_model)])
         .header("connection", "Upgrade")
@@ -101,6 +103,9 @@ pub async fn open(
         .await
         .unwrap_or(Err(TIMEOUT));
     s.response(&d.id, if result.is_ok() { 101 } else { health });
+    if o.relay.is_some() && health == 508 {
+        return Err(crate::peer::LOOP);
+    }
     let upstream = result?;
     // Revocation or replacement during a slow upstream handshake must win.
     if s.store.authenticate(token.to_owned()).await? != *identity {
@@ -129,7 +134,7 @@ async fn connect(
         .await
         .map_err(|e| if e.is_timeout() { TIMEOUT } else { UPSTREAM })?;
     trace.headers(res.status().as_u16());
-    if res.status().is_client_error() {
+    if res.status().is_client_error() || res.status().as_u16() == 508 {
         *health = res.status().as_u16();
     }
     let h = res.headers();

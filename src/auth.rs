@@ -91,6 +91,8 @@ pub struct Identity {
 pub struct Activation {
     pub drained: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub credentials: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, NodeSettings>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub discovery: BTreeMap<String, DiscoveryMode>,
@@ -132,6 +134,7 @@ pub enum Mutation {
     Publish(Publication),
     Sync(Publication),
     Discovery(String),
+    Credential(String),
     Activate,
     Drain(String, String),
     Settings(String, String),
@@ -190,6 +193,35 @@ impl Store {
     pub fn node_path(&self) -> PathBuf {
         self.path.with_added_extension("nodes")
     }
+    pub fn gateway_id(&self) -> Result<uuid::Uuid> {
+        let db = self.open(false)?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS gateway_identity(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)",
+        )?;
+        db.execute(
+            "INSERT OR IGNORE INTO gateway_identity VALUES(1,?1)",
+            [uuid::Uuid::new_v4().to_string()],
+        )?;
+        let id: String = db.query_row(
+            "SELECT id FROM gateway_identity WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )?;
+        id.parse().map_err(|_| Error::Unavailable)
+    }
+
+    pub async fn issued_here(&self, id: String) -> Result<bool> {
+        self.run(false, move |db, _| {
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM api_keys WHERE key_id=?1)",
+                [id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+    }
+
     pub fn history_path(&self) -> PathBuf {
         self.path.with_added_extension("history.db")
     }
@@ -471,6 +503,10 @@ impl Store {
             spaces::check(db, &bundle)?;
             let mut details = json!(state);
             let action = match change {
+                Mutation::Credential(id) => {
+                    details["id"] = id.into();
+                    "deployment.credential"
+                }
                 Mutation::Discovery(id) => {
                     details["id"] = id.into();
                     "deployment.discovery"

@@ -9,6 +9,7 @@ mod gufo;
 mod health;
 mod http;
 mod media;
+mod peer;
 mod pilot;
 mod proxy;
 mod resources;

@@ -102,7 +102,14 @@ pub struct Credential {
 }
 
 #[derive(Deserialize)]
+pub struct Relay {
+    pub deployment: String,
+    pub response_model: String,
+}
+
+#[derive(Deserialize)]
 pub struct Offer {
+    pub relay: Option<Relay>,
     pub id: String,
     pub operation: String,
     pub profile: String,
@@ -118,6 +125,11 @@ pub struct Offer {
 }
 
 impl Offer {
+    pub fn response_model(&self) -> &str {
+        self.relay
+            .as_ref()
+            .map_or(&self.upstream_model, |r| &r.response_model)
+    }
     pub fn dimensions(&self) -> Option<usize> {
         match self.domains.get("dimensions")? {
             Domain::Range { min, max } if min == max && (1..=16384).contains(min) => {

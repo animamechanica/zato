@@ -91,10 +91,23 @@ def test(root, app, peer):
         assert peer.calls[0][1]["Authorization"]=="Bearer "+secret
         key=issue(admin,op,providers=["peer"],models=["tiny"])["secret"]
         assert call(data,ROUTE,key,chat(model="tiny"))["model"]=="tiny"
+        change_key=ADMIN+"/deployments/peer/key"
+        second=secrets.token_hex(24)
+        post(dict(key="zs_forbidden"),400,change_key)
+        post(dict(key=second),path=change_key)
+        wait_until(lambda:all(n["state"]=="ready" for n in call(admin,CONSOLE,op)["nodes"]))
+        call(data,ROUTE,key,chat(model="tiny"))
+        assert peer.calls[-1][1]["Authorization"]=="Bearer "+second
+        assert not app.calls
+        personal=secrets.token_hex(24)
+        post(dict(key=personal),path=ADMIN+"/deployments/a-01/key")
+        wait_until(lambda:all(n["state"]=="ready" for n in call(admin,CONSOLE,op)["nodes"]))
+        assert call(admin,ADMIN+"/deployments/a-01/settings",op)["auth_mode"]=="file"
         post(dict(reason="test",reserve_for="owner",max_inflight=2,timeout_secs=30,
                   draining=False),path=ADMIN+"/deployments/peer/settings")
         publish(dict(node="a-01",model="choice",operation="decision.evaluate"))
         publish(dict(node="a-01",model="vec",operation="text.embed"))
+        assert app.calls[-1][1]["Authorization"]=="Bearer "+personal
         client=issue(admin,op,operations=["decision.evaluate"],providers=["a"],
                      models=["choice"])["secret"]
         fp=call(data,"/v1/models",client)["data"][0]["output_fingerprint"]
@@ -118,6 +131,7 @@ def test(root, app, peer):
         assert post(dict(node="peer",action="view"),path=DISC)["history"]==events
         assert call(data,ROUTE,key,chat(model="tiny"))["model"]=="tiny"
 
+        assert peer.calls[-1][1]["Authorization"]=="Bearer "+second
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as work, backend(handler=Provider) as app, backend(handler=Provider) as peer:

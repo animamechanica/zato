@@ -182,6 +182,15 @@
                   "minLength": 1,
                   "maxLength": 256
                 },
+                "relay": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["deployment", "response_model"],
+                  "properties": {
+                    "deployment": {"type":"string","pattern":"^[a-z][a-z0-9._-]{0,79}$"},
+                    "response_model": {"type":"string","minLength":1,"maxLength":256}
+                  }
+                },
                 "upstream_model": {
                   "type": "string",
                   "minLength": 1,

@@ -23,6 +23,10 @@ use zato::{
 pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
     Router::new()
         .route("/admin/v1/status", get(status))
+        .route(
+            "/admin/v1/deployments/{id}/key",
+            post(crate::discovery::replace_key),
+        )
         .route("/admin/v1/connect", post(crate::discovery::connect))
         .route("/admin/v1/discovery", post(crate::discovery::handle))
         .route("/admin/v1/config", get(config))
@@ -368,7 +372,7 @@ async fn node_details(
         })
         .collect();
     Ok(Json(json!({
-        "id":d.id, "base_url":d.base_url, "auth_mode":d.auth.mode, "app":d.app,
+        "id":d.id, "base_url":d.base_url, "auth_mode":if s.upstreams.get(&id).is_some_and(|up|up.has_key()){"file"}else{&d.auth.mode}, "app":d.app,
         "revision":s.revision, "offerings":offerings
     })))
 }
@@ -470,6 +474,8 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
                 let max_allowed = s.bundle.registry.capacity_groups[&d.capacity_group];
                 let settings = s.activation.settings.get(&d.id);
                 json!({"id":d.id,"provider":d.provider,"capacity_group":d.capacity_group,
+              "kind":if s.upstreams.get(&d.id).is_some_and(|u|u.gateway.is_some()){"zato"}else{"openai"},
+              "can_set_key":s.upstreams.get(&d.id).is_some_and(|u|u.can_set_key),
               "reserve_for":s.sharing.reserve_for.get(&d.capacity_group),
               "owner":s.bundle.document["registry.yaml"]["providers"].as_array().and_then(|p|p.iter().find(|r|r["id"]==d.provider)).map(|r|&r["label"]),
               "fixed_reserve":s.rules.reserve_for.contains_key(&d.capacity_group),
@@ -774,6 +780,7 @@ async fn check_model(
         .find(|d| d.id == check.node)
         .ok_or(INVALID)?;
     let policy = Policy {
+        gateway: false,
         operations: vec![CHAT.into()],
         providers: vec![d.provider.clone()],
         models: vec![check.model.clone()],
@@ -829,7 +836,7 @@ async fn check_model(
     trace.check_mode(check.stream);
     trace.attempt(&o.model, &o.model, &d.provider, &d.id, len);
     let request = s.upstreams[&d.id]
-        .request(reqwest::Method::POST, &binding.path)
+        .routed(&binding.path, s.gateway_id, &[], o)?
         .json(&body)
         .timeout(std::time::Duration::from_secs(30));
     let result = async {
@@ -855,11 +862,11 @@ async fn check_model(
             .await
             .map_err(|_| "incomplete")?;
         if check.stream {
-            crate::stream::check_chat(&bytes, &o.upstream_model, &mut trace.usage)
+            crate::stream::check_chat(&bytes, o.response_model(), &mut trace.usage)
         } else {
             let v: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_json")?;
             trace.usage.observe_chat(&v);
-            if v["model"] != o.upstream_model {
+            if v["model"] != o.response_model() {
                 return Err("model_mismatch");
             }
             if v["object"] != "chat.completion"

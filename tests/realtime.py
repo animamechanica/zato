@@ -250,6 +250,29 @@ def http_ingress(root):
         print("ok  Traefik ingress HTTP JSON, first SSE event, multipart and binary before EOF")
 
 
+def peer(root, down, admin, op):
+    from activation import change, CONFIG
+    root.mkdir()
+    client = issue(admin, op, operations=[OP], models=["demo/live@r1"],
+                   providers=["a"], gateway=True)["secret"]
+    with backend() as other, gateway(root, {"a":other}) as (data, control, owner, _):
+        card = dict(kind="zato", origin=down, node="office", key=client)
+        rev = call(control, CONFIG, owner)["revision"]
+        connect = "/admin/v1/connect"
+        info = change(control, owner, rev, connect, card)
+        card.update(gateway=info["gateway"],remote_revision=info["remote_revision"],
+                    imports=[dict(model="demo/live@r1",public="live")])
+        draft = change(control, owner, rev, connect, card)
+        change(control, owner, rev, CONFIG+"/activate",dict(digest=draft["digest"]))
+        wait_until(lambda:all(n["state"]=="ready" for n in call(control,CONSOLE,owner)["nodes"]))
+        key=issue(control,owner,operations=[OP],models=["live"],providers=["office"])["secret"]
+        with open_session(data,key,**{"X-Zato-Deployment":"office"}) as ws:
+            assert ws.recv(3)=="ready"
+            ws.send("relay")
+            assert ws.recv(3)=="relay"
+        print("ok  gateway-to-gateway WebSocket, scoped import and duplex")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ingress", action="store_true")
@@ -282,6 +305,7 @@ def main():
             assert all(e["operation"] == OP and e["attempts"] <= 1 for e in events)
             assert {1008, 1009, 4011, 4012}.issubset({e.get("close_code") for e in events})
             print("ok  private event metadata, pinned backend, released slots")
+            peer(root / "peer", data, admin, op)
 
 
 if __name__ == "__main__":

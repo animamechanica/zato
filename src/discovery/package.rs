@@ -311,9 +311,23 @@ pub(super) fn stage(
         for o in d.offerings.iter().filter(|o| o.approved) {
             let name = format!("certificates/{}.json", o.id);
             let mut report: Value = if changed.contains(&o.id) {
+                let suite = match o.operation.as_str() {
+                    EMBED if o.relay.is_some() => {
+                        "ZATO peer, model identity, dimensions and advertised formats"
+                    }
+                    EMBED => "model identity, dimension, float and base64 batch",
+                    CHAT | RESPONSES if o.features.iter().any(|f| f == "sse") => {
+                        "model identity, JSON and SSE"
+                    }
+                    CHAT | RESPONSES => "model identity and JSON",
+                    _ if o.relay.is_some() => {
+                        "ZATO peer catalog, certified route and capability validation"
+                    }
+                    _ => "model identity and JSON",
+                };
                 json!({"offering":o.id,"model_revision":next.registry.model(&o.model).ok_or("model")?.revision,
                 "profile":o.profile,"runtime":d.app,"environment":d.id,"sdk":"ZATO discovery",
-                "suite":if o.operation==EMBED {"model identity, dimension, float and base64 batch"}else if o.features.iter().any(|f|f=="sse"){"model identity, JSON and SSE"}else{"model identity and JSON"},
+                "suite":suite,
                 "checked_at":stamp,"tests_passed":true})
             } else {
                 serde_json::from_slice(&fs::read(source.join(&name))?)?

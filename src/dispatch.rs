@@ -59,8 +59,10 @@ pub async fn send(
         let d = target.deployment;
         let o = target.offer;
         let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
-        let request =
-            s.upstreams[&d.id].inference(reqwest::Method::POST, &binding.path, trace.id, client_ip);
+        let request = s.upstreams[&d.id]
+            .routed(&binding.path, s.gateway_id, &q.hops, o)?
+            .header("x-request-id", trace.id.to_string())
+            .header(crate::forwarded::XFF, client_ip.to_string());
         let request = match payload {
             Payload::Chat(chat) => {
                 chat.model.clone_from(&o.upstream_model);
@@ -76,11 +78,15 @@ pub async fn send(
             }
             Payload::Embeddings(e) => {
                 e.bind(o)?;
-                request.json(e)
+                let request = request.json(&e);
+                e.model = o.response_model().into();
+                request
             }
             Payload::Responses(r) => {
                 r.model.clone_from(&o.upstream_model);
-                request.json(r)
+                let request = request.json(&r);
+                r.model = o.response_model().into();
+                request
             }
             Payload::Speech(speech) => {
                 speech.bind(&d.provider, &o.upstream_model)?;
@@ -152,6 +158,9 @@ pub async fn send(
             Err(e) => return Err(transport(e)),
         };
         trace.headers(upstream.status().as_u16());
+        if o.relay.is_some() && upstream.status().as_u16() == 508 {
+            return Err(crate::peer::LOOP);
+        }
         if upstream.status() != 200 || upstream.headers().contains_key("content-encoding") {
             return Err(UPSTREAM);
         }

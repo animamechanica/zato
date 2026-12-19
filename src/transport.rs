@@ -26,10 +26,17 @@ pub struct Pin {
     tailnet_interface: Option<String>,
     #[serde(default)]
     allow_loopback_bearer: bool,
+    #[serde(default)]
+    gateway: Option<String>,
 }
 
 pub struct Origins(Vec<Pin>);
+#[derive(Clone)]
 pub struct Upstream {
+    pub gateway: Option<String>,
+    pub can_set_key: bool,
+    pub external: bool,
+    pub credential_scope: String,
     client: Client,
     origin: String,
     pub peer: SocketAddr,
@@ -130,7 +137,19 @@ impl Origins {
             {
                 return Err("provider network policy mismatch");
             }
-            endpoints.insert(d.id.clone(), Upstream::new(d, pin)?);
+            let up = Upstream::new(d, pin)?;
+            if d.offerings
+                .iter()
+                .any(|o| o.relay.is_some() != up.gateway.is_some())
+                || up.gateway.as_ref().is_some_and(|s| {
+                    uuid::Uuid::parse_str(s).is_err()
+                        || !d.app.starts_with("linked-")
+                        || !up.has_key()
+                })
+            {
+                return Err("invalid peer binding");
+            }
+            endpoints.insert(d.id.clone(), up);
         }
         Ok(endpoints)
     }
@@ -179,10 +198,13 @@ impl Upstream {
             return Err(bad);
         }
         let external = pin.is_some_and(|p| p.external_provider.is_some());
+        // A private gateway can relay to an external provider. Its transport
+        // is private, but the whole route must require external consent.
+        let public_origin = external && !pin.is_some_and(|p| p.gateway.is_some() && allowed(p.ip));
         let socket = pin.and_then(|p| p.unix_socket.as_deref());
         let mut connect_port = port;
         let ip = match pin {
-            Some(p) if p.origin == origin && external && tls && literal.is_none() => {
+            Some(p) if p.origin == origin && public_origin && tls && literal.is_none() => {
                 match p.tunnel_port {
                     Some(t) if p.ip.is_loopback() && t > 0 && url.port().is_none() => {
                         connect_port = t
@@ -193,7 +215,7 @@ impl Upstream {
                 p.ip
             }
             Some(p)
-                if !external
+                if !public_origin
                     && p.tunnel_port.is_none()
                     && p.origin == origin
                     && allowed(p.ip)
@@ -244,7 +266,7 @@ impl Upstream {
         // connection (including reconnects) to the operator's VPN interface.
         if let Some(name) = vpn {
             if tls
-                || external
+                || public_origin
                 || socket.is_some()
                 || !tailnet(ip)
                 || name.is_empty()
@@ -286,7 +308,7 @@ impl Upstream {
         let local = pin.is_some_and(|p| p.allow_loopback_bearer);
         if local
             && (tls
-                || external
+                || public_origin
                 || socket.is_some()
                 || !ip.is_loopback()
                 || literal != Some(ip)
@@ -341,7 +363,32 @@ impl Upstream {
                 );
             }
         };
+        let gateway = pin.and_then(|p| p.gateway.clone());
+        let scope = serde_json::to_vec(&(
+            &d.id,
+            &d.provider,
+            &d.app,
+            &d.auth.mode,
+            &d.auth.reference,
+            origin,
+            ip,
+            connect_port,
+            vpn,
+            external,
+            &gateway,
+            pin.and_then(|p| p.ca_file.as_ref()),
+        ))
+        .map_err(|_| bad)?;
         Ok(Self {
+            gateway,
+            external,
+            can_set_key: socket.is_none()
+                && (tls || vpn.is_some() || ip.is_loopback() && literal == Some(ip))
+                && !d
+                    .offerings
+                    .iter()
+                    .any(|o| o.features.iter().any(|f| f == "durable_jobs")),
+            credential_scope: zato::hex(&hmac_sha256::Hash::hash(&scope)),
             client: client
                 .build()
                 .map_err(|_| "cannot build upstream transport")?,
@@ -349,6 +396,67 @@ impl Upstream {
             peer: SocketAddr::new(ip, connect_port),
             bearer,
         })
+    }
+
+    pub fn has_key(&self) -> bool {
+        self.bearer.is_some()
+    }
+
+    pub fn with_key(&self, key: &str) -> Result<Self, &'static str> {
+        if !self.can_set_key
+            || key.is_empty()
+            || key.len() > 4096
+            || !key.bytes().all(|b| b.is_ascii_graphic())
+        {
+            return Err(BAD_CARD);
+        }
+        let mut next = self.clone();
+        let mut value = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| BAD_CARD)?;
+        value.set_sensitive(true);
+        next.bearer = Some(value);
+        Ok(next)
+    }
+
+    pub fn restore_key(
+        &mut self,
+        store: &zato::auth::Store,
+        state: &zato::auth::Activation,
+    ) -> Result<(), &'static str> {
+        if let Some(name) = state.credentials.get(&self.credential_scope) {
+            let id = uuid::Uuid::parse_str(name).map_err(|_| BAD_CARD)?;
+            let raw = read_file(&node_dir(store)?.join(format!("key-{id}")))?;
+            *self = self.with_key(std::str::from_utf8(&raw).map_err(|_| BAD_CARD)?)?;
+        }
+        Ok(())
+    }
+
+    pub fn routed(
+        &self,
+        path: &str,
+        here: uuid::Uuid,
+        hops: &[uuid::Uuid],
+        offer: &zato::registry::Offer,
+    ) -> Result<RequestBuilder, crate::http::Fault> {
+        let method = if offer.operation == "audio.realtime" {
+            Method::GET
+        } else {
+            Method::POST
+        };
+        let mut request = self.request(method, path);
+        if let Some(id) = &self.gateway {
+            let relay = offer.relay.as_ref().ok_or(crate::http::INVALID)?;
+            request = request
+                .header(crate::peer::PATH, crate::peer::outgoing(hops, here, id)?)
+                .header(crate::peer::TARGET, id)
+                .header("x-zato-deployment", &relay.deployment);
+            if !self.external {
+                request = request.header("x-zato-policy", "private-only");
+            }
+            if let Some(fp) = &offer.output_fingerprint {
+                request = request.header("x-zato-output-fingerprint", fp);
+            }
+        }
+        Ok(request)
     }
 
     pub fn job_credential_tag(&self, store: &zato::auth::Store) -> Option<[u8; 32]> {
@@ -554,9 +662,19 @@ pub struct Draft {
     pub target: Upstream,
     temp: tempfile::TempDir,
     dest: PathBuf,
+    record: Managed,
 }
 impl Draft {
     pub fn persist(self) -> Result<(), &'static str> {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new_in(self.temp.path()).map_err(|_| BAD_CARD)?;
+        let mut record = self.record;
+        record.pin.gateway = self.target.gateway;
+        file.write_all(&serde_json::to_vec(&record).map_err(|_| BAD_CARD)?)
+            .and_then(|_| file.as_file().sync_all())
+            .map_err(|_| BAD_CARD)?;
+        file.persist_noclobber(self.temp.path().join("connection.json"))
+            .map_err(|_| BAD_CARD)?;
         fs::rename(self.temp.path(), self.dest).map_err(|_| BAD_CARD)
     }
     pub fn open(
@@ -564,6 +682,7 @@ impl Draft {
         d: &Deployment,
         key: &str,
         external: bool,
+        gateway: bool,
         window: Option<crate::sharing::Window>,
     ) -> Result<Self, &'static str> {
         use std::net::ToSocketAddrs;
@@ -584,26 +703,13 @@ impl Draft {
             .map(|s| s.ip())
             .find(|ip| {
                 if external {
-                    public_v4(*ip)
+                    public_v4(*ip) || gateway && allowed(*ip)
                 } else {
                     allowed(*ip)
                 }
             })
             .ok_or(BAD_CARD)?;
-        let root = store.node_path();
-        if !root.exists() {
-            let mut dir = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                dir.mode(0o700);
-            }
-            dir.create(&root).map_err(|_| BAD_CARD)?;
-        }
-        if !root.symlink_metadata().map_err(|_| BAD_CARD)?.is_dir() {
-            return Err(BAD_CARD);
-        }
-        let root = root.canonicalize().map_err(|_| BAD_CARD)?;
+        let root = node_dir(store)?;
         let temp = tempfile::Builder::new()
             .prefix("probe-")
             .tempdir_in(&root)
@@ -626,6 +732,7 @@ impl Draft {
             write("key", key.as_bytes())?
         }
         let pin = Pin {
+            gateway: gateway.then(String::new),
             deployment: d.id.clone(),
             origin,
             ip,
@@ -643,14 +750,45 @@ impl Draft {
         if pin.bearer_file.is_some() {
             pin.bearer_file = Some("key".into());
         }
-        write(
-            "connection.json",
-            &serde_json::to_vec(&Managed { pin, window }).map_err(|_| BAD_CARD)?,
-        )?;
         Ok(Self {
+            record: Managed { pin, window },
             target,
             temp,
             dest: root.join(&d.app),
         })
     }
+}
+
+fn node_dir(store: &zato::auth::Store) -> Result<PathBuf, &'static str> {
+    let root = store.node_path();
+    if !root.exists() {
+        let mut dir = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        dir.create(&root).map_err(|_| BAD_CARD)?;
+    }
+    if !root.symlink_metadata().map_err(|_| BAD_CARD)?.is_dir() {
+        return Err(BAD_CARD);
+    }
+    let root = root.canonicalize().map_err(|_| BAD_CARD)?;
+    Ok(root)
+}
+
+pub fn save_key(store: &zato::auth::Store, key: &str) -> Result<tempfile::TempPath, &'static str> {
+    use std::io::Write;
+    let dir = node_dir(store)?;
+    let path = dir.join(format!("key-{}", uuid::Uuid::new_v4()));
+    let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|_| BAD_CARD)?;
+    file.write_all(key.as_bytes())
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|_| BAD_CARD)?;
+    file.persist_noclobber(&path).map_err(|_| BAD_CARD)?;
+    let tmp = tempfile::TempPath::try_from_path(path).map_err(|_| BAD_CARD)?;
+    fs::File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| BAD_CARD)?;
+    Ok(tmp)
 }

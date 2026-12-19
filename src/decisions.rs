@@ -313,7 +313,7 @@ impl Decision {
         let fingerprint = model.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
         let answers = &body["answers"];
         if o.output_fingerprint != model.output_fingerprint
-            || body["model"] != o.upstream_model
+            || body["model"] != o.response_model()
             || !has_len(answers, self.questions.0.len())
         {
             return Err(UPSTREAM);
