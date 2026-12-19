@@ -452,8 +452,16 @@ paths:
                 end: 1797037200000
                 step: 120000
                 dropped: 0
+                events: []
+                events_truncated: false
                 total: &summary
                   requests: 2
+                  work_samples: 2
+                  attempts: 2
+                  model_calls: 2
+                  model_errors: 0
+                  model_success: 1
+                  generations: 2
                   errors: 0
                   complete: 2
                   input: 100
@@ -932,10 +940,11 @@ components:
             destination: {type: string}
     AnalyticsDimension:
       type: string
-      enum: [tenant, key_id, node, model]
+      enum: [tenant, key_id, node, model, operation, resolved, model_revision,
+        outcome]
       description: |
-        Tenant ID, public key ID, deployment ID or requested model name.
-        Model aliases retain the name sent by the caller.
+        Model retains the name sent by the caller. Resolved tracks its
+        destination. Model revision refers to the selected offering.
     AnalyticsQuery:
       type: object
       additionalProperties: false
@@ -977,6 +986,12 @@ components:
         ttft_samples]
       properties:
         requests: {type: integer, minimum: 0}
+        work_samples: {type: integer, minimum: 0}
+        attempts: {type: integer, minimum: 0}
+        model_calls: {type: integer, minimum: 0}
+        model_errors: {type: integer, minimum: 0}
+        generations: {type: integer, minimum: 0}
+        model_success: {type: [number, 'null'], minimum: 0, maximum: 1}
         errors:
           type: integer
           minimum: 0
@@ -1053,6 +1068,21 @@ components:
           type: array
           description: Observed milliseconds per series interval
           items: {type: integer, minimum: 0}
+        events_truncated: {type: boolean}
+        events:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            properties:
+              at: {type: integer, description: Unix milliseconds}
+              revision: {type: integer}
+              action:
+                enum: [config.activate, config.sync, deployment.settings,
+                  deployment.drain]
+              node: {type: [string, 'null']}
+              max_inflight: {type: [integer, 'null']}
+              timeout_secs: {type: [integer, 'null']}
         comparison:
           type: [object, 'null']
           description: Two closed windows for periods through 720 hours
@@ -1120,14 +1150,16 @@ components:
             Per-field pairs [sum, sample count] over matching requests.
             Each metric counts only observed values. Boolean values contribute
             1 or 0. Gateway bytes, attempts and timings use plain names, as
-            do normalized token counters. Provider metrics use gufo.* names.
+            do normalized token counters. Provider metrics use gufo.* and
+            service.* names.
           propertyNames:
             anyOf:
-            - enum: [headers_ms, input_bytes, output_bytes, ms, attempts,
+            - enum: [headers_ms, gateway_ms, upstream_ms, input_bytes,
+                output_bytes, ms, attempts,
                 ttfb_ms, ttft_ms, prompt_tokens, completion_tokens,
                 input_cache_read, input_cache_write, input_uncached,
                 output_text, output_reasoning]
-            - pattern: '^gufo\.[a-z_]{1,48}$'
+            - pattern: '^(gufo|service)\.[a-z_]{1,48}$'
           additionalProperties:
             type: array
             minItems: 2

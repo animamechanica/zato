@@ -8,8 +8,8 @@ import subprocess
 import tempfile
 import time
 
-from activation import serve
-from core import ADMIN, CONSOLE, KEYS, MARKER, POLICY, call, chat, connect, request, wait_until
+from activation import CONFIG, change, serve
+from core import ADMIN, CONSOLE, KEYS, MARKER, POLICY, call, chat, connect, issue, request, wait_until
 from mock_chat import ALIAS, BIN, MODEL, ROUTE, App, backend, bundle
 
 REPORT = ADMIN + "/analytics"
@@ -136,7 +136,8 @@ def reports(admin, op, ids, rows):
 
     groups = dict(tenant={"alpha": 2, "beta": 19}, key_id=dict(zip(ids, [1, 1, 19])),
                   node={"a-01": 19, "b-01": 2}, model={ALIAS: 20, MODEL: 1},
-                  operation={"llm.chat":21},resolved={MODEL:21},model_revision={"test-r1":21})
+                  operation={"llm.chat":21},resolved={MODEL:21},model_revision={"test-r1":21},
+                  outcome={row["outcome"]: 20 if row["outcome"] == "ok" else 1 for row in rows})
     for field, counts in groups.items():
         result = report(field)
         assert result["total"] == total and result["group_count"] == len(counts)
@@ -208,8 +209,61 @@ def test(root, a, b):
         # The default never writes a stream of diagnostic events to stderr.
         assert not call(admin, CONSOLE, op)["logging"]["stderr"]
 
+    # Age only disposable rollups and let normal startup compact them to days.
+    day = 86_400_000
+    with sqlite3.connect(history) as sql:
+        sql.execute("UPDATE rollups SET at = at - ?", (35 * day,))
+    with serve(root, db, env) as (admin, _):
+        merged = call(admin, REPORT, op, dict(QUERY, hours=2160))
+        assert merged["total"] == result["total"]
+        with sqlite3.connect(history) as sql:
+            assert sql.execute("SELECT DISTINCT width FROM rollups").fetchall() == [(day,)]
+            assert not sql.execute("SELECT 1 FROM requests").fetchone()
+
+
+def alias_change(root, a):
+    new = "demo/chat@r2"
+
+    def configure(registry, target):
+        registry["models"].append(dict(registry["models"][0], id=new, revision="test-r2"))
+        offers = registry["deployments"][0]["offerings"]
+        offers.append(dict(offers[0], id="a.next", model=new, upstream_model="next-internal"))
+        registry["aliases"][ALIAS] = target
+
+    bundle(root, {"a": a}, lambda r: configure(r, MODEL))
+    stage = root / "staged" / "new"
+    stage.mkdir(parents=True)
+    digest = bundle(stage, {"a": a}, lambda r: configure(r, new))
+    stage.rename(stage.with_name(digest))
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
+    db = root / "control.db"
+    op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
+    with serve(root, db, env) as (admin, data):
+        token = issue(admin, op, providers=["a"], models=[MODEL, new])["secret"]
+        ready = lambda: call(admin, CONSOLE, op)["nodes"][0]["state"] == "ready"
+        wait_until(ready)
+        call(data, ROUTE, "invalid", chat(), 401)
+        call(data, ROUTE, token, chat("hit"))
+        rev = call(admin, CONFIG, op)["revision"]
+        change(admin, op, rev, CONFIG + "/activate", dict(digest=digest))
+        wait_until(ready)
+        call(data, ROUTE, token, chat("miss"))
+
+        def report(group):
+            return call(admin, REPORT, op, dict(hours=1, group=group, filters=dict(model=ALIAS)))
+
+        wait_until(lambda: report("resolved")["total"]["model_calls"] == 2)
+        for field, names in [("resolved", {MODEL, new}), ("model_revision", {"test-r1", "test-r2"})]:
+            result = report(field)
+            assert {g["label"] for g in result["groups"]} == names
+            assert result["total"]["model_success"] == 1
+            assert result["total"]["hit_rate"] == 0.2
+            assert all(g["stats"]["model_calls"] == 1 for g in result["groups"])
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp, backend(handler=Counters) as a, backend() as b:
         test(Path(temp), a, b)
-    print("PASS analytics access, tenants, keys, filters, weighted cache, timings, privacy, restart")
+    with tempfile.TemporaryDirectory() as temp, backend(handler=Counters) as a:
+        alias_change(Path(temp), a)
+    print("PASS analytics, grouping, aliases, weighted cache, timings, privacy, restart, compaction")
