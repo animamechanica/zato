@@ -255,7 +255,10 @@ pub fn rank<'a>(
                 "provider_pin"
             } else if q.deployment_pin.as_ref().is_some_and(|v| *v != d.id) {
                 "deployment_pin"
-            } else if (p.private_only || q.private_only || q.operation == SPEAKER || q.diarized())
+            } else if (p.private_only
+                || q.private_only
+                || crate::registry::private_audio(&q.operation, &q.profile)
+                || q.diarized())
                 && (provider.data_policy != "private" || !provider.processing_chain_private)
             {
                 "privacy_chain"

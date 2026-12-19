@@ -215,7 +215,7 @@ impl Embeddings {
     }
 }
 
-fn float_vector(v: &Value, width: usize) -> bool {
+pub(crate) fn float_vector(v: &Value, width: usize) -> bool {
     v.as_array().is_some_and(|values| {
         values.len() == width
             && values

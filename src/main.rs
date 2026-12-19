@@ -1,5 +1,7 @@
 mod admin;
 mod analytics;
+#[path = "../extensions/audio/mod.rs"]
+mod audio;
 mod console;
 mod decisions;
 mod discovery;

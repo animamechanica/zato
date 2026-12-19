@@ -93,7 +93,13 @@ impl Speech {
 }
 
 pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
-    if matches!(q.operation.as_str(), "audio.transcribe" | SPEAKER) {
+    if q.profile == crate::audio::ANALYSIS {
+        return crate::audio::parse(req, q).await;
+    }
+    if matches!(
+        q.operation.as_str(),
+        "audio.transcribe" | SPEAKER | crate::audio::DIARIZE | crate::audio::VAD
+    ) {
         return timeout(Duration::from_secs(300), spool(req, q))
             .await
             .map_err(|_| SLOW)?;
@@ -234,7 +240,11 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
             q.parameters.insert(key);
             continue;
         }
-        let allowed = if q.operation == SPEAKER {
+        let allowed = if q.operation == crate::audio::VAD {
+            key == "model"
+        } else if q.operation == crate::audio::DIARIZE {
+            matches!(key.as_str(), "model" | "response_format")
+        } else if q.operation == SPEAKER {
             matches!(key.as_str(), "model" | "dimensions")
         } else {
             matches!(
@@ -281,9 +291,7 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
                     .filter(|n| (1..=16_384).contains(n))
                     .ok_or(INVALID)?
             ),
-            "response_format"
-                if !matches!(value.as_str(), "json" | "verbose_json" | "diarized_json") =>
-            {
+            "response_format" if !crate::audio::format(q, &value) => {
                 return Err(INVALID);
             }
             "temperature" => json!(

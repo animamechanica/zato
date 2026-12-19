@@ -57,9 +57,30 @@ pub fn supported(b: &Binding) -> bool {
             "json-or-sse"
         ) | (
             "POST",
+            "/v1/audio/diarize",
+            crate::audio::DIARIZE,
+            "zato.diarization.v1",
+            "multipart",
+            "json"
+        ) | (
+            "POST",
+            "/v1/audio/vad",
+            crate::audio::VAD,
+            "zato.vad.v1",
+            "multipart",
+            "json"
+        ) | (
+            "POST",
+            "/v1/audio/embeddings",
+            SPEAKER,
+            crate::audio::ANALYSIS,
+            "json",
+            "json"
+        ) | (
+            "POST",
             "/v1/audio/transcriptions",
             "audio.transcribe",
-            "openai.transcription.v1",
+            "openai.transcription.v1" | crate::audio::TIMINGS,
             "multipart",
             "json"
         ) | (
@@ -141,6 +162,8 @@ pub fn router(s: crate::server::Runtime, origin: String) -> Router {
         .route("/v1/responses", post(inference))
         .route("/v1/audio/transcriptions", post(inference))
         .route("/v1/audio/embeddings", post(inference))
+        .route("/v1/audio/diarize", post(inference))
+        .route("/v1/audio/vad", post(inference))
         .route("/api/v1/audio/embeddings", post(inference))
         .route("/v1/audio/speech", post(inference))
         .layer(axum::middleware::from_fn_with_state(origin, console_origin))
@@ -339,7 +362,7 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                 });
                 for o in &d.offerings {
                     if o.approved
-                        && (private || !(p.private_only || o.operation == SPEAKER))
+                        && (private || !(p.private_only || zato::registry::private_audio(&o.operation,&o.profile)))
                         && p.models.contains(&o.model)
                         && p.operations.contains(&o.operation)
                     {

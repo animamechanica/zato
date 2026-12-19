@@ -27,6 +27,7 @@ pub enum Payload {
     Responses(Responses),
     Multipart(Option<reqwest::multipart::Form>),
     Speech(crate::upload::Speech),
+    Analysis(crate::audio::Analysis),
 }
 
 pub enum Reply {
@@ -87,6 +88,10 @@ pub async fn send(
                 let request = request.json(&r);
                 r.model = o.response_model().into();
                 request
+            }
+            Payload::Analysis(a) => {
+                a.model.clone_from(&o.upstream_model);
+                request.json(a)
             }
             Payload::Speech(speech) => {
                 speech.bind(&d.provider, &o.upstream_model)?;
@@ -161,6 +166,19 @@ pub async fn send(
         if o.relay.is_some() && upstream.status().as_u16() == 508 {
             return Err(crate::peer::LOOP);
         }
+        if matches!(
+            o.profile.as_str(),
+            crate::audio::ANALYSIS | crate::audio::TIMINGS
+        ) || matches!(
+            o.operation.as_str(),
+            crate::audio::VAD | crate::audio::DIARIZE
+        ) {
+            match upstream.status().as_u16() {
+                429 => return Err(Fault(429, "inference_busy")),
+                503 => return Err(Fault(503, "provider_unavailable")),
+                _ => {}
+            }
+        }
         if upstream.status() != 200 || upstream.headers().contains_key("content-encoding") {
             return Err(UPSTREAM);
         }
@@ -219,7 +237,11 @@ pub async fn send(
             None
         };
         let image = matches!(payload, Payload::Image(_));
-        let limit = if image { 32 * 1024 * 1024 } else { 1024 * 1024 };
+        let limit = if image || o.operation == crate::audio::DIARIZE {
+            32 * 1024 * 1024
+        } else {
+            1024 * 1024
+        };
         let bytes = read_response(upstream, trace, limit).await?;
         let mut body = if let Payload::Image(i) = payload {
             i.response(&bytes)?
@@ -244,6 +266,22 @@ pub async fn send(
             }
             Payload::Embeddings(e) if e.valid_output(&body, o.dimensions().ok_or(UPSTREAM)?) => {
                 Usage::from_embeddings(&body["usage"])
+            }
+            Payload::Analysis(a) => {
+                let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
+                a.check(&body, model, o)?;
+                Usage::from_speaker(&body, &body["analysis"]["quality"])
+            }
+            Payload::Multipart(_)
+                if matches!(
+                    o.operation.as_str(),
+                    crate::audio::DIARIZE | crate::audio::VAD
+                ) =>
+            {
+                if !crate::audio::valid_segments(&body, q) {
+                    return Err(UPSTREAM);
+                }
+                Usage::from_transcription(&body, o.operation == crate::audio::DIARIZE)
             }
             Payload::Multipart(_) if o.operation == SPEAKER => {
                 let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;

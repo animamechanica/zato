@@ -14,6 +14,11 @@ use std::{
 pub const EMBED: &str = "text.embed";
 pub const DECISION: &str = "decision.evaluate";
 pub const SPEAKER: &str = "audio.embed.speaker";
+
+pub fn private_audio(operation: &str, profile: &str) -> bool {
+    matches!(operation, SPEAKER | "audio.diarize" | "audio.vad")
+        || profile == "zato.audio-timings.v1"
+}
 pub const RESPONSES: &str = "llm.responses";
 pub const CHAT: &str = "llm.chat";
 pub const CHAT_PROFILE: &str = "openai.chat.v1";

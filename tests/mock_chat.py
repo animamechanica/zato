@@ -168,13 +168,15 @@ def bundle(root, servers, configure=None, *, extra=None, app_id="test"):
         })
     if extra:
         extra(registry, routes["routes"], app["operations"])
+        app["management"]["health_path"] = getattr(extra, "health_path", "/health")
     if configure:
         configure(registry)
     for name, doc in [("registry", registry), ("routes", routes), (f"apps/{app_id}.app", app)]:
         (root / (name + ".yaml")).write_text(json.dumps(doc))
     digest = json.loads(subprocess.check_output([BIN, "validate", root]))["digest"]
     for offer in (o for d in registry["deployments"] for o in d["offerings"]):
-        report = {"offering": offer["id"], "model_revision": "test-r1",
+        revision = next(m["revision"] for m in registry["models"] if m["id"] == offer["model"])
+        report = {"offering": offer["id"], "model_revision": revision,
                   "profile": offer["profile"], "runtime": "mock", "sdk": "mock",
                   "suite": "synthetic-only", "checked_at": "2026-09-26T12:00:00Z",
                   "environment": "local-test", "contract_sha256": digest,

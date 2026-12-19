@@ -1,6 +1,5 @@
 //! Re-evaluate the operator's preview inside the activation transaction.
 use super::*;
-use crate::registry::SPEAKER;
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Ord, PartialOrd, Eq, PartialEq)]
@@ -25,7 +24,9 @@ fn rights<'a>(bundle: &'a Bundle, p: &Policy) -> BTreeSet<Right<'a>> {
             .is_some_and(|v| v.data_policy == "private" && v.processing_chain_private);
         for o in &d.offerings {
             if o.approved
-                && (private || !(p.private_only || o.operation == SPEAKER))
+                && (private
+                    || !(p.private_only
+                        || crate::registry::private_audio(&o.operation, &o.profile)))
                 && p.models.contains(&o.model)
                 && p.operations.contains(&o.operation)
             {

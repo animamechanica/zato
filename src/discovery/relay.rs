@@ -69,7 +69,7 @@ pub(super) async fn inventory(up: &Upstream, expected: &str) -> Result<Scan, Fau
         let available = http::supported(&b)
             && b.response != "native-job"
             && (private || up.external)
-            && !(up.external && op == zato::registry::SPEAKER);
+            && !(up.external && zato::registry::private_audio(op, &b.profile));
         if available && !profiles.iter().any(|p| p == op) {
             profiles.push(op.into());
         }
