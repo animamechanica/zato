@@ -205,7 +205,7 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
     "<button type=\"button\" id=\"cancel\" class=\"secondary\">"+msg("Отмена")+"</button>"+
     '<button class="'+(danger?'danger':'primary')+'" id="submit" type="submit">'+submit+'</button></div></form>',glyph);
   const edit=$('edit');
-  $('cancel').onclick=()=>$('modal').close();
+  $('cancel').onclick=()=>closePanel();
   function clearFieldError(){
     const field=edit.querySelector('[aria-errormessage="fieldError"]');
     field?.removeAttribute('aria-errormessage');
@@ -264,7 +264,7 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
 }
 async function complete(message) {
   await refresh(true);
-  $('modal').close();
+  closePanel();
   if(snapshot)toast(message);
 }
 function modelTools(){
@@ -474,7 +474,7 @@ function issueKey(existing='') {
   alignChoices();
 }
 function savedKey(tenant,key,model,ops,providers) {
-  show(msg("Ключ выдан"),"<p>"+msg("Сохраните ключ для")+" "+code(tenant)+msg(". После закрытия окна увидеть его снова нельзя.")+"</p>"+
+  show(msg("Ключ выдан"),"<p>"+msg("Сохраните ключ для")+" "+code(tenant)+msg(". Ключ показывается только один раз.")+"</p>"+
     "<label>"+msg("Ключ доступа")+"<textarea id=\"secret\" readonly spellcheck=\"false\"></textarea></label>"+
     '<div class="detailAction"><button class="secondary" id="copyKey">'+icon('copy')+msg("Скопировать")+"</button>"+
     '<button class="secondary" id="saveKey">'+icon('file')+msg("Скачать .key")+"</button></div>"+
@@ -498,7 +498,7 @@ function savedKey(tenant,key,model,ops,providers) {
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };
-  $('finish').onclick=()=>$('modal').close();
+  $('finish').onclick=()=>closePanel();
   $('tryKey').hidden=!model;
   if(model&&!ops.includes('llm.chat'))$('tryKey').innerHTML=icon('chat')+msg("Проверить ключ");
   $('tryKey').onclick=()=>{
@@ -545,7 +545,7 @@ async function editNode(item) {
     loading.textContent=msg("Не удалось получить настройки. Обновите список узлов.");
     return;
   }
-  if(!loading.isConnected||!$('modal').open)return;
+  if(!loading.isConnected||$('panel').hidden)return;
   if(info.revision!==revision||!snapshot.nodes.includes(item))
     return complete(msg("Конфигурация изменилась. Откройте настройки заново."));
   const chat=info.offerings.some(o=>['llm.chat','llm.responses'].includes(o.operation));
@@ -1174,7 +1174,7 @@ function inventory(node,initial='view'){
           const {digest}=await query('prepare',{id,vectors,external:node.external});
           const elapsed_ms=Math.round(performance.now()-started);
           const next=await api(admin+'console/inspect',{digest});
-          if($('modal').open)reviewPackage(revision,digest,{...next,elapsed_ms},null,node.id);
+          if(!$('panel').hidden)reviewPackage(revision,digest,{...next,elapsed_ms},null,node.id);
         }catch(error){
           if(error.message==='412')throw error;
           feedback(error.message==='503'?msg("Узел занят или отключён. Повторите позже."):msg("Модель не прошла проверку каталога, ID или формата ответа. Активная конфигурация сохранена."));

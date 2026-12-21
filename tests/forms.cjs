@@ -34,9 +34,9 @@ async function run(page) {
   const shot=async name=>{
     await page.evaluate(()=>document.fonts.ready);
     const overflow=await page.evaluate(()=>{
-      const modal=document.getElementById('modal');
+      const modal=document.getElementById('panel');
       return Math.max(document.documentElement.scrollWidth-window.innerWidth,
-        modal.open ? modal.scrollWidth-modal.clientWidth:0);
+        modal&&!modal.hidden ? modal.scrollWidth-modal.clientWidth:0);
     });
     assert.equal(overflow,0,'horizontal overflow '+name);
     if(process.env.ZATO_SHOTS==='-'){
@@ -174,6 +174,16 @@ async function run(page) {
     assert.deepEqual(edges,[0,0]);
     await row.locator('.more').focus();
     await shot('row-focus-'+width);
+    const y=await page.evaluate(()=>scrollY);
+    await row.locator('.more').press('Enter');
+    await shown('#panel');
+    assert.equal(await page.locator('dialog').count(),0);
+    assert.equal(await page.isVisible('#workspace'),width===1366);
+    await shot('inspect-'+width);
+    await page.goBack();
+    await page.locator('#panel').waitFor({state:'hidden'});
+    assert(await row.locator('.more').evaluate(b=>b===document.activeElement));
+    if(width===390)assert.equal(await page.evaluate(()=>scrollY),y);
   }
   await page.setViewportSize({width:1366,height:800});
   await nav('analytics');
@@ -196,7 +206,7 @@ async function run(page) {
   if(collector)await page.check('#logOtel');
   await page.check('#logLocal');
   await click('submit');
-  await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('#panel').waitFor({state:'hidden'});
   await page.setViewportSize({width:1280,height:840});
   await nav('requests');
   await click('logging');
@@ -205,7 +215,7 @@ async function run(page) {
   assert.equal(await page.isChecked('#logOtel'),collector);
   await page.uncheck('#logLocal');
   await click('submit');
-  await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('#panel').waitFor({state:'hidden'});
   assert.match(await page.innerText('#subtitle'),/в памяти/);
   await nav('overview');
   await click('action');
@@ -272,7 +282,7 @@ async function run(page) {
     assert(!await page.isChecked('#logLocal'));
     await page.uncheck('#logOtel');
     await click('submit');
-    await page.locator('#modal').waitFor({state:'hidden'});
+    await page.locator('#panel').waitFor({state:'hidden'});
     await nav('overview');
   }
   await click('test');

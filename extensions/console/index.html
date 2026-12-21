@@ -152,16 +152,18 @@
       </div>
       <div id="view"></div>
     </section>
+    <section id="panel" aria-labelledby="panelTitle" hidden>
+      <button id="dismiss"><svg aria-hidden="true"><use href="#arrow"/></svg><span></span></button>
+      <div class="panelBody">
+        <div class="dialogHead">
+          <span id="formIcon" class="badge" aria-hidden="true"></span>
+          <h2 id="panelTitle" tabindex="-1"></h2>
+        </div>
+        <div id="detail"></div>
+      </div>
+    </section>
   </div>
 </main>
-<dialog class="motion-dialog" id="modal" aria-labelledby="modalTitle">
-  <div class="dialogHead">
-    <span id="formIcon" class="badge" aria-hidden="true"></span>
-    <h2 id="modalTitle"></h2>
-    <button class="square" id="dismiss" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
-  </div>
-  <div id="detail"></div>
-</dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

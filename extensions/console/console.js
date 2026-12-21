@@ -154,7 +154,7 @@ function showLogin(message) {
   selectedKey=selectedModel=filter=query='';
   resetAnalytics();
   lastLimit=undefined;
-  $('modal').close();
+  closePanel(false);
   $('view').replaceChildren(); $('detail').replaceChildren();
   $('environment').textContent=$('updated').textContent=$('revision').textContent='';
   document.querySelector('.config').hidden=$('logout').hidden=$('workspace').hidden=true;
@@ -317,7 +317,7 @@ function table(section,limit) {
     const scan=section==='nodes'&&page==='nodes'&&!snapshot.stand&&item.discovery?
       '<button class="scanNode ui-button ghost icon" title="'+label+'" aria-label="'+label+'"'+(scanning?' disabled':'')+'>'+icon('reload')+'</button>':'';
     return '<tr data-section="'+section+'" data-index="'+i+'">'+row+
-      '<td><div class="rowActions">'+scan+"<button class=\"more\" aria-label=\""+msg("Подробнее ·")+" "+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
+      '<td><div class="rowActions">'+scan+"<button class=\"more\" aria-controls=\"panel\" aria-label=\""+msg("Подробнее ·")+" "+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
   }).join('');
   return '<div class="sheet registryTable"><table class="'+section+'"><thead><tr>'+header+'<th aria-label="'+msg("Подробности")+'"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
@@ -325,16 +325,16 @@ function table(section,limit) {
 function options(items,selected) {
   return items.map(([id,label])=>'<option value="'+esc(id)+'"'+(id===selected?' selected':'')+'>'+esc(label)+'</option>').join('');
 }
-// Reloading the catalog can replace the opener while the dialog is open.
-// Each action label includes the node ID, so a reordered row is still safe.
-let nodeOpener;
-function focusedNodeAction() {
-  return document.activeElement.closest('.nodes button')?.getAttribute('aria-label');
+// Reloading the catalog can replace the opener while the panel is open.
+// Each action label includes the item ID, so a reordered row is still safe.
+let opener, returnY;
+function focusedRowAction() {
+  return document.activeElement.closest('tr[data-section] button')?.getAttribute('aria-label');
 }
-function restoreNodeAction(label) {
+function restoreRowAction(label) {
   const active=document.activeElement;
-  if(!label||$('modal').open||(active!==document.body&&!$('modal').contains(active)))return;
-  const buttons=$('view').querySelectorAll('.nodes button');
+  if(!label||!$('panel').hidden||(active!==document.body&&!$('panel').contains(active)))return;
+  const buttons=$('view').querySelectorAll('tr[data-section] button');
   [...buttons].find(b=>b.getAttribute('aria-label')===label)?.focus({preventScroll:true});
 }
 function render() {
@@ -363,7 +363,7 @@ function render() {
   $('pageTitle').textContent=titles[page]; $('subtitle').textContent=sub[page];
   document.title='ZATO · '+titles[page];
   if(page==='analytics') return renderAnalytics();
-  const focused=focusedNodeAction();
+  const focused=focusedRowAction();
   if(page==='overview') {
     const registry=(section,n)=>'<section class="registry">'+titleLink(section,n)+table(section,n)+'</section>';
     $('view').innerHTML=summary()+registry('nodes',5)+registry('requests',6);
@@ -381,23 +381,34 @@ function render() {
     $('filter').innerHTML=options([['',msg("Все узлы")],...Array.from(ids,id=>[id,nodeLabel(id)])],filter);
     $('results').innerHTML=table('requests');
   } else $('view').innerHTML=table(page);
-  restoreNodeAction(focused);
+  restoreRowAction(focused);
 }
 
-function show(title,html,glyph='list') {
+function show(title,html,glyph='list',inspect=false) {
+  const panel=$('panel');
+  const opening=panel.hidden;
+  if(opening){
+    if(!history.state?.zatoPanel)history.pushState({zatoPanel:true},'');
+    panel.hidden=false;
+  }else panel.dispatchEvent(new Event('close'));
+  if(opening||$('workspace').contains(document.activeElement)){
+    opener?.removeAttribute('aria-expanded');
+    opener=document.activeElement;
+    returnY=scrollY;
+    if(opener.matches('.more'))opener.setAttribute('aria-expanded','true');
+  }
+  panel.classList.toggle('inspect',inspect);
+  $('dismiss').querySelector('span').textContent=inspect?msg('Закрыть'):titles[page];
   planSequence++;
   $('formIcon').innerHTML=icon(glyph);
-  $('modalTitle').textContent=title;
+  $('panelTitle').textContent=title;
   $('detail').innerHTML=html;
   $('detail').querySelectorAll('input:not([type=checkbox],[type=file]),textarea,select').forEach(el=>el.classList.add('ui-control'));
   $('detail').querySelectorAll('.primary,.secondary,.danger').forEach(el=>el.classList.add('ui-button'));
-  if(!$('modal').open){
-    nodeOpener=focusedNodeAction();
-    $('modal').showModal();
-  }
-  $('modal').scrollTop=0;
+  panel.scrollTop=0;
+  if(!$('workspace').getClientRects().length)window.scrollTo(0,0);
   const first=$('detail').querySelector('[autofocus]');
-  (first||$('dismiss')).focus({preventScroll:true});
+  (first||$('panelTitle')).focus({preventScroll:true});
 }
 function detailRows(fields){
   return fields.map(([name,value])=>{
@@ -407,7 +418,7 @@ function detailRows(fields){
   }).join('');
 }
 function details(label,fields) {
-  show(label,'<dl>'+detailRows(fields)+'</dl>');
+  show(label,'<dl>'+detailRows(fields)+'</dl>','list',true);
 }
 function inspect(section,v) {
   if(section==='nodes'){
@@ -460,7 +471,7 @@ function navigate() {
   $('toast').hidden=true;
   const hash=location.hash.slice(1);
   page=Object.hasOwn(titles,hash)?hash:'overview';
-  if(!$('dismiss').disabled)$('modal').close();
+  closePanel(false);
   render();
   window.scrollTo(0,0);
 }
@@ -468,6 +479,9 @@ $('refreshModels').onclick=scanAll;
 $('view').onclick=e=>{
   const tr=e.target.closest('tr[data-section]');
   if(!tr)return;
+  const action=e.target.closest('.scanNode')||tr.querySelector('.more');
+  if(action.getAttribute('aria-expanded')==='true')return closePanel();
+  action.focus({preventScroll:true});
   const item=snapshot[tr.dataset.section][Number(tr.dataset.index)];
   if(e.target.closest('.scanNode'))inventory(item,'scan');
   else inspect(tr.dataset.section,item);
@@ -488,7 +502,7 @@ $('revision').onclick=()=>{
     button.disabled=true;
     const ok=await rememberLogin();
     if(!button.isConnected||!snapshot)return;
-    if(ok&&$('modal').open)$('revision').onclick();
+    if(ok&&!$('panel').hidden)$('revision').onclick();
     else if(!ok){
       button.disabled=false;
       toast(msg("Не удалось сохранить вход. Он действует только в этой вкладке."));
@@ -507,23 +521,50 @@ $('theme').onclick=()=>{
   void root.offsetWidth;
   requestAnimationFrame(()=>root.classList.remove('swapping'));
 };
-$('dismiss').onclick=()=>$('modal').close();
-$('modal').oncancel=e=>{if($('dismiss').disabled)e.preventDefault()};
-$('modal').onclose=()=>{
-  if($('modal').open)return;
+function closePanel(restore=true){
+  const panel=$('panel');
+  if(panel.hidden)return;
   planSequence++;
+  const split=$('workspace').getClientRects().length>0;
+  panel.hidden=true;
+  panel.dispatchEvent(new Event('close'));
   $('detail').replaceChildren();
-  restoreNodeAction(nodeOpener);
-  nodeOpener=undefined;
-};
-$('modal').onclick=e=>{
-  if(e.target!==$('modal') || $('dismiss').disabled || $('secret'))return;
-  const box=e.target.getBoundingClientRect();
-  if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)$('modal').close();
-};
+  $('panelTitle').textContent='';
+  opener?.removeAttribute('aria-expanded');
+  if(restore){
+    if(opener?.isConnected)opener.focus({preventScroll:true});
+    else restoreRowAction(opener?.getAttribute('aria-label'));
+    if(!split)window.scrollTo(0,returnY);
+    if(history.state?.zatoPanel)history.back();
+  }
+  opener=undefined;
+}
+$('dismiss').onclick=()=>closePanel();
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!$('dismiss').disabled)closePanel();
+});
+window.addEventListener('popstate',()=>{
+  if($('panel').hidden||history.state?.zatoPanel)return;
+  if($('dismiss').disabled)history.pushState({zatoPanel:true},'');
+  else closePanel();
+});
+document.addEventListener('click',e=>{
+  // Safari doesn't focus buttons on pointer activation.
+  const button=e.target.closest('#workspace button,#revision');
+  if(button&&!button.disabled)button.focus({preventScroll:true});
+  if($('dismiss').disabled&&button===$('revision')){
+    e.stopPropagation();
+    return;
+  }
+  if(!e.target.closest('nav'))return;
+  const link=e.target.closest('a');
+  if(!link||$('panel').hidden||e.ctrlKey||e.metaKey||e.shiftKey)return;
+  if($('dismiss').disabled||link.hash===location.hash)e.preventDefault();
+  if(!$('dismiss').disabled&&link.hash===location.hash)closePanel();
+},true);
 window.addEventListener('hashchange',navigate);
 setInterval(()=>{
-  if(!scanning && !document.hidden && snapshot && !$('modal').open) refresh();
+  if(!scanning && !document.hidden && snapshot && $('panel').hidden) refresh();
 },10000);
 
 function testRoute() {

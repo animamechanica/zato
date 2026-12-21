@@ -538,7 +538,6 @@
   "· один частный Chat, одно место, без резерва. До": "· um chat privado, um slot, sem fallback. Até",
   "Ключ выдан": "Chave emitida",
   "Сохраните ключ для": "Salve a chave para",
-  ". После закрытия окна увидеть его снова нельзя.": ". Você não poderá vê-la novamente após fechar esta janela.",
   "Скопировать": "Copiar",
   "Скачать .key": "Baixar .key",
   "Готово": "Concluído",
@@ -1024,5 +1023,6 @@
   "{n} с назад": "há {n} s",
   "Укажите от 2 до {n} разных вариантов. Введите каждый с новой строки.": "Insira de 2 a {n} opções diferentes, uma por linha.",
   "Оценка — средний балл по шкале от 0 до {n}.": "Pontuação média em uma escala de 0 a {n}.",
-  "Доля попаданий в кеш": "Taxa de acertos do cache"
+  "Доля попаданий в кеш": "Taxa de acertos do cache",
+  ". Ключ показывается только один раз.": ". Esta chave é mostrada apenas uma vez."
 }

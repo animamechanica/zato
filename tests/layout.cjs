@@ -83,8 +83,8 @@ function fixture(data){
         await document.fonts.ready;
         const issues=[];
         if(document.documentElement.lang!=='ru'){
-          for(const el of document.querySelectorAll('#workspace,.kit,dialog[open],#login:not([hidden])')){
-            if(el.closest('[hidden]'))continue;
+          for(const el of document.querySelectorAll('#workspace,.kit,#panel:not([hidden]),#login:not([hidden])')){
+            if(!el.getClientRects().length||el.closest('[hidden]'))continue;
             const copy=el.innerText.split('\n').filter(line=>line.trim()!=='Русский').join(' ');
             const untranslated=copy.match(/[а-яё]+/ig);
             if(untranslated)issues.push('untranslated '+untranslated.slice(0,5).join(' '));
@@ -96,7 +96,7 @@ function fixture(data){
           const peak=select.nextElementSibling.getBoundingClientRect();
           if(box.right>peak.left&&box.bottom>peak.top)issues.push('chart value covered');
         }
-        const selector='html,.sheet,.stat,dialog[open],th,td,.commands,.nodes td strong';
+        const selector='html,.sheet,.stat,#panel:not([hidden]),th,td,.commands,.nodes td strong';
         for(const el of document.querySelectorAll(selector)){
           if(!el.clientWidth)continue;
           if(el.scrollWidth>el.clientWidth+1)issues.push(el.tagName+' '+el.className+' overflow '+(el.scrollWidth-el.clientWidth));
@@ -192,7 +192,7 @@ function fixture(data){
             const preview=page.locator(width===390?'.modelCount:visible':'.ui-list-preview .ui-badge:visible').first();
             assert.equal(await preview.innerText(),width===390?'4':'+3');
             await page.locator('tbody .more').first().press('Enter');
-            await page.waitForSelector('dialog[open]');
+            await page.waitForSelector('#panel:not([hidden])');
             const details=await page.innerText('#detail');
             for(const model of policy.models)assert(details.includes(model));
             if(initial)assert(details.includes(lang==='ru'?'Бессрочно':'Never'));

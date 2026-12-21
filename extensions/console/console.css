@@ -238,7 +238,7 @@ body.locked {display:block}
 .privacy {display:flex;align-items:center;gap:7px;justify-content:center;font-size:13px;margin-top:10px}
 .privacy svg {width:15px;height:15px}
 
-/* Operator dialogs */
+/* Native dialog example in the UI kit */
 dialog {inset:0;padding:0;margin:auto;max-width:100%;width:min(544px,100vw - 28px);max-height:calc(100dvh - 32px);
   border:2px solid var(--border-strong);border-bottom-width:5px;border-radius:var(--radius-lg);
   background:var(--surface-1);color:var(--foreground);box-shadow:var(--shadow-2);
@@ -251,7 +251,7 @@ body:has(dialog[open]) {overflow:hidden}
 .badge {display:grid;place-items:center;width:34px;height:34px;flex:none;border:2px solid var(--ink);
   color:var(--ink);background:var(--accent);border-radius:var(--radius-sm);transform:rotate(-5deg)}
 .badge svg {width:18px;height:18px;stroke-width:2.2}
-#modal:has(.danger) .badge {background:var(--danger-muted);color:var(--danger);border-color:var(--danger)}
+#panel:has(.danger) .badge {background:var(--danger-muted);color:var(--danger);border-color:var(--danger)}
 #detail,#detail form,.formGroup,.pickList,.kit-fields {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
 #detail {padding:20px 22px 22px}
 #detail form {margin:0}
@@ -623,4 +623,29 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
   #chartView {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
   #chartView button {font-size:clamp(12px,4cqw,14px);padding-inline:1px;min-height:40px}
   .modelPick {grid-template-columns:1fr}
+}
+
+/* Keep the list interactive beside details. Editing uses the whole workspace. */
+.wrap:has(>#panel:not([hidden])) >#workspace {display:none}
+#panel {width:min(100%,680px);margin-inline:auto;min-width:0}
+.panelBody {border:2px solid var(--ink);border-radius:var(--radius-lg);
+  background:var(--surface-1);overflow:clip}
+#panel .dialogHead {position:static}
+#panelTitle:focus {outline:0}
+#dismiss {min-height:44px;margin-bottom:8px;gap:8px;color:var(--muted-foreground)}
+#dismiss svg {transform:rotate(180deg)}
+#dismiss:hover {color:var(--foreground);text-decoration:underline}
+tr:has(.more[aria-expanded=true]) {background:var(--accent-muted)}
+.more[aria-expanded=true] {background:var(--accent);color:var(--ink)}
+#detail :focus {scroll-margin-block:110px}
+@media(min-width:1280px){
+  .wrap:has(>#panel.inspect:not([hidden])) {
+    display:grid;grid-template-columns:minmax(0,1fr) clamp(350px,30vw,440px);
+    align-items:start;gap:18px}
+  .wrap:has(>#panel.inspect:not([hidden])) >#workspace {display:block;min-width:0}
+  .wrap:has(>#panel.inspect:not([hidden])) .stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #panel.inspect {position:sticky;top:14px;max-height:calc(100dvh - 28px);overflow:auto;
+    padding:0 4px 4px;scroll-padding-top:56px}
+  #panel.inspect #dismiss {position:sticky;top:0;z-index:2;width:100%;justify-content:start;
+    background:var(--background)}
 }

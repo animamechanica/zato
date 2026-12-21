@@ -12,7 +12,7 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
     const shot=async name=>{
       await page.evaluate(()=>document.fonts.ready);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&
-        [...document.querySelectorAll('dialog[open]')].every(m=>m.scrollWidth<=m.clientWidth)),name);
+        [...document.querySelectorAll('#panel:not([hidden])')].every(m=>m.scrollWidth<=m.clientWidth)),name);
       if(process.env.ZATO_SHOTS==='-')console.log('PNG',name.replaceAll('.','-'),(await page.screenshot()).toString('base64'));
     };
     const publish=async (name,label)=>{
@@ -25,10 +25,11 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
       }
       await shot(name);
       await page.click('#submit');
-      await page.locator('#modal').waitFor({state:'hidden'});
+      await page.locator('#panel').waitFor({state:'hidden'});
       await page.locator('tr[data-section=nodes]').first().waitFor();
     };
     await page.goto(admin+'/#nodes');
+    await page.locator("#pickFile").waitFor();
     await page.setInputFiles('#operatorFile',{name:'operator.key',mimeType:'text/plain',buffer:Buffer.from(op)});
     await page.click('nav a[href="#nodes"]');
     await shot('first-empty');

@@ -40,7 +40,7 @@ async function run(page){
       await page.setViewportSize({width,height:844});
       await page.emulateMedia({reducedMotion:width===390?'reduce':'no-preference'});
       assert(await page.evaluate(tokens=>{
-        const modal=document.getElementById('modal');
+        const modal=document.getElementById('panel');
         return document.documentElement.scrollWidth<=innerWidth&&modal.scrollWidth<=modal.clientWidth&&
           !tokens.some(t=>document.body.innerText.includes(t));
       },[op,key]),'overflow or exposed key in '+name+' '+width);
@@ -61,7 +61,7 @@ async function run(page){
   };
   const close=async()=>{
     await page.keyboard.press('Escape');
-    await page.locator('#modal').waitFor({state:'hidden'});
+    await page.locator('#panel').waitFor({state:'hidden'});
     await storage();
   };
   await page.goto(admin);

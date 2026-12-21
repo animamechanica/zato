@@ -12,10 +12,10 @@ const {op,admin,digest:remote,browser:engine}=JSON.parse(readFileSync(0,'utf-8')
     page.setDefaultTimeout(7500);
     const shot=async name=>{
       await page.evaluate(()=>document.fonts.ready);
-      assert(await page.locator('#modal').evaluate(m=>m.scrollWidth<=m.clientWidth),name);
+      assert(await page.locator('#panel').evaluate(m=>m.scrollWidth<=m.clientWidth),name);
       if(process.env.ZATO_SHOTS==='-')console.log('PNG',name,(await page.screenshot()).toString('base64'));
     };
-    const close=()=>page.locator('#modal').waitFor({state:'hidden'});
+    const close=()=>page.locator('#panel').waitFor({state:'hidden'});
     const submit=()=>page.click('#submit');
     const start=async()=>{
       await page.click('#action');

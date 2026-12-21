@@ -307,7 +307,7 @@ function openAppForm(model,operation,key=''){
     URL.revokeObjectURL(audio.src);
     result.replaceChildren();
   }
-  if(speak)$('modal').addEventListener('close',releaseAudio,{once:true});
+  if(speak)$('panel').addEventListener('close',releaseAudio,{once:true});
   $('edit').addEventListener('input',e=>{
     if((music||image)&&e.target!==outside)outside.checked=false;
     if(!current)result.hidden=true;
@@ -394,7 +394,7 @@ function openAppForm(model,operation,key=''){
         current=data;
         $('destination').textContent=msg("Разрешить обращение к внешнему владельцу задания с передачей IP.");
         if(data.model)$('edit').querySelector('.appModel code').textContent=data.model;
-        $('modalTitle').textContent=msg("Музыкальное задание");
+        $('panelTitle').textContent=msg("Музыкальное задание");
         result.innerHTML=jobCard(data);
         input.hidden=$('lookupMode').hidden=$('submit').hidden=$('lookupRow').hidden=true;
         input.disabled=true;

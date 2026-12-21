@@ -10,7 +10,7 @@ const {op,admin,digest,browser:engine}=JSON.parse(require('node:fs').readFileSyn
     page.setDefaultTimeout(10000);
     const shot=async name=>{
       await page.evaluate(()=>document.fonts.ready);
-      assert(await page.locator('#modal').evaluate(m=>m.scrollWidth<=m.clientWidth),name);
+      assert(await page.locator('#panel').evaluate(m=>m.scrollWidth<=m.clientWidth),name);
       if(process.env.ZATO_SHOTS==='-')console.log('PNG',name,(await page.screenshot()).toString('base64'));
     };
     const submit=()=>page.press('#submit','Enter');
@@ -49,7 +49,7 @@ const {op,admin,digest,browser:engine}=JSON.parse(require('node:fs').readFileSyn
       assert.equal(await rows.count(),3);
       assert.equal(await page.locator('.ui-aliases').getByText('chat/unlim').count(),0);
       assert.deepEqual(await rows.first().locator('dd code').allTextContents(),
-        ['demo/chat@r1','sample-cloud/qwen3.6-unlim-noreason']);
+        ['demo/chat@r1','neuraldeep/qwen3.6-unlim-noreason']);
       assert.deepEqual(await rows.locator('.ui-badge').allTextContents(),ru?
         ['Изменится','Удалится','Добавится']:['Changed','Will be removed','Added']);
       assert.match(await page.innerText('#edit .ui-notice.warning strong'),/ · b$/);
