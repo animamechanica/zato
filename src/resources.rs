@@ -138,6 +138,8 @@ struct Native {
     id: String,
     status: String,
     error: Option<Value>,
+    result_expires_at: Option<u64>,
+    result_expired: Option<bool>,
 }
 
 async fn update(
@@ -145,7 +147,7 @@ async fn update(
     job: &Job,
     response: reqwest::Response,
     trace: &mut Trace,
-) -> Result<Job, Fault> {
+) -> Result<(Job, Value), Fault> {
     if !content_type(response.headers(), "application/json")
         || response.headers().contains_key("content-encoding")
     {
@@ -170,7 +172,17 @@ async fn update(
     if completed {
         trace.generations(1);
     }
-    Ok(saved)
+    let mut body = view(&saved);
+    if saved.status == "succeeded" {
+        if let Some(at) = native.result_expires_at {
+            body["result_expires_at"] = json!(at);
+        }
+        if native.result_expired == Some(true) {
+            body["result_expired"] = json!(true);
+            body["result_url"] = Value::Null;
+        }
+    }
+    Ok((saved, body))
 }
 
 pub async fn submit(
@@ -259,7 +271,7 @@ pub async fn submit(
     if let Ok(response) = result {
         trace.headers(response.status().as_u16());
         if response.status() == 202
-            && let Ok(saved) = update(s, &job, response, trace).await
+            && let Ok((saved, _)) = update(s, &job, response, trace).await
         {
             return Ok(created(&saved, false));
         }
@@ -274,7 +286,7 @@ enum Action {
     Result,
 }
 enum Follow {
-    Status(Job),
+    Status(Value),
     Result(reqwest::Response, Permit, &'static str),
 }
 
@@ -303,7 +315,7 @@ async fn follow(
         Action::Status => Method::GET,
         Action::Cancel => {
             if matches!(job.status.as_str(), "cancelled" | "succeeded" | "failed") {
-                return Ok(Follow::Status(job));
+                return Ok(Follow::Status(view(&job)));
             }
             path.push_str("/cancel");
             Method::POST
@@ -336,8 +348,11 @@ async fn follow(
     let response = response.ok_or(UNREACHABLE)?;
     let status = response.status().as_u16();
     trace.headers(status);
+    if status == 410 && action == Action::Result {
+        return Err(Fault(410, "result_expired"));
+    }
     if status == 404 && job.upstream.is_none() {
-        return Ok(Follow::Status(job));
+        return Ok(Follow::Status(view(&job)));
     }
     if status >= 500 || matches!(status, 401 | 403 | 404 | 429) {
         return Err(UNREACHABLE);
@@ -356,7 +371,7 @@ async fn follow(
         }
         Ok(Follow::Result(response, offer, mime))
     } else {
-        Ok(Follow::Status(update(s, &job, response, trace).await?))
+        Ok(Follow::Status(update(s, &job, response, trace).await?.1))
     }
 }
 
@@ -453,7 +468,7 @@ pub async fn resource(
                 Kind::Artifact(mime),
             )),
         ),
-        Ok((Follow::Status(job), _, _)) => http::buffered(trace, Json(view(&job)), "ok"),
+        Ok((Follow::Status(body), _, _)) => http::buffered(trace, Json(body), "ok"),
         Err(e) => http::buffered(trace, e, e.1),
     }
 }

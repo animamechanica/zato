@@ -1,43 +1,53 @@
 {
-  "object": "catalog",
-  "revision": "example-only",
-  "models": [
+  "revision": 7,
+  "expires_at": null,
+  "aliases": {"chat/default": "demo/chat-small@r1-q4"},
+  "key_parallel": 2,
+  "private_only": true,
+  "fallback": false,
+  "tenant_parallel": null,
+  "output_limit": null,
+  "music_per_day": null,
+  "offers": [
     {
-      "id": "demo/chat-small@r1-q4",
-      "aliases": [
-        "chat/default"
-      ],
-      "operations": [
-        "llm.chat",
-        "llm.responses"
-      ],
-      "providers": [
-        "home",
-        "private-lab"
-      ],
-      "offerings": [
-        {
-          "provider": "home",
-          "profile": "openai.chat.v1",
-          "features": [
-            "sse",
-            "tools"
-          ],
-          "status": "ready",
-          "status_source": "fixture"
-        },
-        {
-          "provider": "private-lab",
-          "profile": "openai.chat.v1",
-          "features": [
-            "sse",
-            "tools",
-            "json_schema"
-          ],
-          "status": "ready",
-          "status_source": "fixture"
-        }
-      ]
+      "model": "demo/chat-small@r1-q4",
+      "operation": "llm.chat",
+      "profile": "openai.chat.v1",
+      "provider": "home",
+      "owner": "home",
+      "private": true,
+      "parameters": ["messages", "stream", "temperature", "max_tokens"],
+      "domains": {"max_tokens": {"min": 1, "max": 4096}},
+      "features": ["sse"],
+      "streaming": true,
+      "max_input_bytes": 8388608,
+      "max_audio_seconds": null,
+      "max_input_chars": null,
+      "ready": true,
+      "observation": "fresh",
+      "probe_age": 2,
+      "next_open": 1800000000,
+      "until": null
+    },
+    {
+      "model": "demo/chat-small@r1-q4",
+      "operation": "llm.chat",
+      "profile": "openai.chat.v1",
+      "provider": "private-lab",
+      "owner": "lab",
+      "private": true,
+      "parameters": ["messages", "max_tokens"],
+      "domains": {"max_tokens": {"min": 1, "max": 1024}},
+      "features": [],
+      "streaming": false,
+      "max_input_bytes": 1048576,
+      "max_audio_seconds": null,
+      "max_input_chars": null,
+      "ready": false,
+      "observation": "unknown",
+      "probe_age": null,
+      "next_open": 1800000000,
+      "until": null
     }
   ]
 }

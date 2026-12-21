@@ -189,19 +189,21 @@ function speechResult(result,blob){
 }
 const jobPattern=/^job_[a-f0-9]{32}$/;
 function jobCard(job){
-  const [label,tone]={
+  const [label,tone]=job.result_expired?[msg("Срок хранения истёк"),'warn']:{
     indeterminate:[msg("Нет подтверждения"),'warn'],queued:[msg("В очереди"),''],running:[msg("В работе"),'warn'],
     cancelled:[msg("Отменено"),''],failed:[msg("Ошибка"),'bad'],succeeded:[msg("Готово"),'ok']
   }[job.status];
   const pending=['queued','running'].includes(job.status);
   return "<div class=\"row\"><strong>"+msg("Музыка")+"</strong><span id=\"jobState\" data-status=\""+job.status+'">'+state(label,tone)+'</span></div>'+
     '<code id="jobId">'+esc(job.id)+'</code>'+
+    (job.result_expires_at&&!job.result_expired?'<small>'+msg("Скачать до")+' '+esc(new Date(job.result_expires_at*1000).toLocaleString(uiLocale))+'</small>':'')+
     (job.status==='indeterminate'?"<p>"+msg("Приложение не подтвердило приём. Обновите статус без повторной отправки.")+"</p>":'')+
-    "<small class=\"help\">"+msg("Сохраните ID для повторного доступа из карточки модели.")+"</small>"+
+    (job.result_expired?'<p>'+msg("Повтор с тем же ключом не создаст новую запись.")+'</p>':
+      '<small class="help">'+msg("Сохраните ID для повторного доступа из карточки модели.")+'</small>')+
     '<div class="detailAction">'+
     (pending||job.status==='indeterminate'?'<button type="submit" class="ui-button secondary" id="jobRefresh">'+icon('reload')+msg("Обновить")+"</button>":'')+
     (pending?"<button type=\"button\" class=\"ui-button secondary bad\" id=\"jobCancel\">"+msg("Отменить задание")+"</button>":'')+
-    (job.status==='succeeded'?'<button type="submit" class="ui-button primary" id="jobDownload">'+icon('file')+msg("Скачать аудио")+"</button>":'')+'</div>';
+    (job.status==='succeeded'&&!job.result_expired?'<button type="submit" class="ui-button primary" id="jobDownload">'+icon('file')+msg("Скачать аудио")+"</button>":'')+'</div>';
 }
 function saveAudio(blob,id){
   const extension={'audio/mpeg':'mp3','audio/x-wav':'wav','audio/wav':'wav','audio/ogg':'ogg','audio/flac':'flac','audio/aac':'aac'};
@@ -387,6 +389,11 @@ function openAppForm(model,operation,key=''){
         cache:'no-store',redirect:'error',signal:controller.signal});
       if(!result.isConnected)return;
       const pending=music&&response.status===503&&response.headers.get('Location')?.match(/^\/api\/v1\/jobs\/(job_[0-9a-f]{32})$/);
+      if(response.status===410&&button?.id==='jobDownload'){
+        current.result_expired=true;
+        result.innerHTML=jobCard(current);
+        return;
+      }
       if(!response.ok&&!pending)return feedback(({
         400:msg("Проверьте параметры запроса."),401:msg("Проверьте ключ и срок действия."),403:msg("Ключ не даёт доступа к операции."),
         404:msg("Модель или задание недоступны для этого ключа."),409:msg("Проверьте статус задания и параметры запроса."),

@@ -8,7 +8,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(6000);
-    let stale=false;
+    let stale=false,scenario=0;
     await page.route(admin+'/admin/v1/console',async route=>{
       if(!stale)return route.continue();
       const data=await (await route.fetch()).json();
@@ -28,6 +28,18 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       data.events=[{at:data.end-5*data.step,action:'config.activate',revision:18},
         {at:data.end-3*data.step,action:'deployment.settings',revision:42,
           node:'long-node-name-'+'a'.repeat(48),max_inflight:9,timeout_secs:100}];
+      data.filters.tenant=['alice'];
+      if(scenario){
+        const c=data.comparison;
+        c.covered_ms.fill((c.until-c.from)/2);
+        c.lost=[0,scenario===4?1:0];
+        c.previous={requests:150,gateway_samples:150,upstream_samples:150,
+          gateway_p95_ms:4,upstream_p95_ms:120,cache_samples:120};
+        c.current={...c.previous,gateway_p95_ms:scenario===1||scenario===4?45:4,
+          upstream_p95_ms:scenario===2?260:120};
+        c.previous_metrics={long_input:[1,150]};
+        c.current_metrics={long_input:[scenario===3?70:1,150]};
+      }
       data.filters.node=['c-01']; // a and b have telemetry but no gateway traffic
       data.heatmap={unplaced:2,hours:Array.from({length:24},(_,i)=>[data.end-(i+1)*3600000,1+i%9])};
       data.performance=[
@@ -156,6 +168,31 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
         const label=await page.locator('#thirdPlot g[data-info*="#18"]').getAttribute('aria-label');
         assert.match(label,pattern);
         if(field==='service.diarization_ms')assert.match(label,/2 \/ 7/);
+      }
+      if(lang==='ru'){
+        await page.selectOption('#by-tenant','alice');
+        await page.waitForSelector('#report:not([aria-busy])');
+        const panel=page.locator('[data-part=insights]');
+        await page.locator('.insights > summary').click();
+        for(const [i,label] of ['Выросло время внутри ZATO','Дольше ждём узел','Выросла доля запросов',''].entries()){
+          scenario=i+1;
+          await page.selectOption('#period',i%2?'24':'6');
+          await page.waitForSelector('#report:not([aria-busy])');
+          const text=await panel.innerText();
+          if(label)assert(text.includes(label),text.slice(0,200));
+          assert.equal(text.includes('Гипотезы'),!!label);
+          assert.equal(await page.inputValue('#by-tenant'),'alice');
+          if(i===2){
+            const overflow=await panel.evaluate(el=>[el,...el.querySelectorAll('*')]
+              .filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+1)
+              .map(n=>[n.tagName,n.clientWidth,n.scrollWidth,getComputedStyle(n).overflowWrap]));
+            assert.deepEqual(overflow,[]);
+            await shot('diagnosis-long-input');
+          }
+        }
+        scenario=0;
+        await page.selectOption('#by-tenant','');
+        await page.waitForSelector('#report:not([aria-busy])');
       }
       await page.selectOption('#by-node','c-01');
       await page.waitForSelector('#report:not([aria-busy])');

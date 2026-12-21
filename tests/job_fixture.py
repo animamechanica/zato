@@ -60,7 +60,7 @@ class Adapter(App):
                     result_url=self.private_url(), private=PRIVATE)
 
     def do_GET(self):
-        if self.path == "/health":
+        if self.path in ("/health", "/metrics", "/v1/status"):
             return super().do_GET()
         self.resource()
 
@@ -108,6 +108,8 @@ class Adapter(App):
             path = JOBS + job["id"]
             if self.path == path and self.command == "GET":
                 result = self.describe(job)
+                if app.mode == "expired":
+                    result.update(result_expires_at=12345, result_expired=True)
                 if app.mode == "mismatch":
                     result.update(id="other_native_job")
                 return self.reply(200, result)
@@ -117,6 +119,8 @@ class Adapter(App):
                 job.update(status="cancelled")
                 return self.reply(202, self.describe(job))
             if self.path == path + "/result" and self.command == "GET":
+                if app.mode == "expired":
+                    return self.reply(410, {"detail":PRIVATE})
                 if app.mode == "redirect":
                     return self.reply(302, {"private": PRIVATE})
                 if app.mode == "json":

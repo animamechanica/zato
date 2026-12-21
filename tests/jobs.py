@@ -76,7 +76,7 @@ def wire(data, path, key, status=200, payload=None, headers=None):
         assert value["status"] in ("queued", "running", "succeeded", "cancelled",
                                    "failed", "indeterminate")
         result = JOBS + public + "/result" if value["status"] == "succeeded" else None
-        assert value["result_url"] == result
+        assert value["result_url"] == (None if value.get("result_expired") else result)
         return value
     finally:
         conn.close()
@@ -233,6 +233,13 @@ def resources(data, admin, op, key, job, other, second, a, b):
     a.mode = ""
     wire(data, done["result_url"], key)
     assert a.calls[-1] == ("GET", native_path + "/result")
+    a.mode = "expired"
+    expired = wire(data, path, key)
+    assert expired["result_expired"] and expired["result_expires_at"] == 12345
+    assert wire(data, done["result_url"], key, 410) == "result_expired"
+    assert wire(data, done["result_url"], other, 404) == "job_not_found"
+    assert submit(data, key, "same-request")["id"] == job["id"] and len(a.submits) == before
+    a.mode = ""
     # Stale polls from an adapter cannot move a terminal job backwards.
     native["status"] = "running"
     assert wire(data, path, key)["status"] == "succeeded"

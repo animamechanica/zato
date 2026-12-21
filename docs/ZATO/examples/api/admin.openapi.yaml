@@ -352,6 +352,9 @@ paths:
               required: [local, otel]
               properties:
                 local: {type: boolean}
+                node_history:
+                  type: boolean
+                  description: Persist node metrics. Omit to keep the current setting.
                 otel: {type: boolean}
             example: {local: false, otel: true}
       responses:
@@ -805,6 +808,7 @@ components:
       type: object
       additionalProperties: false
       properties:
+        gateway: {type: boolean}
         operations:
           type: array
           items:
@@ -891,6 +895,7 @@ components:
           type: integer
           minimum: 0
           description: Logging revision, or zero when settings are unavailable.
+        node_history: {type: boolean, default: false}
         local:
           type: boolean
           description: Persist individual request summaries on disk.
@@ -1002,6 +1007,9 @@ components:
           description: Requests with complete usage accounting.
         input: {type: [integer, 'null'], minimum: 0}
         output: {type: [integer, 'null'], minimum: 0}
+        duration_samples: {type: integer, minimum: 0}
+        ttfb_samples: {type: integer, minimum: 0}
+        cache_coverage: {type: [number, 'null'], minimum: 0, maximum: 1}
         cache_samples:
           type: integer
           minimum: 0
@@ -1039,6 +1047,21 @@ components:
         upstream_p50_ms: {type: [number, 'null'], minimum: 0}
         upstream_p95_ms: {type: [number, 'null'], minimum: 0}
         upstream_samples: {type: integer, minimum: 0}
+        metrics: {type: object, description: Per-bucket metric sums and counts.}
+        quality:
+          type: object
+          description: Collector evidence for one series bucket, in UTC milliseconds.
+          additionalProperties: false
+          required: [from, until, covered_ms, missing_ms, lost, version, current, state]
+          properties:
+            from: {type: integer}
+            until: {type: integer}
+            covered_ms: {type: integer, minimum: 0}
+            missing_ms: {type: integer, minimum: 0}
+            lost: {type: integer, minimum: 0}
+            version: {enum: [2, null]}
+            current: {type: boolean}
+            state: {enum: [current, loss, gap, empty, sparse, complete]}
     AnalyticsReport:
       type: object
       additionalProperties: false
@@ -1068,6 +1091,12 @@ components:
           type: array
           description: Observed milliseconds per series interval
           items: {type: integer, minimum: 0}
+        lost: {type: integer, minimum: 0}
+        node_history: {type: [object, 'null']}
+        node_dropped: {type: integer, minimum: 0}
+        heatmap: {type: object}
+        performance: {type: array, items: {type: object}}
+        performance_truncated: {type: boolean}
         events_truncated: {type: boolean}
         events:
           type: array
@@ -1093,6 +1122,11 @@ components:
             previous: {$ref: '#/components/schemas/AnalyticsTotals'}
             current_metrics: {type: object}
             previous_metrics: {type: object}
+            lost:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items: {type: integer, minimum: 0}
             covered_ms:
               type: array
               minItems: 2
@@ -1155,7 +1189,7 @@ components:
           propertyNames:
             anyOf:
             - enum: [headers_ms, gateway_ms, upstream_ms, input_bytes,
-                output_bytes, ms, attempts,
+                output_bytes, ms, attempts, long_input,
                 ttfb_ms, ttft_ms, prompt_tokens, completion_tokens,
                 input_cache_read, input_cache_write, input_uncached,
                 output_text, output_reasoning]
@@ -1357,6 +1391,10 @@ components:
           items:
             type: string
             minLength: 1
+        input_chars:
+          type: integer
+          minimum: 0
+          description: Unicode scalar values in speech input.
         input_bytes:
           type: integer
           minimum: 0

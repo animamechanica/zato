@@ -127,12 +127,13 @@ function loggingForm() {
   form(title,'settings',
     "<div class=\"inset\"><strong>"+msg("Последние 50 запросов")+"</strong><small>"+msg("В памяти до 24 часов. Статистика по клиентам, ключам, узлам и моделям хранится отдельно 2 года.")+"</small></div>"+
     toggle('logLocal',msg("Сохранять на диске"),msg("До 50 записей за сутки. При отключении шлюз удалит их с диска."),cfg.local)+
+    toggle('logNodes',msg("Сохранять историю узлов"),msg("Очередь, нагрузка и другие общие показатели частных узлов. Текущие значения доступны всегда."),cfg.node_history)+
     toggle('logOtel',msg("Отправлять в OpenTelemetry"),cfg.destination?
       msg("Только новые записи. Получатель увидит ID запроса, клиента и ключа, маршрут, статус и метрики."):
       msg("Задайте адрес коллектора в ZATO_OTLP_LOGS_ENDPOINT при запуске шлюза."),cfg.otel,!cfg.destination)+
     counters+(cfg.stderr?"<p class=\"warn\">"+msg("При запуске шлюза отдельно включён вывод событий в stderr.")+"</p>":''),
     msg("Сохранить"),async()=>{
-      await api(admin+'logging',{local:$('logLocal').checked,otel:$('logOtel').checked},cfg.revision);
+      await api(admin+'logging',{local:$('logLocal').checked,node_history:$('logNodes').checked,otel:$('logOtel').checked},cfg.revision);
       await complete(msg("Настройки журнала сохранены"));
     },{note:msg("Без текстов, файлов, IP и секретов.")});
 }

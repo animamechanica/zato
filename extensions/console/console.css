@@ -579,6 +579,7 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 .timeline {max-height:240px;overflow:auto}
 .timeline>div {display:grid;gap:4px;padding-block:9px;border-bottom:1px solid var(--border-subtle)}
 #limits[open]>*+*,.insights[open]>*+*,.insights p {margin-top:12px}
+.insights p {overflow-wrap:anywhere}
 .insights .warn {color:var(--danger);font-weight:750}
 .insights dl>div {grid-template-columns:1fr 1.2fr}
 .plot g:focus .zone {stroke:var(--ink);stroke-width:1}
@@ -649,3 +650,5 @@ tr:has(.more[aria-expanded=true]) {background:var(--accent-muted)}
   #panel.inspect #dismiss {position:sticky;top:0;z-index:2;width:100%;justify-content:start;
     background:var(--background)}
 }
+.plot [data-quality=loss] .bar,.plot [data-quality=gap] .bar {stroke-dasharray:3 2}
+.plot [data-quality=current] .bar {fill:var(--accent-muted)}

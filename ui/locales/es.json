@@ -13,7 +13,6 @@
   "Точки на графиках отмечают изменения конфигурации.": "Los puntos marcan cambios de configuración en los gráficos.",
   "Показаны последние 200 изменений.": "Mostrando los últimos 200 cambios.",
   "Узел · p50": "Nodo · p50",
-  "Что проверить": "Qué revisar",
   "Выросло время внутри ZATO. Проверьте загрузку шлюза.": "El tiempo dentro de ZATO aumentó. Revisa la carga de la puerta de enlace.",
   "Дольше ждём узел. Проверьте сеть и общую очередь узла.": "La espera del nodo aumentó. Revisa la red y la cola global del nodo.",
   "Вход стал длиннее. Сравните размер контекста и долю кеша.": "Las entradas se hicieron más largas. Compara el tamaño del contexto y la tasa de aciertos de caché.",
@@ -1026,5 +1025,18 @@
   ". Ключ показывается только один раз.": ". Esta clave se muestra una sola vez.",
   "До {n} символов.": "Hasta {n} caracteres.",
   "Результат можно прослушать и скачать в WAV.": "Escucha o descarga el WAV.",
-  "Лимит символов": "Límite de caracteres"
+  "Лимит символов": "Límite de caracteres",
+  "Гипотезы": "Hipótesis",
+  "Потери за период": "Eventos perdidos en el período",
+  "Мало замеров": "Pocas muestras",
+  "Запросы с данными о кеше": "Solicitudes con datos de caché",
+  "Вход от 4096 токенов": "Entradas de 4096 tokens o más",
+  "Выросла доля запросов с длинным входом.": "Aumentó la proporción de entradas largas.",
+  "Очередь общая для всего узла. Фильтр клиента на неё не влияет.": "La cola es de todo el nodo, sin el filtro de cliente.",
+  "Сохранять историю узлов": "Guardar historial de nodos",
+  "Очередь, нагрузка и другие общие показатели частных узлов. Текущие значения доступны всегда.": "Cola, carga y otras métricas de los nodos privados. Los valores actuales siguen disponibles.",
+  "История отключена в настройках журнала.": "Historial desactivado en los ajustes de registro.",
+  "Срок хранения истёк": "Resultado caducado",
+  "Скачать до": "Descargar antes de",
+  "Повтор с тем же ключом не создаст новую запись.": "La misma clave de idempotencia no generará otro audio."
 }

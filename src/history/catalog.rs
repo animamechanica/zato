@@ -74,7 +74,7 @@ impl History {
             .collect()
     }
 
-    pub fn coverage(&self, start: i64, end: i64, step: i64) -> Result<Vec<i64>> {
+    pub fn coverage(&self, start: i64, end: i64, step: i64) -> Result<(Vec<i64>, Vec<i64>)> {
         if start < 0
             || step <= 0
             || end <= start
@@ -83,10 +83,12 @@ impl History {
         {
             return Err(Error::InvalidQuery);
         }
-        let db = self.connect(false)?;
+        // Old uptime rows lack a version and durable loss accounting.
+        let mut conn = self.connect(false)?;
+        let db = conn.transaction()?;
         let mut seen = vec![0; ((end - start) / step) as usize];
         let mut q =
-            db.prepare("SELECT first,last FROM uptime WHERE first<?2 AND last>?1 ORDER BY first")?;
+            db.prepare("SELECT first,last FROM collector WHERE version=2 AND first<?2 AND last>?1 ORDER BY first")?;
         let mut rows = q.query([start, end])?;
         let mut cursor = start;
         while let Some(row) = rows.next()? {
@@ -100,6 +102,13 @@ impl History {
             }
             cursor = cursor.max(stop);
         }
-        Ok(seen)
+        let mut lost = vec![0; seen.len()];
+        let mut query = db.prepare("SELECT at,n FROM losses WHERE at>=?1 AND at<?2")?;
+        let mut rows = query.query([start, end])?;
+        while let Some(row) = rows.next()? {
+            let i = ((row.get::<_, i64>(0)? - start) / step) as usize;
+            lost[i] += row.get::<_, i64>(1)?;
+        }
+        Ok((seen, lost))
     }
 }

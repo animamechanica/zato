@@ -104,6 +104,8 @@ function nodeSummary(node,history) {
   }
   return '<section class="sheet telemetry" data-node="'+esc(node.id)+'"><div class="detailAction"><h2>'+esc(name)+'</h2>'+
     code(node.telemetry?msg("{n} с назад").replace('{n}',number(sample.age_secs)):msg("Нет данных"))+'</div><p>'+note+'</p>'+
+    (g.queued!=null||g.queue_ms!=null||history?.metrics?.queued||history?.metrics?.queue_ms?
+      '<p class="help">'+msg("Очередь общая для всего узла. Фильтр клиента на неё не влияет.")+'</p>':'')+
     '<div class="stats">'+cards.join('')+'</div><div class="nodeHistory"><div class="detailAction"><h3></h3>'+
     '<select class="ui-control" aria-label="'+esc(msg("Метрика на графике")+' · '+name)+'"></select></div><div class="nodePlot"></div></div>'+
     '<div class="readings">'+(node.telemetry?telemetryDetails(sample):'')+'</div></section>';
@@ -113,6 +115,7 @@ const charts={
   generations:[msg("Генерации"),number],model_success:[msg("Успешность модели"),pct],
   requests:[msg("Запросы"),number],errors:[msg("Ошибки и обрывы"),number],
   error_rate:[msg("Доля ошибок"),pct],
+  cache_coverage:[msg("Запросы с данными о кеше"),pct],
   hit_rate:[msg("Попадания в кеш"),pct],p95_ms:[msg("Время ответа · p95"),elapsed],
   p50_ms:[msg("Время ответа · p50"),elapsed],
   gateway_p95_ms:['ZATO · p95',ms],gateway_p50_ms:['ZATO · p50',ms],
@@ -124,6 +127,8 @@ const charts={
 };
 // Each additional chart uses the sum and count of that metric, not all requests.
 const averages={
+  long_input:[msg("Вход от 4096 токенов"),pct],
+  prompt_tokens:[msg("Средний вход в токенах"),number],
   'gufo.queue_ms':[msg("Очередь, мс"),ms],
   'gufo.completion_tokens_per_second':[msg("Генерация, ток/с"),n=>number(n)+' '+msg('ток/с')],
   'gufo.prompt_tokens_per_second':[msg("Префилл, ток/с"),n=>number(n)+' '+msg('ток/с')],
@@ -157,7 +162,7 @@ function chart(report,field) {
   }
   const [title,format]=charts[field]||averages[field];
   const values=report.series.map((row,i)=>{
-    if(!row.requests&&report.covered_ms[i]<report.step)return null;
+    if(!row.requests&&(row.quality?.lost||report.covered_ms[i]<report.step))return null;
     if(row.work_samples<row.requests&&['model_calls','attempts','generations','model_success'].includes(field))return null;
     if(field==='error_rate')return row.requests?row.errors/row.requests:null;
     if(averages[field]){
@@ -172,16 +177,22 @@ function chart(report,field) {
   const bars=values.map((n,i)=>{
     const y=n==null?0:Math.min(96,Math.max(2,96*n/(max||1)));
     const row=report.series[i];
-    const count=averages[field]?row.metrics?.[field]?.[1]:field==='model_success'?row.model_calls:field.startsWith('ttft')?row.ttft_samples:
+    const count=field==='input'?row.metrics?.prompt_tokens?.[1]:field==='output'?row.metrics?.completion_tokens?.[1]:
+      field==='ttfb_ms'?row.ttfb_samples:['p50_ms','p95_ms'].includes(field)?row.duration_samples:
+      averages[field]?row.metrics?.[field]?.[1]:field==='model_success'?row.model_calls:field.startsWith('ttft')?row.ttft_samples:
       ['hit_rate','cached'].includes(field)?row.cache_samples:
       field.startsWith('gateway')?row.gateway_samples:field.startsWith('upstream')?row.upstream_samples:row.requests;
-    const quality=report.covered_ms[i]===report.step?'':i===values.length-1?msg(" · текущий"):msg(" · неполные данные");
+    const q=row.quality;
+    const quality=(q?.current?msg(" · текущий"):'')+
+      (q?.lost?' · '+msg("Потери за период")+' '+number(q.lost):
+        !q?.current&&report.covered_ms[i]<report.step?msg(" · неполные данные"):'')+
+      (n!=null&&count>0&&count<(field.includes('p95')?100:20)?' · '+msg("Мало замеров"):'');
     const changes=events.get(i)||[];
     const note=changes.length?' · '+changes.slice(0,2).join(' · ')+(changes.length>2?' +'+(changes.length-2):''):'';
     const value=n==null?msg('Нет замеров'):field==='requests'?title+' · '+format(n):format(n);
     const text=x(i)+' – '+x(i+1)+' · '+value+
-      (field!=='requests'&&row.requests?' · '+msg('Замеры')+' '+(n==null?0:count)+' / '+row.requests:'')+quality+note;
-    return '<g tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'">'+
+      (field!=='requests'&&row.requests?' · '+msg('Замеры')+' '+(n==null?0:count??0)+' / '+row.requests:'')+quality+note;
+    return '<g data-quality="'+(q?.state||'')+'" tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'">'+
       '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
       (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+
       (changes.length?'<circle class="marker" cx="'+(i+.5)*width+'" cy="5" r="3"/>':'')+'</g>';
@@ -319,7 +330,8 @@ function nodeHistory(card,report,history,update){
   const section=card.querySelector('.nodeHistory'),select=section.querySelector('select');
   const metrics=history?.metrics||{};
   const keys=[...new Set([...Object.keys(serviceCharts),...Object.keys(metrics)])].filter(k=>Object.hasOwn(metrics,k));
-  const title=k=>serviceCharts[k]||nodeMetrics[k]||k.replace(/^prom\./,'');
+  const title=k=>k.startsWith('rate.')?(nodeMetrics[k.slice(5)]||k.slice(5))+' / '+msg('с'):
+    serviceCharts[k]||nodeMetrics[k]||k.replace(/^prom\./,'');
   const period=periods.find(([h])=>Number(h)===statsQuery.hours)[1];
   section.querySelector('h3').textContent=msg("История")+(language==='ru'?' '+period.toLowerCase():' · '+period);
   select.hidden=!keys.length;
@@ -329,7 +341,8 @@ function nodeHistory(card,report,history,update){
     const format=key.endsWith('_ratio')?pct:key.endsWith('_ms')?ms:number;
     const date=i=>stamp(report.start+i*report.step,report.step);
     select.title=key?title(key):'';
-    const html=key?historyBars(metrics[key],title(key),format,date,format===pct):'<p>'+msg("Нет замеров за период")+'</p>';
+    const html=!key&&snapshot.logging?.node_history===false?'<p>'+msg("История отключена в настройках журнала.")+'</p>':
+      key?historyBars(metrics[key],title(key),format,date,format===pct):'<p>'+msg("Нет замеров за период")+'</p>';
     update(section.querySelector('.nodePlot'),html);
   };
   select.onchange();
@@ -362,12 +375,13 @@ function workSummary(t){
 function drawReport(data) {
   const t=data.total;
   const cached=t.cache_samples?number(t.cached)+' / '+number(t.cache_input)+" "+msg("токенов"):msg("Нет замеров");
-  const warning=(data.dropped?"<p class=\"warn\">"+msg("За время работы потеряно записей ·")+" "+number(data.dropped)+'</p>':'')+
+  const warning=(data.lost?'<p class="warn">'+msg("Потери за период")+' · '+number(data.lost)+'</p>':
+    data.dropped?"<p class=\"warn\">"+msg("За время работы потеряно записей ·")+" "+number(data.dropped)+'</p>':'')+
     (data.filters_truncated?"<p class=\"warn\">"+msg("В списках доступно до 1 000 последних значений.")+"</p>":'');
   const timing=(label,p95,p50,count,id)=>stat(label,ms(p95),count?
     msg("Медиана ·")+" "+ms(p50)+" "+msg("· замеров")+" "+number(count):msg("Нет замеров"),id);
   const summary='<section class="stats">'+stat(msg("Запросы"),number(t.requests),msg("Сбои и обрывы ·")+" "+number(t.errors),'requestCount')+
-    stat(msg('Доля попаданий в кеш'),pct(t.hit_rate),cached,'hitRate')+
+    stat(msg('Доля попаданий в кеш'),pct(t.hit_rate),cached+(t.requests?' · '+msg('Замеры')+' '+pct(t.cache_coverage):''),'hitRate')+
     stat(msg("Первый байт"),ms(t.ttfb_ms),msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms))+
     stat(msg("Ответ · p95"),elapsed(t.p95_ms),msg("Медиана ·")+" "+elapsed(t.p50_ms))+
     timing('ZATO · p95',t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
@@ -541,7 +555,7 @@ function insights(data){
   const queue=mean(data.metrics,'gufo.queue_ms')??mean(data.metrics,'service.api_queue_ms');
   const selected=snapshot.nodes.find(n=>n.id===statsQuery.filters.node);
   const load=selected?'<p>'+msg("Сейчас занято на узле")+' · '+selected.inflight+' / '+selected.max_inflight+'</p>':'';
-  const slower=Math.min(t.gateway_samples,t.upstream_samples)<100?'':t.upstream_p95_ms>=2*t.gateway_p95_ms&&t.upstream_p95_ms>=10?
+  const slower=data.lost||coverage<.95||Math.min(t.gateway_samples,t.upstream_samples)<100?'':t.upstream_p95_ms>=2*t.gateway_p95_ms&&t.upstream_p95_ms>=10?
     msg("Дольше всего занимает ожидание узла. Проверьте очередь, сеть и размер запроса."):
     t.gateway_p95_ms>=2*t.upstream_p95_ms&&t.gateway_p95_ms>=10?
       msg("Задержка выше в ZATO. Проверьте нагрузку шлюза."):'';
@@ -558,18 +572,20 @@ function insights(data){
     ['upstream_p95_ms',msg('Узел · p95'),ms],['gateway_p95_ms','ZATO · p95',ms],
     ['ttft_p95_ms','TTFT · p95',ms],['queue',msg("Среднее в очереди"),ms],
     ['tokens',msg("Средний вход в токенах"),number],
+    ['long',msg("Вход от 4096 токенов"),pct],
+    ['cache_coverage',msg("Запросы с данными о кеше"),pct],
     ['hit_rate',msg('Кеш'),pct],['failures',msg("Доля ошибок"),pct]
   ];
   const stats=(totals,metrics)=>({...totals,failures:totals.requests?totals.errors/totals.requests:null,
-    tokens:mean(metrics,'prompt_tokens'),queue:mean(metrics,'gufo.queue_ms')??mean(metrics,'service.api_queue_ms')});
+    tokens:mean(metrics,'prompt_tokens'),long:mean(metrics,'long_input'),queue:mean(metrics,'gufo.queue_ms')??mean(metrics,'service.api_queue_ms')});
   if(!c)return details+'<p>'+msg("Для сравнения выберите период до 30 дней.")+'</p>';
   const after=stats(c.current,c.current_metrics),before=stats(c.previous,c.previous_metrics);
   const middle=(c.from+c.until)/2;
   if(!before.requests&&!after.requests&&!c.covered_ms.some(Boolean))
     return details+'<p>'+msg("Пока нет данных за два завершённых периода.")+'</p>';
-  const complete=c.covered_ms.every(n=>n===middle-c.from);
-  if(!before.requests&&c.covered_ms[0]<middle-c.from)before.requests=null;
-  if(!after.requests&&c.covered_ms[1]<middle-c.from)after.requests=null;
+  const complete=c.covered_ms.every(n=>n===middle-c.from)&&!c.lost?.some(Boolean);
+  if(!before.requests&&(c.covered_ms[0]<middle-c.from||c.lost?.[0]))before.requests=null;
+  if(!after.requests&&(c.covered_ms[1]<middle-c.from||c.lost?.[1]))after.requests=null;
   const format=n=>new Date(n).toLocaleString(uiLocale,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const header='<p>'+msg("Завершённые периоды")+' · '+format(c.from)+' – '+format(middle)+'<br>'+format(middle)+' – '+format(c.until)+'</p>';
   const ok=complete&&Math.min(before.requests,after.requests)>=20;
@@ -586,7 +602,7 @@ function insights(data){
   const hint=ok?msg("Отмечены рост задержки от 25% и 10 мс, рост ошибок от 5 п. п. и падение кеша от 10 п. п."):
     msg("Для подсветки нужны два полных периода. Минимум 20 наблюдений в каждом, для p95 — 100.");
   const reasons=ok?diagnosis(before,after,c):[];
-  return (reasons.length?'<p><strong>'+msg("Что проверить")+'</strong> · '+reasons.join(' ')+'</p>':'')+details+header+'<dl>'+diff.join('')+'</dl><p class="help">'+hint+'</p>';
+  return (reasons.length?'<p><strong>'+msg("Гипотезы")+'</strong> · '+reasons.join(' ')+'</p>':'')+details+header+'<dl>'+diff.join('')+'</dl><p class="help">'+hint+'</p>';
 }
 
 function diagnosis(before,after,comparison){
@@ -601,5 +617,8 @@ function diagnosis(before,after,comparison){
   if(Math.min(comparison.previous_metrics.prompt_tokens?.[1]||0,comparison.current_metrics.prompt_tokens?.[1]||0)>=20&&
       before.tokens>0&&after.tokens>=1.25*before.tokens)
     reasons.push(msg("Вход стал длиннее. Сравните размер контекста и долю кеша."));
+  if(Math.min(comparison.previous_metrics.long_input?.[1]||0,comparison.current_metrics.long_input?.[1]||0)>=20&&
+      after.long-before.long>=.1)
+    reasons.push(msg("Выросла доля запросов с длинным входом."));
   return reasons;
 }

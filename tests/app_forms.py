@@ -107,6 +107,8 @@ class Applications(music.Adapter):
 
     def do_GET(self):
         # Refresh the first job before cancellation and finish the second.
+        if self.path.endswith("/result") and ("GET", self.path) in self.server.calls:
+            self.server.mode = "expired"
         if self.path.startswith(music.JOBS):
             for index, job in enumerate(self.server.jobs.values()):
                 if self.path == music.JOBS + job["id"] and job["status"] == "queued":

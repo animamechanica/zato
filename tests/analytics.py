@@ -93,6 +93,17 @@ def reports(admin, op, ids, rows):
 
     full = report()
     total = full["total"]
+    assert total["cache_coverage"] == 2 / 21
+    assert full["series"][-1]["quality"]["current"]
+    assert full["lost"] == 0
+    for i, row in enumerate(full["series"]):
+        q = row["quality"]
+        assert q["from"] == full["start"] + i * full["step"]
+        assert q["until"] == q["from"] + full["step"]
+        if not q["current"]:
+            assert q["covered_ms"] + q["missing_ms"] == full["step"]
+        if q["state"] == "empty":
+            assert not row["requests"] and row["ttft_p95_ms"] is None
     assert len(full["covered_ms"]) == len(full["series"])
     assert all(0 <= n <= full["step"] for n in full["covered_ms"])
     c = full["comparison"]
@@ -222,6 +233,23 @@ def test(root, a, b):
         assert ids[0] in restored["filters"]["key_id"]
         # The default never writes a stream of diagnostic events to stderr.
         assert not call(admin, CONSOLE, op)["logging"]["stderr"]
+
+    # Insert independent collector evidence for closed UTC intervals.
+    with sqlite3.connect(history) as sql:
+        start, step = restored["start"] + 6 * restored["step"], restored["step"]
+        sql.execute("INSERT INTO collector VALUES(?,?,2)", (start - 60_000, start + 2 * step))
+        sql.execute("INSERT INTO losses VALUES(?,?)", (start + step, 7))
+        sql.execute("INSERT INTO uptime VALUES(?,?)", (start + 2 * step, start + 4 * step))
+    with serve(root, db, env) as (admin, _):
+        after = call(admin, REPORT, op, QUERY)
+        points = {p["quality"]["from"]: p for p in after["series"]}
+        if start not in points:  # the start can advance across a minute boundary
+            start -= 60_000
+        assert points[start]["quality"]["state"] == "empty"
+        assert points[start]["requests"] == 0 and points[start]["ttft_p95_ms"] is None
+        assert points[start + step]["quality"]["state"] == "loss"
+        assert points[start + 2 * step]["quality"]["state"] == "gap"
+        assert after["lost"] == 7 and after["dropped"] == 0
 
     # Age only disposable rollups and let normal startup compact them to days.
     day = 86_400_000

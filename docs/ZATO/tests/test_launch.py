@@ -41,7 +41,11 @@ class LaunchTests(unittest.TestCase):
         schema = json.loads((ROOT / 'schemas/key-policy.schema.json').read_text())
         policy = json.loads((ROOT / 'examples/api/key-policy.json').read_text())
         api = yaml.safe_load((ROOT / 'examples/api/admin.openapi.yaml').read_text())
-        self.assertEqual(len(api['paths']), 12)
+        self.assertEqual(set(api['paths']), {'/admin/v1/' + path for path in (
+            'status', 'config', 'config/validate', 'config/activate', 'connect',
+            'discovery', 'route-preview', 'logging', 'analytics', 'deployments',
+            'deployments/{id}/settings', 'deployments/{id}/drain', 'keys',
+            'keys/{id}/revoke')})
         self.assertTrue(all(path.startswith('/admin/v1/') for path in api['paths']))
         schema.pop('$schema')
         self.assertEqual(api['components']['schemas']['KeyPolicy'], schema)
@@ -74,7 +78,10 @@ class LaunchTests(unittest.TestCase):
                 jsonschema.validate(dict(local=local, otel=otel), request['schema'])
         update = request['example']
         jsonschema.validate(update, request['schema'])
-        for invalid in [dict(local=True), dict(otel=True), dict(update, local=1),
+        for consent in (True, False):
+            jsonschema.validate(dict(update, node_history=consent), request['schema'])
+        for invalid in [dict(update, node_history='false'),
+                        dict(local=True), dict(otel=True), dict(update, local=1),
                         dict(update, otel='true'), dict(update, stderr=True),
                         dict(update, destination='https://other.example/v1/logs')]:
             with self.subTest(invalid=invalid), self.assertRaises(jsonschema.ValidationError):
@@ -127,10 +134,19 @@ class LaunchTests(unittest.TestCase):
         total = report['total']
         self.assertEqual(total['hit_rate'], total['cached'] / total['cache_input'])
         self.assertEqual(sum(r['requests'] for r in report['series']), total['requests'])
-        for invalid in [dict(series=report['series'][:-1]),
+        quality = dict(version=2, current=False, state='empty', lost=0,
+                       until=report['start'] + report['step'], missing_ms=0,
+                       covered_ms=report['step'], **{'from': report['start']})
+        point = dict(report['series'][0], quality=quality)
+        series = [point, *report['series'][1:]]
+        jsonschema.validate(dict(report, series=series, events=[], lost=0), schema)
+        for invalid in [dict(series=report['series'][:-1]), dict(lost=-1),
+                        dict(series=[dict(point, quality=dict(quality, lost=-1)),
+                                     *series[1:]]),
+                        dict(total=dict(total, cache_coverage=1.1)),
                         dict(total=total | {'hit_rate': 1.1}),
                         dict(metrics={'gufo.cache_hit': [0, 0]}),
-                        dict(metrics={'raw': [1, 2]}), dict(events=[])]:
+                        dict(metrics={'raw': [1, 2]}), dict(events=[dict(action='bad')])]:
             with self.subTest(invalid=invalid), self.assertRaises(jsonschema.ValidationError):
                 jsonschema.validate(report | invalid, schema)
 

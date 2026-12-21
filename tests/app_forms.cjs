@@ -120,6 +120,10 @@ async function run(page){
   const [file]=await Promise.all([page.waitForEvent('download'),click('jobDownload')]);
   const wav=fs.readFileSync(await file.path());
   assert(wav.length===4140&&wav.toString('ascii',0,4)==='RIFF'&&wav.toString('ascii',8,12)==='WAVE');
+  await click('jobDownload');
+  await page.getByText('Срок хранения истёк').waitFor();
+  assert.equal(await page.locator('#jobDownload').count(),0);
+  await layout('expired');
   await close();
 
   await open('music');

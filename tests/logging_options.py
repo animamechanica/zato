@@ -122,7 +122,7 @@ def test(root, app, sink, other):
     with serve(root, db, env) as (admin, data):
         key = issue(admin, op, providers=["a"])
         token = key["secret"]
-        initial = dict(available=True, revision=1, local=False, otel=False, stderr=False,
+        initial = dict(available=True, node_history=False, revision=1, local=False, otel=False, stderr=False,
                        destination=None, sent=0, dropped=0, failed_batches=0)
         assert options() == initial
         change(admin, op, 1, LOGGING, enable, 400)

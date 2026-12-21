@@ -11,11 +11,11 @@ use crate::{
 use rusqlite::{Connection, Error, OpenFlags, Result, params};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fs::OpenOptions,
     path::{Path, PathBuf},
     sync::{
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
@@ -35,6 +35,7 @@ enum Message {
         revision: i64,
         local: bool,
         otel: bool,
+        node_history: bool,
         reply: SyncSender<Result<bool>>,
     },
 }
@@ -43,13 +44,53 @@ enum Message {
 struct Settings {
     revision: i64,
     local: bool,
+    node_history: bool,
+}
+
+// Only errors touch the map. A blocked disk never holds the producer lock.
+#[derive(Default)]
+struct Losses {
+    total: AtomicU64,
+    pending: Mutex<BTreeMap<i64, i64>>,
+}
+
+impl Losses {
+    fn record(&self, at: i64) {
+        let mut pending = self.pending.lock().unwrap();
+        let minute = at / storage::MINUTE * storage::MINUTE;
+        *pending.entry(minute).or_default() += 1;
+        self.total.fetch_add(1, Relaxed);
+    }
+
+    fn persist(&self, db: &mut Connection) {
+        let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        if pending.is_empty() {
+            return;
+        }
+        let mut save = || -> Result<()> {
+            let tx = db.transaction()?;
+            for (at, n) in &pending {
+                tx.execute(
+                    "INSERT INTO losses VALUES(?1,?2) ON CONFLICT(at) DO UPDATE SET n=n+excluded.n",
+                    params![at, n],
+                )?;
+            }
+            tx.commit()
+        };
+        if save().is_err() {
+            let mut lost = self.pending.lock().unwrap();
+            for (at, n) in pending {
+                *lost.entry(at).or_default() += n;
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct History {
     path: Arc<Path>,
     queue: SyncSender<Message>,
-    dropped: Arc<AtomicU64>,
+    dropped: Arc<Losses>,
     node_dropped: Arc<AtomicU64>,
     settings: Arc<RwLock<Settings>>,
     exporter: Option<Exporter>,
@@ -94,12 +135,17 @@ impl History {
 
         if let Ok(mut db) = history.connect(true) {
             let target = history.exporter.as_ref().map(Exporter::destination);
-            if let Ok((revision, local, otel)) = storage::initialize(&mut db, target) {
+            if let Ok((revision, local, otel, node_history)) = storage::initialize(&mut db, target)
+            {
                 let settings = history.settings.clone();
                 let dropped = history.dropped.clone();
                 let node_dropped = history.node_dropped.clone();
                 let exporter = history.exporter.clone();
-                *settings.write().unwrap() = Settings { revision, local };
+                *settings.write().unwrap() = Settings {
+                    revision,
+                    local,
+                    node_history,
+                };
                 if let Some(e) = &exporter {
                     e.set_enabled(otel);
                 }
@@ -142,7 +188,7 @@ impl History {
                 return;
             }
         }
-        self.dropped.fetch_add(1, Relaxed);
+        self.dropped.record(timestamp(row).unwrap_or_else(now));
     }
 
     /// Wait for earlier local batches only. Never wait for the remote exporter.
@@ -169,14 +215,14 @@ impl History {
     }
 
     pub fn dropped(&self) -> u64 {
-        self.dropped.load(Relaxed)
+        self.dropped.total.load(Relaxed)
     }
 
     pub fn status(&self) -> Value {
         let config = self.settings.read().unwrap();
         let e = self.exporter.as_ref();
         json!({"available":config.revision!=0,"revision":config.revision,
-            "local":config.local,"otel":e.is_some_and(Exporter::enabled),
+            "local":config.local,"node_history":config.node_history,"otel":e.is_some_and(Exporter::enabled),
             "destination":e.map(Exporter::destination),
             "sent":e.map_or(0,Exporter::sent),"dropped":e.map_or(0,Exporter::dropped),
             "failed_batches":e.map_or(0,Exporter::failed_batches),
@@ -184,6 +230,18 @@ impl History {
     }
 
     pub fn configure(&self, revision: i64, local: bool, otel: bool) -> Result<bool> {
+        self.configure_history(revision, local, otel, None)
+    }
+
+    pub fn configure_history(
+        &self,
+        revision: i64,
+        local: bool,
+        otel: bool,
+        node_history: Option<bool>,
+    ) -> Result<bool> {
+        let node_history =
+            node_history.unwrap_or_else(|| self.settings.read().unwrap().node_history);
         if otel && self.exporter.is_none() {
             return Err(Error::InvalidQuery);
         }
@@ -193,6 +251,7 @@ impl History {
                 revision,
                 local,
                 otel,
+                node_history,
                 reply,
             })
             .map_err(|_| Error::InvalidQuery)?;
@@ -284,21 +343,24 @@ fn worker(
     mut db: Connection,
     rx: Receiver<Message>,
     settings: &RwLock<Settings>,
-    dropped: &AtomicU64,
+    dropped: &Losses,
     node_dropped: &AtomicU64,
     exporter: Option<&Exporter>,
 ) {
     let mut hour = now() / HOUR;
     let mut first = now();
     let mut last = first;
-    let mut lost = dropped.load(Relaxed);
+    let mut lost = 0;
     let mut batch = Vec::with_capacity(128);
     loop {
         let mut change = None;
         match rx.recv_timeout(Duration::from_secs(20)) {
             Ok(Message::Request(row)) => batch.push(row),
             Ok(msg) => change = Some(msg),
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => {
+                dropped.persist(&mut db);
+                break;
+            }
             Err(RecvTimeoutError::Timeout) => {}
         }
         // Consent changes are barriers. A batch cannot cross one.
@@ -315,28 +377,34 @@ fn worker(
         if !batch.is_empty() || maintenance || !node_only {
             let config = *settings.read().unwrap();
             if storage::write(&mut db, &batch, config.local, clock, maintenance).is_err() {
-                dropped.fetch_add(batch.len() as u64, Relaxed);
+                for (at, _) in &batch {
+                    dropped.record(*at);
+                }
             } else {
                 hour = clock / HOUR;
             }
         }
-        let losses = dropped.load(Relaxed);
-        if clock - last > 60_000 || clock < last || losses != lost {
+        let losses = dropped.total.load(Relaxed);
+        let interrupted = clock - last > 60_000 || clock < last || losses != lost;
+        if interrupted {
             first = clock;
             lost = losses;
         }
-        if (clock - last >= 20_000 || (change.is_some() && !node_only) || first > last)
-            && db
+        if clock - last >= 20_000 || (change.is_some() && !node_only) || interrupted {
+            dropped.persist(&mut db);
+            if db
                 .execute(
-                    "INSERT OR REPLACE INTO uptime(first,last) VALUES(?1,?2)",
+                    "INSERT OR REPLACE INTO collector(first,last,version) VALUES(?1,?2,2)",
                     [first, clock],
                 )
                 .is_ok()
-        {
-            last = clock;
+            {
+                last = clock;
+            }
         }
         batch.clear();
         if let Some(Message::Node(row)) = &change
+            && settings.read().unwrap().node_history
             && nodes::write(&mut db, row).is_err()
         {
             node_dropped.fetch_add(1, Relaxed);
@@ -348,11 +416,12 @@ fn worker(
             revision,
             local,
             otel,
+            node_history,
             reply,
         }) = change
         {
             let destination = exporter.filter(|_| otel).map(Exporter::destination);
-            let result = storage::configure(&mut db, revision, local, destination);
+            let result = storage::configure(&mut db, revision, local, destination, node_history);
             if matches!(result, Ok(true)) {
                 let mut status = settings.write().unwrap();
                 if let Some(e) = exporter {
@@ -361,6 +430,7 @@ fn worker(
                 *status = Settings {
                     revision: revision + 1,
                     local,
+                    node_history,
                 };
             }
             let _ = reply.send(result);

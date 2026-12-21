@@ -195,6 +195,8 @@ async function run(page) {
   await click('logging');
   await shown('#logLocal');
   assert(!await page.isChecked('#logLocal'));
+  assert(!await page.isChecked('#logNodes'));
+  await page.check('#logNodes');
   const collector=engine==='webkit';
   assert.equal(await page.isEnabled('#logOtel'),collector);
   assert(!await page.isChecked('#logOtel'));
@@ -212,6 +214,7 @@ async function run(page) {
   await click('logging');
   await shown('#logLocal');
   assert(await page.isChecked('#logLocal'));
+  assert(await page.isChecked('#logNodes'));
   assert.equal(await page.isChecked('#logOtel'),collector);
   await page.uncheck('#logLocal');
   await click('submit');

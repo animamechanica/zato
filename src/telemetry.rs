@@ -37,6 +37,13 @@ impl Sample {
                 }
             }
         }
+        if let Some(rates) = self.data["_rates"].as_object() {
+            for (key, n) in rates {
+                if let Some(rate) = n.as_f64() {
+                    points.insert(format!("rate.{key}"), rate);
+                }
+            }
+        }
         // Divide each observation by its actual capacity, not today's limit.
         for (key, numerator, denominator) in [
             ("load_ratio", "busy", "lanes"),
@@ -60,6 +67,7 @@ impl Sample {
             return None;
         }
         let mut data = self.data.clone();
+        data.as_object_mut()?.remove("_rates");
         data["age_secs"] = json!(age.as_secs());
         Some(data)
     }
@@ -113,9 +121,36 @@ impl Source {
 pub struct Collector {
     source: Option<Source>,
     retry: Option<Instant>,
+    previous: Option<(Instant, BTreeMap<String, f64>)>,
 }
 
 impl Collector {
+    // First observations and decreases establish a new baseline. Never
+    // attribute a pre-restart total to a single sampling interval.
+    fn counter_changes(&mut self, data: &mut Value) {
+        let Some(raw) = data.as_object_mut().and_then(|d| d.remove("_counters")) else {
+            self.previous = None;
+            return;
+        };
+        let current: BTreeMap<String, f64> = serde_json::from_value(raw).unwrap_or_default();
+        let now = Instant::now();
+        if let Some((at, before)) = &self.previous {
+            let seconds = at.elapsed().as_secs_f64();
+            if seconds > 0. && seconds <= TTL.as_secs_f64() {
+                let mut rates = BTreeMap::new();
+                for (id, n) in &current {
+                    if let Some(old) = before.get(id)
+                        && n >= old
+                    {
+                        rates.insert(id, (n - old) / seconds);
+                    }
+                }
+                data["_rates"] = json!(rates);
+            }
+        }
+        self.previous = Some((now, current));
+    }
+
     pub async fn collect(&mut self, upstream: &Upstream) -> Option<Sample> {
         if self.retry.is_some_and(|at| Instant::now() < at) {
             return None;
@@ -126,7 +161,8 @@ impl Collector {
             _ => [Source::Metrics, Source::Status],
         };
         for source in sources {
-            if let Some(data) = source.read(upstream).await {
+            if let Some(mut data) = source.read(upstream).await {
+                self.counter_changes(&mut data);
                 self.source = Some(source);
                 self.retry = None;
                 return Some(Sample {
@@ -137,6 +173,7 @@ impl Collector {
         }
         // Retry a transient outage promptly. Avoid constant 404s on servers
         // without telemetry, while still discovering newly enabled sources.
+        self.previous = None;
         if self.source.take().is_none() {
             self.retry = Some(Instant::now() + Duration::from_secs(300));
         }
@@ -196,8 +233,36 @@ pub(crate) fn prometheus(text: &str, props: Option<&[u8]>) -> Option<Value> {
     } else {
         return None;
     };
-    Some(json!({"source":"/metrics","format":format,
-                "values":normalized.unwrap_or_else(||json!({})), "series":series}))
+    let mut counters: BTreeMap<_, _> = series
+        .iter()
+        .filter(|(k, _)| match types.get(**k) {
+            Some(&"counter") => true,
+            None => k.ends_with("_total"),
+            _ => false,
+        })
+        .map(|(k, v)| (*k, *v))
+        .collect();
+    if let Some(g) = normalized.as_ref() {
+        for k in [
+            "prompt_tokens",
+            "generated_tokens",
+            "draft_tokens",
+            "accepted_tokens",
+            "cache_queries",
+            "cache_hits",
+            "preemptions",
+            "device_lost",
+            "requests",
+        ] {
+            if let Some(n) = g[k].as_f64() {
+                counters.insert(k, n);
+            }
+        }
+    }
+    Some(
+        json!({"source":"/metrics","format":format,"_counters":counters,
+                "values":normalized.unwrap_or_else(||json!({})), "series":series}),
+    )
 }
 
 // A status window is scoped to the node credential. Deserialize only the
@@ -249,6 +314,17 @@ fn status(bytes: &[u8]) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counter_reset_does_not_inflate_history() {
+        let mut collector = Collector::default();
+        for (total, expected) in [(10, false), (15, true), (1, false), (2, true)] {
+            let mut data = prometheus(&format!("work_total {total}"), None).unwrap();
+            collector.counter_changes(&mut data);
+            assert_eq!(data["_rates"]["work_total"].is_number(), expected);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 
     #[test]
     fn scalar_series_need_no_engine_registration() {

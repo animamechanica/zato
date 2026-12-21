@@ -307,6 +307,12 @@ fn node_gauges_keep_gaps_peaks_and_weighted_means_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history.db");
     let history = History::open(path.clone(), None);
+    assert_eq!(history.status()["node_history"], false);
+    assert!(
+        history
+            .configure_history(1, false, false, Some(true))
+            .unwrap()
+    );
     let at = now() / DAY * DAY - 42 * DAY;
     let scopes = [("demo".to_owned(), "scope".to_owned())];
     {
@@ -336,6 +342,7 @@ fn node_gauges_keep_gaps_peaks_and_weighted_means_after_restart() {
     }
     drop(history);
     let history = History::open(path, None);
+    assert_eq!(history.status()["node_history"], true);
     let v = history.node_series(&scopes, at, at + 2 * DAY, DAY).unwrap();
     assert_eq!(v["demo"]["metrics"]["busy"], json!([[4.0, 12.0, 3], null]));
     assert_eq!(history.node_dropped(), 0);
@@ -353,4 +360,37 @@ fn node_gauges_keep_gaps_peaks_and_weighted_means_after_restart() {
         history.node_series(&scopes, at, at + 2 * DAY, DAY).unwrap(),
         json!({})
     );
+}
+
+#[test]
+fn losses_survive_restart_and_legacy_uptime_never_certifies_an_empty_hour() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.db");
+    let start = now() / HOUR * HOUR - 4 * HOUR;
+    let history = History::open(path.clone(), None);
+    let db = history.connect(true).unwrap();
+    db.execute(
+        "INSERT INTO uptime VALUES(?1,?2)",
+        [start, start + 4 * HOUR],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO collector VALUES(?1,?2,2)",
+        [start + HOUR, start + 2 * HOUR],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO collector VALUES(?1,?2,2)",
+        [start + 2 * HOUR + MINUTE, start + 4 * HOUR],
+    )
+    .unwrap();
+    history.record(&json!({"id":"too-large","at":start+3*HOUR,"text":"x".repeat(MAX_BYTES)}));
+    assert!(history.flush(Duration::from_secs(2)));
+    drop(history);
+    drop(db);
+    let history = History::open(path, None);
+    assert_eq!(history.dropped(), 0);
+    let (seen, lost) = history.coverage(start, start + 4 * HOUR, HOUR).unwrap();
+    assert_eq!(seen, [0, HOUR, HOUR - MINUTE, HOUR]);
+    assert_eq!(lost, [0, 0, 0, 1]);
 }

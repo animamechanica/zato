@@ -82,20 +82,52 @@ def audio(proc, output, duration):
 
 
 class Jobs:
-    def __init__(self, db, runner):
+    def __init__(self, db, runner, wav_ttl=0):
+        if not 0 <= wav_ttl <= 10 * 365 * 86400:
+            raise ValueError("invalid WAV lifetime")
+        self.wav_ttl = wav_ttl
         self.db = db
         self.runner = runner
         self.cv = threading.Condition()
+        self.warned = False
         self.closing = False
         self.active = None
         db.execute("PRAGMA secure_delete=ON")
         db.execute("""CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY, public TEXT UNIQUE, digest BLOB,
             status TEXT, request BLOB, wav BLOB)""")
+        # Never backdate a new retention policy onto an existing result.
+        if "expires" not in {r[1] for r in db.execute("PRAGMA table_info(jobs)")}:
+            db.execute("ALTER TABLE jobs ADD COLUMN expires INTEGER")
+        db.execute("""CREATE INDEX IF NOT EXISTS jobs_expiry ON jobs(expires)
+                     WHERE wav IS NOT NULL AND expires IS NOT NULL""")
         # A previous process may have started work. Never start it again.
         db.execute("UPDATE jobs SET status='failed',request=NULL WHERE status='running'")
         self.worker = threading.Thread(target=self.work)
         self.worker.start()
+
+    def expire(self):
+        # Called under cv. Preserve ID, digest and terminal status forever.
+        self.db.execute("""UPDATE jobs SET wav=NULL WHERE status='succeeded'
+                           AND wav IS NOT NULL AND expires<=?""", (int(time.time()),))
+
+    def capacity(self):
+        with self.cv:
+            self.expire()
+            count, busy, used = self.db.execute("""
+                SELECT count(*),sum(status IN ('running','queued')),sum(length(wav))
+                FROM jobs""").fetchone()
+            reserved = (busy or 0) * MAX_WAV
+            free = max(0, MAX_AUDIO - (used or 0) - reserved)
+            remaining = max(0, MAX_JOBS - count)
+            warning = free < 2 * MAX_WAV or remaining <= MAX_JOBS // 10
+            if warning and not self.warned:
+                print(f"music quota low: {free} WAV bytes, {remaining} receipts left",
+                      file=sys.stderr, flush=True)
+            self.warned = warning
+            return dict(free_bytes=free, reserved_bytes=reserved,
+                        remaining_receipts=remaining, wav_ttl_seconds=self.wav_ttl,
+                        warning=warning)
 
     def submit(self, public, body):
         digest = hashlib.sha256(public.encode() + body).digest()
@@ -103,30 +135,37 @@ class Jobs:
             row = self.db.execute("SELECT id,status,digest FROM jobs WHERE public=?",
                                   (public,)).fetchone()
             if row:
-                return (202, dict(id=row[0], status=row[1])) if row[2] == digest else (409, {})
-            count, busy, used = self.db.execute("""
-                SELECT count(*),total(status IN ('running','queued')),total(length(wav))
-                FROM jobs""").fetchone()
-            if count >= MAX_JOBS or self.closing or not self.worker.is_alive():
+                if row[2] != digest:
+                    return 409, {}
+                _, result = self.follow(public, JOBS + row[0], "GET")
+                return 202, result
+            capacity = self.capacity()
+            if capacity["remaining_receipts"] == 0:
+                return 503, dict(error="receipt_limit")
+            if self.closing or not self.worker.is_alive():
                 return 503, {}
             # ZATO has already reserved this ID. A terminal receipt for overload
             # lets it reconcile a lost response without submitting a duplicate.
-            accept = busy < 3 and used + (busy + 1) * MAX_WAV <= MAX_AUDIO
+            accept = (capacity["reserved_bytes"] < 3 * MAX_WAV
+                      and capacity["free_bytes"] >= MAX_WAV)
             status = "queued" if accept else "failed"
             job = uuid.uuid4().hex
-            self.db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,NULL)",
+            self.db.execute("""INSERT INTO jobs(id,public,digest,status,request)
+                            VALUES (?,?,?,?,?)""",
                             (job, public, digest, status, body if accept else None))
+            self.capacity()
             self.cv.notify()
             return 202, dict(id=job, status=status)
 
     def follow(self, public, path, method):
         with self.cv:
             # All transitions and owner checks share a lock. No ID is reused.
-            row = self.db.execute("SELECT id,status FROM jobs WHERE public=?",
-                                  (public,)).fetchone()
+            self.expire()
+            row = self.db.execute("""SELECT id,status,expires,wav IS NULL
+                                   FROM jobs WHERE public=?""", (public,)).fetchone()
             if not row:
                 return 404, {}
-            job, status = row
+            job, status, expires, missing = row
             base = JOBS + job
             if method == "POST" and path == base + "/cancel":
                 if status in ("queued", "running"):
@@ -138,10 +177,15 @@ class Jobs:
             elif method == "GET" and path == base + "/result":
                 if status != "succeeded":
                     return 409, {}
+                if missing and expires is not None:
+                    return 410, dict(error="result_expired")
                 return 200, self.db.execute("SELECT wav FROM jobs WHERE id=?", (job,)).fetchone()[0]
             elif method != "GET" or path not in (base, JOBS + "by-key/" + public):
                 return 404, {}
-            return 200, dict(id=job, status=status)
+            result = dict(id=job, status=status)
+            if status == "succeeded" and expires is not None:
+                result.update(result_expires_at=expires, result_expired=bool(missing))
+            return 200, result
 
     def start(self, files, body):
         tmp = files.enter_context(tempfile.TemporaryDirectory())
@@ -162,10 +206,11 @@ class Jobs:
                 with self.cv:
                     if self.closing:
                         return
+                    self.expire()
                     row = self.db.execute("""SELECT id,request FROM jobs
                         WHERE status='queued' ORDER BY rowid LIMIT 1""").fetchone()
                     if not row:
-                        self.cv.wait()
+                        self.cv.wait(timeout=60)
                         continue
                     job, body = row
                     self.db.execute("""UPDATE jobs SET status='running',request=NULL
@@ -185,9 +230,10 @@ class Jobs:
                 with self.cv:
                     stop(self.active)
                     self.active = None
-                    self.db.execute("""UPDATE jobs SET status=?,wav=?
+                    expires = int(time.time()) + 1 + self.wav_ttl if result and self.wav_ttl else None
+                    self.db.execute("""UPDATE jobs SET status=?,wav=?,expires=?
                         WHERE id=? AND status='running'""",
-                                    ("succeeded" if result else "failed", result, job))
+                                    ("succeeded" if result else "failed", result, expires, job))
 
     def close(self):
         with self.cv:
@@ -226,7 +272,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_api(self):
         if self.path == "/healthz" and self.command == "GET":
-            return (200 if self.jobs.worker.is_alive() and not self.jobs.closing else 503), {}
+            return (200 if self.jobs.worker.is_alive() and not self.jobs.closing
+                    else 503), self.jobs.capacity()
         if self.path == CREATE and self.command == "POST":
             return self.submit()
         keys = self.headers.get_all("X-Zato-Job-Id", [])
@@ -253,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def application(state, runner):
+def application(state, runner, wav_ttl=0):
     state = Path(state)
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     if (state.is_symlink() or state.stat().st_mode & 0o077
@@ -264,7 +311,7 @@ def application(state, runner):
         db = sqlite3.connect(state / "jobs.db", isolation_level=None, check_same_thread=False)
         try:
             class Bound(Handler):
-                jobs = Jobs(db, str(Path(runner).resolve()))
+                jobs = Jobs(db, str(Path(runner).resolve()), wav_ttl)
             try:
                 yield Bound
             finally:
@@ -282,6 +329,8 @@ if __name__ == "__main__":
     for arg in ("state", "runner", "cert", "key", "token"):
         parser.add_argument("--" + arg, required=True)
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--wav-ttl-seconds", type=int, default=0,
+                        help="Retention for new results only. Zero keeps WAV files indefinitely.")
     args = parser.parse_args()
-    with application(args.state, args.runner) as handler:
+    with application(args.state, args.runner, args.wav_ttl_seconds) as handler:
         serve(handler, args.port, args.cert, args.key, args.token)

@@ -61,6 +61,12 @@ def stack(root):
 
         with patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
                 root, {"a": a, "b": b, "c": c}, extra=configure) as (data, admin, op, log):
+            from activation import change
+            config = call(admin, CONSOLE, op)["logging"]
+            assert not config["node_history"]
+            change(admin, op, config["revision"], ADMIN + "/logging",
+                   dict(local=False, otel=False, node_history=True))
+
             def nodes():
                 view = call(admin, CONSOLE, op)
                 assert a.token not in json.dumps(view) and "hidden-" not in json.dumps(view)
@@ -75,6 +81,9 @@ def stack(root):
             assert "telemetry" not in result["c-01"]
             assert not any(n.get("gufo") for n in result.values())
             assert call(admin, ADMIN + "/analytics", op, dict(hours=1, group="node"))["total"]["requests"] == 0
+            time.sleep(5.2)
+            wait_until(lambda: len(call(admin, ADMIN + "/analytics", op,
+                                        dict(hours=1, group="node"))["node_history"]) == 2)
             yield data, admin, op, (a, b, c)
             assert a.token not in log.read_text() and "hidden-" not in log.read_text()
 
@@ -82,7 +91,7 @@ def stack(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp, stack(Path(temp)) as (data, admin, op, servers):
         a, b, c = servers
-        time.sleep(5.5)
+        time.sleep(5.2)
         assert a.probes.count("/metrics") == 1 and a.probes.count("/v1/status") >= 2
         assert b.probes.count("/metrics") >= 2 and "/v1/status" not in b.probes
         assert c.probes.count("/metrics") == c.probes.count("/v1/status") == 1
@@ -97,6 +106,7 @@ if __name__ == "__main__":
         assert all(abs(p[0] - 1/3) < 1e-8 for p in metrics["error_ratio"] if p)
         assert all(p is None for p in metrics["active"][:-2])
         assert "prom.batch_capacity" in view["node_history"]["b-01"]["metrics"]
+        assert "rate.work_total" in view["node_history"]["b-01"]["metrics"]
         query["filters"] = {"node":"b-01"}
         assert set(call(admin, ADMIN + "/analytics", op, query)["node_history"]) == {"b-01"}
         for path in Path(temp).glob("control.db.history.db*"):

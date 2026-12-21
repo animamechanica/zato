@@ -13,7 +13,6 @@
   "Точки на графиках отмечают изменения конфигурации.": "Les points marquent les modifications de configuration sur les graphiques.",
   "Показаны последние 200 изменений.": "Affichage des 200 dernières modifications.",
   "Узел · p50": "Nœud · p50",
-  "Что проверить": "Points à vérifier",
   "Выросло время внутри ZATO. Проверьте загрузку шлюза.": "Le temps passé dans ZATO a augmenté. Vérifiez la charge de la passerelle.",
   "Дольше ждём узел. Проверьте сеть и общую очередь узла.": "L'attente du nœud a augmenté. Vérifiez le réseau et la file d'attente globale du nœud.",
   "Вход стал длиннее. Сравните размер контекста и долю кеша.": "Les entrées sont plus longues. Comparez la taille du contexte et le taux de réussite du cache.",
@@ -1026,5 +1025,18 @@
   ". Ключ показывается только один раз.": ". Cette clé ne s’affiche qu’une fois.",
   "До {n} символов.": "Jusqu’à {n} caractères.",
   "Результат можно прослушать и скачать в WAV.": "Écoutez ou téléchargez le fichier WAV.",
-  "Лимит символов": "Limite de caractères"
+  "Лимит символов": "Limite de caractères",
+  "Гипотезы": "Hypothèses",
+  "Потери за период": "Événements perdus sur la période",
+  "Мало замеров": "Peu de mesures",
+  "Запросы с данными о кеше": "Requêtes avec données de cache",
+  "Вход от 4096 токенов": "Entrées de 4096 jetons ou plus",
+  "Выросла доля запросов с длинным входом.": "La part des entrées longues a augmenté.",
+  "Очередь общая для всего узла. Фильтр клиента на неё не влияет.": "La file couvre le nœud entier, quel que soit le filtre client.",
+  "Сохранять историю узлов": "Enregistrer l’historique des nœuds",
+  "Очередь, нагрузка и другие общие показатели частных узлов. Текущие значения доступны всегда.": "File, charge et autres mesures des nœuds privés. Les valeurs en direct restent disponibles.",
+  "История отключена в настройках журнала.": "Historique désactivé dans les paramètres du journal.",
+  "Срок хранения истёк": "Résultat expiré",
+  "Скачать до": "Télécharger avant le",
+  "Повтор с тем же ключом не создаст новую запись.": "La même clé d’idempotence ne générera pas de nouvel audio."
 }

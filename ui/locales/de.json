@@ -13,7 +13,6 @@
   "Точки на графиках отмечают изменения конфигурации.": "Punkte markieren Konfigurationsänderungen in den Diagrammen.",
   "Показаны последние 200 изменений.": "Zeige die letzten 200 Änderungen.",
   "Узел · p50": "Knoten · p50",
-  "Что проверить": "Zu prüfen",
   "Выросло время внутри ZATO. Проверьте загрузку шлюза.": "Die Zeit innerhalb von ZATO ist gestiegen. Prüfen Sie die Gateway-Last.",
   "Дольше ждём узел. Проверьте сеть и общую очередь узла.": "Die Wartezeit am Knoten hat zugenommen. Prüfen Sie das Netzwerk und die knotenweite Warteschlange.",
   "Вход стал длиннее. Сравните размер контекста и долю кеша.": "Eingaben sind länger geworden. Vergleichen Sie Kontextgröße und Cache-Trefferquote.",
@@ -1026,5 +1025,18 @@
   ". Ключ показывается только один раз.": ". Dieser Schlüssel wird nur einmal angezeigt.",
   "До {n} символов.": "Bis zu {n} Zeichen.",
   "Результат можно прослушать и скачать в WAV.": "WAV anhören oder herunterladen.",
-  "Лимит символов": "Zeichenlimit"
+  "Лимит символов": "Zeichenlimit",
+  "Гипотезы": "Hypothesen",
+  "Потери за период": "Verlorene Ereignisse im Zeitraum",
+  "Мало замеров": "Wenige Messwerte",
+  "Запросы с данными о кеше": "Anfragen mit Cache-Daten",
+  "Вход от 4096 токенов": "Eingaben ab 4096 Token",
+  "Выросла доля запросов с длинным входом.": "Der Anteil langer Eingaben ist gestiegen.",
+  "Очередь общая для всего узла. Фильтр клиента на неё не влияет.": "Die Warteschlange gilt für den gesamten Knoten, unabhängig vom Clientfilter.",
+  "Сохранять историю узлов": "Knotenverlauf speichern",
+  "Очередь, нагрузка и другие общие показатели частных узлов. Текущие значения доступны всегда.": "Warteschlange, Last und weitere Messwerte privater Knoten. Aktuelle Werte bleiben verfügbar.",
+  "История отключена в настройках журнала.": "Verlauf in den Protokolleinstellungen deaktiviert.",
+  "Срок хранения истёк": "Ergebnis abgelaufen",
+  "Скачать до": "Herunterladen bis",
+  "Повтор с тем же ключом не создаст новую запись.": "Derselbe Idempotenzschlüssel erzeugt kein neues Audio."
 }

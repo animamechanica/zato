@@ -13,7 +13,6 @@
   "Точки на графиках отмечают изменения конфигурации.": "Dots mark configuration changes on the charts.",
   "Показаны последние 200 изменений.": "Showing the last 200 changes.",
   "Узел · p50": "Node · p50",
-  "Что проверить": "What to check",
   "Выросло время внутри ZATO. Проверьте загрузку шлюза.": "Time inside ZATO rose. Check gateway load.",
   "Дольше ждём узел. Проверьте сеть и общую очередь узла.": "Node wait increased. Check the network and the node-wide queue.",
   "Вход стал длиннее. Сравните размер контекста и долю кеша.": "Inputs grew longer. Compare context size and cache hit rate.",
@@ -1026,5 +1025,18 @@
   ". Ключ показывается только один раз.": ". This key is shown only once.",
   "До {n} символов.": "Up to {n} characters.",
   "Результат можно прослушать и скачать в WAV.": "Listen or download the WAV file.",
-  "Лимит символов": "Character limit"
+  "Лимит символов": "Character limit",
+  "Гипотезы": "Hypotheses",
+  "Потери за период": "Events lost in period",
+  "Мало замеров": "Few samples",
+  "Запросы с данными о кеше": "Requests with cache data",
+  "Вход от 4096 токенов": "Inputs of 4096+ tokens",
+  "Выросла доля запросов с длинным входом.": "The share of long inputs increased.",
+  "Очередь общая для всего узла. Фильтр клиента на неё не влияет.": "The queue covers the whole node, regardless of the client filter.",
+  "Сохранять историю узлов": "Save node history",
+  "Очередь, нагрузка и другие общие показатели частных узлов. Текущие значения доступны всегда.": "Queue, load and other node-wide metrics for private nodes. Live readings remain available.",
+  "История отключена в настройках журнала.": "History is off in log settings.",
+  "Срок хранения истёк": "Result expired",
+  "Скачать до": "Download by",
+  "Повтор с тем же ключом не создаст новую запись.": "Reusing the same idempotency key won’t generate new audio."
 }

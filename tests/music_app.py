@@ -193,7 +193,49 @@ def exercise(tmp):
         assert db.execute("SELECT count(request), count(wav) FROM jobs").fetchone() == (0, 2)
 
 
+def retention(root):
+    runner = root / "run"
+    runner.write_text(f"#!{sys.executable}\n" + RUNNER)
+    runner.chmod(0o700)
+    state = root / "state"
+    body = b'{"prompt":"test","duration":1}'
+    quota = 2 * app["MAX_WAV"]
+    with patch.dict(app["Jobs"].submit.__globals__, MAX_AUDIO=quota, MAX_JOBS=2):
+        with app["application"](state, runner, wav_ttl=3600) as handler:
+            jobs = handler.jobs
+            assert jobs.capacity()["free_bytes"] == quota
+            _, first = jobs.submit(key(1), body)
+            path = JOBS + first["id"]
+            wait(lambda: jobs.follow(key(1), path, "GET")[1]["status"] == "succeeded")
+            code, wav = jobs.follow(key(1), path + "/result", "GET")
+            assert code == 200 and jobs.capacity()["free_bytes"] == quota - len(wav)
+            _, active = jobs.submit(key(2), b'{"prompt":"hold","duration":1}')
+            active_path = JOBS + active["id"]
+            wait(lambda: jobs.follow(key(2), active_path, "GET")[1]["status"] == "running")
+            assert jobs.capacity()["warning"] and not jobs.capacity()["remaining_receipts"]
+            assert jobs.submit(key(3), body) == (503, {"error":"receipt_limit"})
+            assert jobs.submit(key(1), body)[1]["id"] == first["id"]
+            # Advance only this disposable result's deadline.
+            with jobs.cv:
+                jobs.db.execute("UPDATE jobs SET expires=1 WHERE public=?", (key(1),))
+            assert jobs.capacity()["free_bytes"] == quota - app["MAX_WAV"]
+            assert jobs.follow(key(2), active_path, "GET")[1]["status"] == "running"
+            assert jobs.follow(key(2), path + "/result", "GET")[0] == 404
+            assert jobs.follow(key(1), path + "/result", "GET")[0] == 410
+            assert jobs.follow(key(1), path, "GET")[1]["result_expired"]
+            assert jobs.submit(key(1), body)[1]["id"] == first["id"]
+            assert jobs.submit(key(1), b"{}")[0] == 409
+        with app["application"](state, runner) as handler:
+            jobs = handler.jobs
+            assert jobs.submit(key(1), body)[1]["id"] == first["id"]
+            assert jobs.follow(key(1), path + "/result", "GET")[0] == 410
+            assert jobs.capacity()["free_bytes"] == quota
+            assert jobs.capacity()["remaining_receipts"] == 0
+
+
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        retention(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ZATO_MASTER_KEY="private"):
         exercise(Path(tmp))
     print("PASS music TLS, cancel, ownership, replay, quota, WAV validation and SIGTERM restart")

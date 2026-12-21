@@ -165,6 +165,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
 struct Logging {
     local: bool,
     otel: bool,
+    node_history: Option<bool>,
 }
 
 async fn logging(
@@ -181,7 +182,7 @@ async fn logging(
     }
     tokio::task::spawn_blocking(move || {
         if !history
-            .configure(revision, choice.local, choice.otel)
+            .configure_history(revision, choice.local, choice.otel, choice.node_history)
             .map_err(|_| unavailable)?
         {
             return Err(Fault(412, "revision_conflict"));

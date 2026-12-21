@@ -13,7 +13,6 @@
   "Точки на графиках отмечают изменения конфигурации.": "Os pontos nos gráficos indicam alterações de configuração.",
   "Показаны последние 200 изменений.": "Exibindo as últimas 200 alterações.",
   "Узел · p50": "Nó · p50",
-  "Что проверить": "O que verificar",
   "Выросло время внутри ZATO. Проверьте загрузку шлюза.": "O tempo dentro do ZATO aumentou. Verifique a carga do gateway.",
   "Дольше ждём узел. Проверьте сеть и общую очередь узла.": "A espera do nó aumentou. Verifique a rede e a fila global do nó.",
   "Вход стал длиннее. Сравните размер контекста и долю кеша.": "As entradas ficaram mais longas. Compare o tamanho do contexto e a taxa de acerto do cache.",
@@ -1026,5 +1025,18 @@
   ". Ключ показывается только один раз.": ". Esta chave é mostrada apenas uma vez.",
   "До {n} символов.": "Até {n} caracteres.",
   "Результат можно прослушать и скачать в WAV.": "Ouça ou baixe o arquivo WAV.",
-  "Лимит символов": "Limite de caracteres"
+  "Лимит символов": "Limite de caracteres",
+  "Гипотезы": "Hipóteses",
+  "Потери за период": "Eventos perdidos no período",
+  "Мало замеров": "Poucas amostras",
+  "Запросы с данными о кеше": "Solicitações com dados de cache",
+  "Вход от 4096 токенов": "Entradas com 4096 tokens ou mais",
+  "Выросла доля запросов с длинным входом.": "A proporção de entradas longas aumentou.",
+  "Очередь общая для всего узла. Фильтр клиента на неё не влияет.": "A fila é do nó inteiro, independentemente do filtro de cliente.",
+  "Сохранять историю узлов": "Salvar histórico dos nós",
+  "Очередь, нагрузка и другие общие показатели частных узлов. Текущие значения доступны всегда.": "Fila, carga e outras métricas dos nós privados. Os valores atuais continuam disponíveis.",
+  "История отключена в настройках журнала.": "Histórico desativado nas configurações de registro.",
+  "Срок хранения истёк": "Resultado expirado",
+  "Скачать до": "Baixar até",
+  "Повтор с тем же ключом не создаст новую запись.": "A mesma chave de idempotência não gera outro áudio."
 }

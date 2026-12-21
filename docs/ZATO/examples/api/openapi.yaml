@@ -42,6 +42,10 @@ paths:
                     type: array
                     items:
                       type: object
+                      required: [model, operation, profile, provider, owner, private,
+                        parameters, features, domains, streaming, ready, observation,
+                        probe_age, max_input_bytes, max_audio_seconds, max_input_chars,
+                        next_open, until]
                       properties:
                         operation: {type: string}
                         model: {type: string}
@@ -240,6 +244,11 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/NotReady'}
+        '410':
+          description: Result expired. Replaying the same key never regenerates it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '429': {$ref: '#/components/responses/Busy'}
         '502': {$ref: '#/components/responses/BadUpstream'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -545,12 +554,15 @@ components:
         status_url:
           type: string
           pattern: '^/api/v1/jobs/job_[a-f0-9]{32}$'
+        result_expires_at: {type: integer, minimum: 0, description: Unix seconds}
+        result_expired: {type: boolean}
         result_url:
           type: [string, 'null']
           pattern: '^/api/v1/jobs/job_[a-f0-9]{32}/result$'
       if:
         properties:
           status: {const: succeeded}
+          result_expired: {const: false}
       then:
         properties:
           result_url: {type: string}

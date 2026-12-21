@@ -85,7 +85,10 @@ fn compact(db: &Connection, now: i64) -> Result<()> {
     super::nodes::compact(db, now)
 }
 
-pub(super) fn initialize(db: &mut Connection, target: Option<&str>) -> Result<(i64, bool, bool)> {
+pub(super) fn initialize(
+    db: &mut Connection,
+    target: Option<&str>,
+) -> Result<(i64, bool, bool, bool)> {
     // Persist only the destination fingerprint. A stale browser must not
     // authorize a different recipient, even on the first opt-in.
     let target = target.map(|url| {
@@ -134,17 +137,22 @@ pub(super) fn initialize(db: &mut Connection, target: Option<&str>) -> Result<(i
             width INTEGER NOT NULL,format TEXT NOT NULL,stats TEXT NOT NULL,
             UNIQUE(scope,at,width,format));
         CREATE INDEX IF NOT EXISTS node_history_width ON node_history(width,at);
-        CREATE TABLE IF NOT EXISTS uptime(first INTEGER PRIMARY KEY,last INTEGER);")?;
+        CREATE TABLE IF NOT EXISTS uptime(first INTEGER PRIMARY KEY,last INTEGER);
+        CREATE TABLE IF NOT EXISTS collector(first INTEGER PRIMARY KEY,last INTEGER,version INTEGER);
+        CREATE TABLE IF NOT EXISTS losses(at INTEGER PRIMARY KEY,n INTEGER NOT NULL);")?;
+    if !tx.column_exists(None, "logging", "node_history")? {
+        tx.execute_batch("ALTER TABLE logging ADD COLUMN node_history INTEGER NOT NULL DEFAULT 0")?;
+    }
     // Changing or removing a destination invalidates its previous consent.
     tx.execute(
         "UPDATE logging SET revision=revision+1,otel=0,target=?1
         WHERE target IS NOT ?1",
         [target],
     )?;
-    let config: (i64, bool, bool) = tx.query_row(
-        "SELECT revision,local,otel FROM logging WHERE id=1",
+    let config: (i64, bool, bool, bool) = tx.query_row(
+        "SELECT revision,local,otel,node_history FROM logging WHERE id=1",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     prune(&tx, now(), config.1)?;
     compact(&tx, now())?;
@@ -165,11 +173,12 @@ pub(super) fn configure(
     rev: i64,
     local: bool,
     destination: Option<&str>,
+    node_history: bool,
 ) -> Result<bool> {
     let tx = db.transaction()?;
     if tx.execute(
-        "UPDATE logging SET revision=revision+1,local=?1,otel=?2 WHERE revision=?3",
-        params![local, destination.is_some(), rev],
+        "UPDATE logging SET revision=revision+1,local=?1,otel=?2,node_history=?4 WHERE revision=?3",
+        params![local, destination.is_some(), rev, node_history],
     )? != 1
     {
         return Ok(false);
@@ -186,6 +195,8 @@ pub(super) fn configure(
 
 fn prune(db: &Connection, now: i64, local: bool) -> Result<()> {
     db.execute("DELETE FROM uptime WHERE last<?1", [now - 730 * DAY])?;
+    db.execute("DELETE FROM collector WHERE last<?1", [now - 730 * DAY])?;
+    db.execute("DELETE FROM losses WHERE at<?1", [now - 730 * DAY])?;
     if local {
         db.execute(
             "DELETE FROM requests WHERE at<?1 OR rowid <=
@@ -217,8 +228,8 @@ pub(super) fn write(
         }
     }
     store(&tx, MINUTE, batch)?;
-    if local {
-        prune(&tx, clock, true)?;
+    if local || maintenance {
+        prune(&tx, clock, local)?;
     }
     if maintenance {
         compact(&tx, clock)?;

@@ -55,6 +55,9 @@ impl Summary {
             observe(field, &row[field]);
         }
         let usage = &row["usage"];
+        if let Some(tokens) = usage["prompt_tokens"].as_u64() {
+            observe("long_input", &json!(tokens >= 4096));
+        }
         for field in [
             "prompt_tokens",
             "completion_tokens",
@@ -258,6 +261,8 @@ impl Totals {
             "model_errors":self.work.failed,"generations":self.work.generations,
             "model_success":(self.work.calls>0).then(||1.-self.work.failed as f64/self.work.calls as f64),
             "input": self.prompt, "output": self.output, "cache_samples":self.cache_samples,
+            "cache_coverage":(self.requests>0).then(||self.cache_samples as f64/self.requests as f64),
+            "duration_samples":self.durations.count(),"ttfb_samples":self.ttfb.count(),
             "cache_input":self.cache_input, "cached":self.cached,
             "hit_rate":(self.cache_input>0).then(||self.cached as f64/self.cache_input as f64),
             "p50_ms":self.durations.percentile(50), "p95_ms":self.durations.percentile(95),

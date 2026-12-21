@@ -121,7 +121,27 @@ class RegistryTests(unittest.TestCase):
     def test_native_job_schema(self):
         api = yaml.safe_load((ROOT / 'examples/api/openapi.yaml').read_text())
         payload = json.loads((ROOT / 'examples/api/music-job-response.json').read_text())
-        jsonschema.validate(payload, api['components']['schemas']['Job'])
+        schema = api['components']['schemas']['Job']
+        jsonschema.validate(payload, schema)
+        url = payload['status_url'] + '/result'
+        ready = dict(payload, status='succeeded', result_url=url)
+        jsonschema.validate(ready, schema)
+        expired = dict(ready, result_expired=True, result_expires_at=1800000000)
+        jsonschema.validate(dict(expired, result_url=None), schema)
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(expired, schema)
+
+    def test_scoped_catalog(self):
+        api = yaml.safe_load((ROOT / 'examples/api/openapi.yaml').read_text())
+        response = api['paths']['/api/v1/catalog']['get']['responses']['200']
+        schema = response['content']['application/json']['schema']
+        catalog = json.loads((ROOT / 'examples/api/catalog-response.json').read_text())
+        jsonschema.validate(catalog, schema)
+        chat, other = catalog['offers']
+        self.assertEqual(chat['model'], catalog['aliases']['chat/default'])
+        self.assertNotEqual(chat['streaming'], other['streaming'])
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(dict(catalog, offers=[dict(chat, observation='ok')]), schema)
 
 
 class SQLiteTests(unittest.TestCase):

@@ -183,11 +183,11 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
             .merge(&summary.totals);
         total.merge(&summary);
     })?;
-    let covered = history.coverage(start, end, step)?;
+    let (covered, lost) = history.coverage(start, end, step)?;
     let comparison = if q.hours <= 720 {
-        let seen = history.coverage(compare_start, compare_end, span)?;
+        let (seen, losses) = history.coverage(compare_start, compare_end, span)?;
         Some(
-            json!({"from":compare_start,"until":compare_end,"covered_ms":seen,
+            json!({"from":compare_start,"until":compare_end,"covered_ms":seen,"lost":losses,
           "previous":earlier.totals.result(),"current":later.totals.result(),
           "previous_metrics":earlier.metrics,"current_metrics":later.metrics}),
         )
@@ -220,14 +220,36 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
     // older minutes have been compacted into hours or days.
     let series = buckets
         .into_iter()
-        .map(|bucket| {
+        .enumerate()
+        .map(|(i, bucket)| {
+            let from = start + i as i64 * step;
+            let until = from + step;
+            let current = until > now;
+            let gap = (until.min(now) - from - covered[i]).max(0);
+            let n = bucket.totals.requests;
+            let state = if lost[i] != 0 {
+                "loss"
+            } else if current {
+                "current"
+            } else if gap > 0 {
+                "gap"
+            } else if n == 0 {
+                "empty"
+            } else if n < 20 {
+                "sparse"
+            } else {
+                "complete"
+            };
             let mut row = bucket.totals.result();
+            row["quality"] = json!({"from":from,"until":until,"current":current,
+                "version":(covered[i]>0).then_some(2),"covered_ms":covered[i],
+                "missing_ms":gap,"lost":lost[i],"state":state});
             row["metrics"] = json!(bucket.metrics);
             row
         })
         .collect::<Vec<_>>();
     Ok(json!({
-        "start":start,"end":end,"step":step,"covered_ms":covered,"comparison":comparison,"dropped":history.dropped(),
+        "start":start,"end":end,"step":step,"covered_ms":covered,"lost":lost.iter().sum::<i64>(),"comparison":comparison,"dropped":history.dropped(),
         "total":total.totals.result(),"series":series,
         "filters":options,"filters_truncated":truncated,"groups":rows,"group_count":group_count,
         "metrics":total.metrics,

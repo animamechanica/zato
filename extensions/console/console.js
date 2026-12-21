@@ -386,6 +386,7 @@ function render() {
 
 function show(title,html,glyph='list',inspect=false) {
   const panel=$('panel');
+  $('toast').hidden=true;
   const opening=panel.hidden;
   if(opening){
     if(!history.state?.zatoPanel)history.pushState({zatoPanel:true},'');
