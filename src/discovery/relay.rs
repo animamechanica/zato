@@ -114,6 +114,7 @@ pub(super) async fn inventory(up: &Upstream, expected: &str) -> Result<Scan, Fau
 
 fn same(o: &Offer, row: &Value) -> bool {
     row["supported"] == true
+        && row["max_input_chars"] == json!(o.limits.max_input_chars)
         && row["operation"] == o.operation
         && row["profile"] == o.profile
         && row["output_fingerprint"] == json!(o.output_fingerprint)
@@ -154,7 +155,7 @@ fn capabilities(scan: &Scan, d: Option<&Deployment>, id: &str) -> Value {
         "operation":r["operation"],"profile":r["profile"],"provider":r["provider"],
         "ready":r["ready"],"private":r["private"],"features":r["features"],
         "next_open":r["next_open"],"until":r["until"],"max_inflight":r["max_inflight"],
-        "parameters":r["parameters"],"domains":r["domains"],"max_input_bytes":r["max_input_bytes"],
+        "parameters":r["parameters"],"domains":r["domains"],"max_input_bytes":r["max_input_bytes"],"max_input_chars":r["max_input_chars"],
         "supported":r["supported"],"available":pending(d,id,r)
     })).collect::<Vec<_>>();
     json!({"id":id,"aliases":scan.aliases.get(id),"profiles":scan.profiles[id],"capabilities":rows})
@@ -277,6 +278,9 @@ impl Import<'_> {
                 );
                 let mut limits = json!({"max_input_bytes":row["max_input_bytes"],
                     "max_inflight":self.limit.min(row["max_inflight"].as_u64().ok_or(INVALID)? as usize)});
+                if !row["max_input_chars"].is_null() {
+                    limits["max_input_chars"] = row["max_input_chars"].clone();
+                }
                 if !row["max_audio_seconds"].is_null() {
                     limits["max_audio_seconds"] = row["max_audio_seconds"].clone();
                 }

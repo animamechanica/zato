@@ -57,13 +57,8 @@ pub struct Speech {
 }
 
 impl Speech {
-    pub fn bind(&mut self, provider: &str, model: &str) -> Result<(), Fault> {
-        // This hosted API limits Unicode characters in addition to wire bytes.
-        if provider == "neuraldeep" && model == "qwen3-tts" && self.input.chars().count() > 5000 {
-            return Err(TOO_LARGE);
-        }
+    pub fn bind(&mut self, model: &str) {
         self.model = model.to_owned();
-        Ok(())
     }
 
     pub fn check_audio(
@@ -115,6 +110,7 @@ pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, 
     }
     q.model.clone_from(&speech.model);
     q.input_bytes = n as i64;
+    q.input_chars = Some(speech.input.chars().count());
     q.controls = std::mem::take(&mut speech.provider);
     q.parameters.insert("input".into());
     q.values.insert("voice".into(), json!(speech.voice));
@@ -374,18 +370,13 @@ mod tests {
     }
 
     #[test]
-    fn hosted_tts_bounds_characters_before_dispatch() {
+    fn tts_checks_requested_mime() {
         let mut speech: Speech = serde_json::from_value(json!({
             "model":"tts/qwen3","voice":"serena","input":"я".repeat(5000),"response_format":"wav"
         }))
         .unwrap();
-        assert!(speech.bind("neuraldeep", "qwen3-tts").is_ok());
-        speech.input.push('!');
-        assert!(matches!(
-            speech.bind("neuraldeep", "qwen3-tts"),
-            Err(Fault(413, _))
-        ));
-        assert!(speech.bind("home", "other").is_ok());
+        speech.bind("other");
+        assert_eq!(speech.model, "other");
         assert!(
             speech
                 .check_audio("audio/mpeg", &Default::default())

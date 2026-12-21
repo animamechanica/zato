@@ -41,6 +41,7 @@ pub struct Request {
     pub values: BTreeMap<String, Value>,
     pub features: BTreeSet<String>,
     pub input_bytes: i64,
+    pub input_chars: Option<usize>,
     pub fingerprint: Option<String>,
     pub provider_pin: Option<String>,
     pub deployment_pin: Option<String>,
@@ -282,7 +283,11 @@ pub fn rank<'a>(
                 "features"
             } else if o.output_fingerprint != *fingerprint {
                 "fingerprint"
-            } else if q.input_bytes as u64 > o.limits.max_input_bytes {
+            } else if q.input_bytes as u64 > o.limits.max_input_bytes
+                || q.input_chars
+                    .zip(o.limits.max_input_chars)
+                    .is_some_and(|(n, max)| n > max)
+            {
                 "input_size"
             } else if obs
                 .groups
@@ -356,6 +361,7 @@ pub struct Preview {
     pub parameters: BTreeMap<String, Value>,
     pub features: BTreeSet<String>,
     pub input_bytes: i64,
+    pub input_chars: Option<usize>,
     pub fingerprint: Option<String>,
 }
 
@@ -369,6 +375,7 @@ impl Preview {
             values: self.parameters,
             features: self.features,
             input_bytes: self.input_bytes,
+            input_chars: self.input_chars,
             fingerprint: self.fingerprint,
             ..Default::default()
         }

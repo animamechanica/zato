@@ -22,6 +22,7 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
       if(label==='Озвучить текст'){
         await page.locator('#edit details:has-text("Параметры запроса") summary').click();
         assert.match(await page.innerText('#edit'),/Голос · test/);
+        assert.match(await page.innerText('#edit'),/5.000 символов/);
       }
       await shot(name);
       await page.click('#submit');
@@ -49,7 +50,10 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
       await row.locator('[data-link]').click();
       assert.equal(await page.inputValue('#linkOperation'),operation);
       assert.equal(await page.inputValue('#publicModel'),name);
-      if(operation==='audio.speak')await page.fill('#probeVoice','test');
+      if(operation==='audio.speak'){
+        await page.fill('#probeVoice','test');
+        await page.fill('#probeChars','5000');
+      }
       await shot('first-'+operation);
       await publish('first-review-'+operation,label);
     }

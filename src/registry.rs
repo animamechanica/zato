@@ -73,6 +73,7 @@ pub struct Registry {
 
 #[derive(Deserialize)]
 pub struct Provider {
+    pub public_owner: Option<String>,
     pub id: String,
     pub data_policy: String,
     pub processing_chain_private: bool,
@@ -154,6 +155,7 @@ pub enum Domain {
 #[derive(Deserialize, PartialEq)]
 pub struct Limits {
     pub max_input_bytes: u64,
+    pub max_input_chars: Option<usize>,
     pub max_audio_seconds: Option<u32>,
     pub max_inflight: usize,
 }
@@ -297,8 +299,22 @@ impl Bundle {
             };
             document[&name] = parse_yaml(&path, &data, contract)?;
         }
-        let registry: Registry = serde_json::from_value(document["registry.yaml"].clone())
+        let mut registry: Registry = serde_json::from_value(document["registry.yaml"].clone())
             .map_err(|_| "invalid registry, check limits and capacity_groups")?;
+        // Interpret old bundles without rewriting their signed documents.
+        for d in &mut registry.deployments {
+            for o in &mut d.offerings {
+                if o.operation != "audio.speak" && o.limits.max_input_chars.is_some() {
+                    return Err("max_input_chars requires audio.speak".into());
+                }
+                if o.operation == "audio.speak"
+                    && d.provider == "neuraldeep"
+                    && o.upstream_model == "qwen3-tts"
+                {
+                    o.limits.max_input_chars.get_or_insert(5000);
+                }
+            }
+        }
         if registry.fixture_only && !allow_fixtures {
             return Err("fixture registry forbidden".into());
         }

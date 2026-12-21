@@ -19,6 +19,11 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9._-]{0,79}$"
           },
+          "public_owner": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,79}$",
+            "description": "Optional public owner handle. Defaults to provider ID."
+          },
           "label": {
             "type": "string",
             "minLength": 1,
@@ -227,6 +232,12 @@
                     "max_input_bytes": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "max_input_chars": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1048576,
+                      "description": "Unicode scalar values in audio.speak input."
                     },
                     "max_audio_seconds": {
                       "type": "integer",

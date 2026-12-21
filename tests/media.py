@@ -218,7 +218,35 @@ def disk_limit():
     resource.setrlimit(resource.RLIMIT_FSIZE, (1024*1024, 1024*1024))
 
 
+def character_limit(provider):
+    def contract(registry, routes, bindings):
+        audio(registry, routes, bindings)
+        tts = registry["deployments"][0]["offerings"][-1]
+        tts["limits"]["max_input_bytes"] = 65536
+        if provider == "neuraldeep":
+            tts["upstream_model"] = "qwen3-tts"  # legacy bundle
+        else:
+            tts["limits"]["max_input_chars"] = 5000
+
+    with tempfile.TemporaryDirectory() as work, backend(handler=Audio) as app:
+        app.release.set()
+        with gateway(Path(work), {provider: app}, extra=contract) as (data, admin, op, _):
+            grant = issue(admin, op, providers=[provider], operations=["audio.speak"],
+                          models=["demo/tts@r1"])
+            key = grant["secret"]
+            row, = call(data, "/api/v1/catalog", key)["offers"]
+            assert row["max_input_chars"] == 5000 and not row["streaming"]
+            conn, res = request(data, TTS, key, dict(SPEECH, input="я"*5000))
+            assert res.status == 200 and res.read() == OUTPUT
+            conn.close()
+            call(data, TTS, key, dict(SPEECH, input="я"*5001), 413)
+            assert len(app.calls) == 1
+            print("ok  Unicode 5000/5001", provider)
+
+
 def main():
+    character_limit("other")
+    character_limit("neuraldeep")
     with tempfile.TemporaryDirectory() as temp, backend(handler=Audio) as server:
         scratch = Path(temp) / "scratch"
         scratch.mkdir()

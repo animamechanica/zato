@@ -51,6 +51,11 @@ paths:
                         parameters: {type: array, items: {type: string}}
                         features: {type: array, items: {type: string}}
                         domains: {type: object}
+                        owner: {type: string}
+                        streaming: {type: boolean}
+                        observation: {enum: [fresh, stale, unknown]}
+                        max_input_chars: {type: [integer, 'null']}
+                        max_audio_seconds: {type: [integer, 'null']}
                         max_input_bytes: {type: integer}
                         ready: {type: boolean}
                         probe_age: {type: [integer, 'null']}

@@ -357,9 +357,11 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
 
         for d in &r.deployments {
             if d.enabled && p.providers.contains(&d.provider) {
-                let private = r.provider(&d.provider).is_some_and(|provider| {
-                    provider.data_policy == "private" && provider.processing_chain_private
-                });
+                let provider=r.provider(&d.provider).ok_or(UNAVAILABLE)?;
+                let private=provider.data_policy=="private" && provider.processing_chain_private;
+                // Private labels may include contact details or an internal URL.
+                let owner=provider.public_owner.as_ref().unwrap_or(&provider.id);
+                let probe=detailed.then(||s.probe(&d.id)).flatten().unwrap_or_default();
                 for o in &d.offerings {
                     if o.approved
                         && (private || !(p.private_only || zato::registry::private_audio(&o.operation,&o.profile)))
@@ -368,18 +370,22 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                     {
                         if let Some(obs)=&obs {
                             let next=s.sharing.next(&d.id,at);
+                            let streaming=o.operation=="audio.realtime" ||
+                                (matches!(o.operation.as_str(),zato::registry::CHAT|zato::registry::RESPONSES)
+                                 && o.parameters.iter().any(|k|k=="stream") && o.features.iter().any(|k|k=="sse"));
                             let mut row=json!({"model":o.model,"operation":o.operation,"profile":o.profile,
+                              "owner":owner,"streaming":streaming,"observation":probe.freshness(),
                               "provider":d.provider,"private":private,"parameters":o.parameters,"domains":o.domains,
                               "features":o.features,"max_input_bytes":o.limits.max_input_bytes,
-                              "ready":!obs.missing.contains(&o.id) && obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
-                              "probe_age":s.probe(&d.id).and_then(|v|v.age()),"next_open":next,
+                              "max_audio_seconds":o.limits.max_audio_seconds,"max_input_chars":o.limits.max_input_chars,
+                              "ready":probe.state()=="ready" && !obs.missing.contains(&o.id) && obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
+                              "probe_age":probe.age(),"next_open":next,
                               "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)});
                             if p.gateway {
                                 let route=s.bundle.routes.iter().find(|b|b.operation==o.operation && b.profile==o.profile).ok_or(UNAVAILABLE)?;
                                 row["relay"]=json!({"deployment":d.id,"response_model":o.response_model()});
                                 row["revision"]=json!(r.model(&o.model).ok_or(UNAVAILABLE)?.revision);
                                 row["output_fingerprint"]=json!(o.output_fingerprint);
-                                row["max_audio_seconds"]=json!(o.limits.max_audio_seconds);
                                 row["max_inflight"]=json!(o.limits.max_inflight.min(r.capacity_groups[&d.capacity_group]).min(
                                     s.activation.settings.get(&d.id).map_or(usize::MAX,|n|n.max_inflight)));
                                 row["route"]=json!({"path":route.path,"method":route.method,"request":route.request,"response":route.response});

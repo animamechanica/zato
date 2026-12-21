@@ -49,12 +49,20 @@ impl Probe {
         }
     }
 
+    pub fn freshness(&self) -> &'static str {
+        match self.check {
+            None => "unknown",
+            Some(c) if c.at.elapsed() > Duration::from_secs(30) => "stale",
+            Some(_) => "fresh",
+        }
+    }
+
     pub fn state(&self) -> &'static str {
         if self.cooldown.is_some() {
             return "unavailable";
         }
         match self.check {
-            Some(check) if check.at.elapsed() <= Duration::from_secs(30) => {
+            Some(check) if self.freshness() == "fresh" => {
                 if check.ok() {
                     "ready"
                 } else {
@@ -101,11 +109,14 @@ mod tests {
     #[test]
     fn stale_and_overload_need_a_fresh_probe() {
         let mut p = Probe::default();
+        assert_eq!(p.freshness(), "unknown");
         p.record(Duration::ZERO, Ok(200));
+        assert_eq!(p.freshness(), "fresh");
         p.response(400);
         assert_eq!(p.state(), "ready");
         p.check.as_mut().unwrap().at -= Duration::from_secs(31);
         assert_eq!(p.state(), "unknown");
+        assert_eq!(p.freshness(), "stale");
         p.record(Duration::ZERO, Ok(200));
         p.response(429);
         p.record(Duration::ZERO, Ok(200));

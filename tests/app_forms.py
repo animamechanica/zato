@@ -33,6 +33,7 @@ def operations(origin, registry, routes, bindings):
     for node in registry["deployments"]:
         stt, tts, speaker = node["offerings"][-3:]
         stt["limits"]["max_audio_seconds"] = 60
+        tts["limits"]["max_input_chars"] = 16
         speaker["limits"]["max_audio_seconds"] = 10
         stt["features"] = ["diarization"]
         stt["domains"] = {"language": ["ru", "en"]}

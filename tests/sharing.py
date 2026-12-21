@@ -94,6 +94,8 @@ def main():
             "reserve_for": {"shared": "owner"}, "affinity": True}))
         def extra(registry, routes, bindings):
             registry["capacity_groups"]["shared"] = 2
+            registry["providers"][0].update(public_owner="team", label="http://internal")
+            registry["deployments"][1]["offerings"][0]["domains"]["max_tokens"]["max"] = 24
         with patch.dict(os.environ, ZATO_SHARING_FILE=str(rules)), gateway(
                 root, {"a": a, "b": b}, extra=extra) as (data, admin, op, _):
             key = issue(admin, op)
@@ -107,6 +109,17 @@ def main():
             assert catalog["output_limit"] == 16 and catalog["tenant_parallel"] == 1
             assert len(catalog["offers"]) == 2 and catalog["aliases"][ALIAS] == MODEL
             assert "internal" not in str(catalog) and "127.0" not in str(catalog)
+            rows = catalog["offers"]
+            assert [r["owner"] for r in rows] == ["team", "b"]
+            assert all(r["observation"] == "fresh" and r["streaming"] for r in rows)
+            assert all("relay" not in r and "deployment" not in r for r in rows)
+            assert rows[0]["domains"] != rows[1]["domains"]
+            restricted = issue(admin, op, providers=["b"])
+            limited = call(data, "/api/v1/catalog", restricted["secret"])
+            assert [r["owner"] for r in limited["offers"]] == ["b"]
+            assert limited["offers"][0]["domains"] == rows[1]["domains"]
+            plan = call(admin, PREVIEW, op, dict(PLAN, key_id=restricted["key_id"]))
+            assert plan["selected"] == "b.chat"
             file = root / "guest.key"
             file.write_text(token)
             assert tool("status", data, file, ALIAS, "llm.chat")["output_limit"] == 16
@@ -161,6 +174,7 @@ def main():
             assert res.status == 200 and res.readline().startswith(b"data:")
             assert call(data, ROUTE, other, chat(), 429)["error"]["code"] == "tenant_limit"
             call(data, ROUTE, third, chat(), 503)
+            assert len(call(data, "/api/v1/catalog", third)["offers"]) == 2
             b.release.clear()
             safe, ongoing = request(data, ROUTE, owner, chat("pause", stream=True),
                                     {"X-Zato-Deployment": "b-01"})

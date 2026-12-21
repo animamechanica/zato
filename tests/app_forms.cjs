@@ -146,6 +146,9 @@ async function run(page){
   await page.selectOption('#deployment','b-01');
   assert.equal(await page.inputValue('#voice'),'serena');
   await page.selectOption('#audioLanguage','Russian');
+  await page.fill('#prompt','я'.repeat(17));
+  await click('submit');
+  assert.match(await page.innerText('#feedback'),/16/);
   await page.fill('#prompt','browser-speech');
   await click('submit');
   await shown('#feedback');

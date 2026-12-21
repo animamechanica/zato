@@ -94,7 +94,7 @@ pub async fn send(
                 request.json(a)
             }
             Payload::Speech(speech) => {
-                speech.bind(&d.provider, &o.upstream_model)?;
+                speech.bind(&o.upstream_model);
                 request.json(speech)
             }
             Payload::Multipart(form) => request.multipart(

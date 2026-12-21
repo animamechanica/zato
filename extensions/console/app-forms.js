@@ -92,10 +92,15 @@ function speechFields(upload){
       '<input hidden type="file" id="audioFile" accept=".'+audioFormats.join(',.')+'">'+
       '<small id="audioHint" class="help"></small></div></fieldset>':
       "<label>"+msg("Голос")+"<select id=\"voice\"></select></label>"+
-      "<label>"+msg("Текст для озвучки")+"<textarea required rows=\"4\" id=\"prompt\" maxlength=\"5000\" placeholder=\""+msg("Введите текст")+"\"></textarea>"+
-      "<small>"+msg("До 5 000 символов. Результат можно прослушать и скачать в WAV.")+"</small></label>";
+      "<label>"+msg("Текст для озвучки")+"<textarea required rows=\"4\" id=\"prompt\" placeholder=\""+msg("Введите текст")+"\"></textarea>"+
+      '<small id="speechHint"></small></label>';
+}
+function charsHint(n){
+  return msg("До {n} символов.").replace('{n}',number(n));
 }
 function speechSettings(o){
+  if(o.operation==='audio.speak')$('speechHint').textContent=
+    (o.max_input_chars?charsHint(o.max_input_chars)+' ':'')+msg("Результат можно прослушать и скачать в WAV.");
   const transcribe=o.operation==='audio.transcribe', speaker=o.operation==='audio.embed.speaker';
   if(transcribe||speaker||appTypes[o.operation].path){
     const limit=o.max_input_bytes;
@@ -317,6 +322,8 @@ function openAppForm(model,operation,key=''){
     const token=secretFrom($('dataKey').value);
     if(!/^zk_[0-9a-f]{32}\.[0-9a-f]{64}$/.test(token))
       return feedback(msg("Укажите ключ клиента с префиксом zk_."),$('dataKey'));
+    if(speak&&offer().max_input_chars&&Array.from($('prompt').value).length>offer().max_input_chars)
+      return feedback(charsHint(offer().max_input_chars),$('prompt'));
     if(!lookup&&offer().external&&!outside.checked)
       return feedback(msg("Подтвердите внешнюю обработку."),outside);
     const headers={Authorization:'Bearer '+token};

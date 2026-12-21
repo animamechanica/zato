@@ -51,6 +51,7 @@ struct RequestBody {
     model: Option<String>,
     operation: String,
     voice: Option<String>,
+    max_input_chars: Option<usize>,
     stream: bool,
     public: Option<String>,
     owner: Option<String>,
@@ -184,7 +185,10 @@ pub async fn connect(
     let slots = q.slots.unwrap_or(1);
     let kind = q.kind.unwrap_or_default();
     let gateway = kind == credential::Kind::Zato;
-    if (q.operation == "audio.speak") != q.voice.is_some() {
+    if q.max_input_chars
+        .is_some_and(|n| q.operation != "audio.speak" || !(1..=1048576).contains(&n))
+        || (q.operation == "audio.speak") != q.voice.is_some()
+    {
         return Err(INVALID);
     }
     if q.origin.is_some() {
@@ -440,6 +444,9 @@ pub async fn connect(
             offer["features"] = json!(["wav"]);
             offer["domains"] = json!({"voice":[voice],"response_format":["wav"]});
             offer["limits"]["max_input_bytes"] = json!(16384);
+            if let Some(max) = q.max_input_chars {
+                offer["limits"]["max_input_chars"] = json!(max);
+            }
         }
         DIARIZE | VAD => {
             test_segments(up, endpoint, &id, operation).await?;

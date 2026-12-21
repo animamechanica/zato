@@ -783,7 +783,6 @@
   "Голос": "Voz",
   "Текст для озвучки": "Texto para hablar",
   "Введите текст": "Introduce texto",
-  "До 5 000 символов. Результат можно прослушать и скачать в WAV.": "Hasta 5.000 caracteres. Reproduce el resultado o descarga un archivo WAV.",
   "WAV, MP3, M4A и другие форматы · до": "WAV, MP3, M4A y otros formatos · hasta",
   "КиБ": "KiB",
   "МиБ": "MiB",
@@ -1024,5 +1023,8 @@
   "Укажите от 2 до {n} разных вариантов. Введите каждый с новой строки.": "Introduce entre 2 y {n} opciones distintas, una por línea.",
   "Оценка — средний балл по шкале от 0 до {n}.": "Puntuación media en una escala de 0 a {n}.",
   "Доля попаданий в кеш": "Aciertos de caché",
-  ". Ключ показывается только один раз.": ". Esta clave se muestra una sola vez."
+  ". Ключ показывается только один раз.": ". Esta clave se muestra una sola vez.",
+  "До {n} символов.": "Hasta {n} caracteres.",
+  "Результат можно прослушать и скачать в WAV.": "Escucha o descarga el WAV.",
+  "Лимит символов": "Límite de caracteres"
 }

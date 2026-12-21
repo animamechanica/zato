@@ -1325,6 +1325,7 @@ function chooseModel(card,models,revision,back){
     '<label>'+msg('Операция')+'<select id="linkOperation"></select></label>'+
     '<label>'+msg("Имя в ZATO")+'<input id="publicModel" required maxlength="256"></label>'+
     '<label id="voiceRow" hidden>'+msg("Голос")+'<input id="probeVoice" maxlength="128" required disabled></label>'+
+    '<label id="charsRow" hidden>'+msg("Лимит символов")+'<input id="probeChars" type="number" min="1" max="1048576" disabled></label>'+
     '<small id="nameHint" hidden></small>'+
     '<label class="switchRow" id="streamRow"><input id="linkStream" type="checkbox" checked role="switch"><span>'+msg("Проверить и включить поток SSE")+'</span></label>'+
     '<p class="help" id="linkHint"></p>'+
@@ -1339,6 +1340,7 @@ function chooseModel(card,models,revision,back){
       progress.hidden=false;
       try{
         const probe=await api(admin+'connect',{...card,operation,model,public:name,
+          max_input_chars:operation==='audio.speak'&&$('probeChars').value?$('probeChars').valueAsNumber:undefined,
           voice:operation==='audio.speak'?$('probeVoice').value.trim():undefined,stream:operation==='llm.chat'&&$('linkStream').checked},revision);
         const next=await api(admin+'console/inspect',{digest:probe.digest});
         if(progress.isConnected)reviewPackage(revision,probe.digest,next,{...probe,card});
@@ -1356,6 +1358,7 @@ function chooseModel(card,models,revision,back){
   const model=$('linkModel'),op=$('linkOperation');
   const occupied=m=>msg("Уже подключена на узле")+' '+[...new Set(m.offers.map(o=>o.node))].join(', ')+' · '+m.id;
   op.onchange=()=>{
+    $('charsRow').hidden=$('probeChars').disabled=op.value!=='audio.speak';
     $('voiceRow').hidden=$('probeVoice').disabled=op.value!=='audio.speak';
     $('streamRow').hidden=op.value!=='llm.chat';
     $('linkHint').textContent=({'llm.chat':msg("Тестовый запрос «Reply with pong.» с лимитом 512 токенов. Публикация на следующем шаге."),
@@ -1401,6 +1404,7 @@ function probeSummary({offer,offers,elapsed_ms,card}){
     '<p>'+msg('Модель')+' · '+code(offer.upstream_model)+'</p>'+
     '<p>'+msg('Профиль')+' · '+code(offer.profile)+'</p>'+
     '<p>'+esc([...offer.parameters,...offer.features].join(', '))+'</p>'+
+    (offer.limits?.max_input_chars?'<small>'+charsHint(offer.limits.max_input_chars)+'</small>':'')+
     (offer.domains?.voice?'<small>'+msg('Голос')+' · '+esc(offer.domains.voice.join(', '))+'</small>':'')+
     (offer.domains?.dimensions?'<small>'+msg('Размерность')+' · '+offer.domains.dimensions.min+'</small>':'')+'</details>'+
     (card.origin?code(card.origin)+'<small>'+esc(card.owner)+' · '+msg('Параллельность')+' '+card.slots+'</small>':'')+
