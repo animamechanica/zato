@@ -41,7 +41,10 @@ def test(root, leaf, other):
     env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
     bundle(a, {"b": other})
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
-    with gateway(b, {"a": leaf}, extra=text) as (down, admin_b, owner, log):
+    def multimodal(registry, routes, bindings):
+        registry["deployments"][0]["offerings"][0]["features"].append("input_image")
+        text(registry, routes, bindings)
+    with gateway(b, {"a": leaf}, extra=multimodal) as (down, admin_b, owner, log):
         def grant(models=MODELS, **kw):
             return issue(admin_b, owner, providers=["a"], models=models,
                          operations=OPS, gateway=True, **kw)
@@ -94,6 +97,10 @@ def test(root, leaf, other):
             row = next(r for r in visible["offers"] if r["operation"] == "llm.chat")
             assert "sse" in row["features"] and row["domains"]["max_tokens"]["max"] == 32
             assert row["max_input_bytes"] == 4096
+            assert "input_image" in row["features"]
+            parts = [dict(type="image_url", image_url=dict(url="data:image/png;base64,YQ=="))]
+            call(data, ROUTE, key, chat(parts, model="remote/"+MODEL))
+            assert leaf.calls[-1][2]["messages"][0]["content"] == parts
             body = chat(model="remote/"+MODEL)
             assert call(data, ROUTE, key, body)["model"] == "a-internal"
             assert not any(name.lower() in ["x-zato-path","x-zato-target","authorization"]

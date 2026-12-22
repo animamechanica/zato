@@ -245,7 +245,9 @@ pub async fn send(
             None
         };
         let image = matches!(payload, Payload::Image(_));
-        let limit = if image || o.operation == crate::audio::DIARIZE {
+        let media_output = matches!(payload, Payload::Chat(_))
+            && q.features.iter().any(|f| f.starts_with("output_"));
+        let limit = if image || media_output || o.operation == crate::audio::DIARIZE {
             32 * 1024 * 1024
         } else {
             1024 * 1024

@@ -410,6 +410,15 @@ impl Server {
                     return Err(Fault(400, "stream_unsupported"));
                 }
             }
+            if q.operation == zato::registry::CHAT
+                && q.features.iter().any(|f| crate::chat::media::is_media(f))
+                && plan
+                    .rejected
+                    .iter()
+                    .any(|r| matches!(r.reason, "features" | "parameters"))
+            {
+                return Err(Fault(400, "media_unsupported"));
+            }
             if plan
                 .rejected
                 .iter()

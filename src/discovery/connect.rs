@@ -327,7 +327,7 @@ pub async fn connect(
         let models = catalog
             .ids
             .iter()
-            .map(|id| json!({"id":id,"profiles":catalog.profiles[id]}))
+            .map(|id| json!({"id":id,"profiles":catalog.profiles[id],"media":catalog.media[id]}))
             .collect::<Vec<_>>();
         return Ok(Json(json!({"models":models})));
     };
@@ -404,6 +404,7 @@ pub async fn connect(
             if q.stream {
                 offer["features"] = json!(["sse"]);
             }
+            crate::chat::media::configure(&mut offer, &catalog.media[&id])?;
         }
         EMBED => {
             let (n, fp) = package::vector_test(up, endpoint, &provider, node, &id).await?;

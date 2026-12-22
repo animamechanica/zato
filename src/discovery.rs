@@ -43,6 +43,7 @@ struct Scan {
     checked: i64,
     ids: BTreeSet<String>,
     profiles: HashMap<String, Vec<String>>,
+    media: HashMap<String, Vec<String>>,
     audio: HashMap<String, &'static str>,
     error: Option<&'static str>,
     missing: HashSet<String>,
@@ -127,7 +128,8 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
             .iter()
             .any(|o| supported(o) && o.operation == CHAT && &o.upstream_model == *old);
         rows.push(
-            json!({"id":old,"status":status,"gated":gated,"next":next,"chat":chat,"vectors":vectors&&!chat}),
+            json!({"id":old,"status":status,"gated":gated,"next":next,"chat":chat,"vectors":vectors&&!chat,
+                   "media":scan.media.get(next.unwrap_or(old))}),
         );
     }
     let bases: HashSet<_> = scan.ids.iter().filter_map(|id| family(id)).collect();
@@ -161,7 +163,7 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
             "new"
         };
         rows.push(json!({
-            "id":id,"status":status,"profiles":profiles,"audio":scan.audio.get(id),
+            "id":id,"status":status,"profiles":profiles,"audio":scan.audio.get(id),"media":scan.media.get(id),
             "linked":existing.map(|(node,model)|json!({"node":node,"model":model})),
             "vectors":vectors && profiles.iter().any(|p|p==EMBED),
             "chat":profiles.iter().any(|p|p==CHAT)&&d.offerings.iter().any(|o|supported(o)&&o.operation==CHAT)
@@ -299,6 +301,9 @@ async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault>
         catalog
             .profiles
             .insert(id.to_owned(), connect::profiles(row, upstream.external));
+        catalog
+            .media
+            .insert(id.to_owned(), crate::chat::media::advertised(row));
         if let Some(caps) = row["capabilities"].as_array()
             && let Some(kind) = ["diarization", "vad"]
                 .into_iter()
@@ -359,6 +364,7 @@ enum Action {
         offer: String,
         max_input_bytes: Option<usize>,
         max_tokens: Option<u32>,
+        media: Option<Vec<String>>,
         #[serde(default)]
         external: bool,
     },
@@ -413,6 +419,7 @@ pub async fn handle(
             offer,
             max_input_bytes,
             max_tokens,
+            media,
             external: consent,
         } => {
             if s.upstreams[&d.id].gateway.is_some() || external(&s, d) && !consent {
@@ -429,7 +436,16 @@ pub async fn handle(
                         && o.relay.is_none()
                 })
                 .ok_or(INVALID)?;
-            let digest = package::extend_chat(&app, &s, d, o, max_input_bytes, max_tokens).await?;
+            let digest = package::extend_chat(
+                &app,
+                &s,
+                d,
+                o,
+                max_input_bytes,
+                max_tokens,
+                media.as_deref(),
+            )
+            .await?;
             return Ok(Json(json!({"digest":digest})));
         }
         Action::Mode { mode } => {
@@ -482,6 +498,7 @@ pub async fn handle(
                 &id,
                 if vectors { None } else { prev.as_deref() },
                 vectors,
+                &inv.media[&id],
             )
             .await?;
             return Ok(Json(json!({"digest":digest})));
@@ -539,15 +556,25 @@ pub async fn poll(app: Runtime) {
                 continue;
             }
             for (prev, next) in updates(d, &inv.ids) {
-                if !d
+                let Some(offer) = d
                     .offerings
                     .iter()
-                    .any(|o| supported(o) && o.operation == CHAT && o.upstream_model == prev)
-                {
+                    .find(|o| supported(o) && o.operation == CHAT && o.upstream_model == prev)
+                else {
+                    continue;
+                };
+                // A revision changing what can leave the gateway needs review.
+                let existing: BTreeSet<_> = offer
+                    .features
+                    .iter()
+                    .filter(|f| crate::chat::media::is_media(f))
+                    .collect();
+                if existing != inv.media[&next].iter().collect() {
                     continue;
                 }
                 let result = async {
-                    let digest = prepare(&app, &s, d, &next, Some(&prev), false).await?;
+                    let digest =
+                        prepare(&app, &s, d, &next, Some(&prev), false, &inv.media[&next]).await?;
                     app.clone()
                         .publish(String::new(), s.revision, Change::Sync(digest))
                         .await

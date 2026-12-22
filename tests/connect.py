@@ -66,6 +66,9 @@ def test(root, app, peer):
         service.scans = 0
         service.wrong = False
         service.catalog = models("a-internal","tiny","vec","choice")
+        service.catalog["data"][1]["architecture"] = dict(
+            input_modalities=["text", "image", "video", "bogus", "remote_media"],
+            output_modalities=["audio", "text"])
         service.catalog["data"][-1]["capabilities"]=["decisions"]
     secret = secrets.token_hex(24)
     card = dict(node="peer",owner="Alex",origin=f"http://127.0.0.1:{peer.server_port}/v1",
@@ -97,6 +100,8 @@ def test(root, app, peer):
         post(dict(card,window=dict(days=[0],start=0,end=10,until=1)),400)
         post(dict(card,window=dict(days=[],start=0,end=10)),400)
         assert post(card)["models"][1]["profiles"]==["decision.evaluate"]
+        tiny = next(m for m in post(card)["models"] if m["id"] == "tiny")
+        assert tiny["media"] == ["input_image", "input_video", "output_audio"]
         before=peer.scans
         for name in ("chat/default","demo/chat@r1","a/chat/default"):
             error=post(dict(card,model="tiny",operation="llm.chat",public=name),400)
@@ -115,6 +120,8 @@ def test(root, app, peer):
         row = call(data, "/api/v1/catalog", key)["offers"][0]
         assert "max_tokens" not in row["domains"] and row["max_input_bytes"] == 8388608
         assert {"tools", "reasoning_effort", "user", "stream_options"} <= set(row["parameters"])
+        assert set(row["features"]) == {"sse", *tiny["media"]}
+        assert {"audio", "modalities"} <= set(row["parameters"])
         call(data, ROUTE, key, chat(model="tiny", max_tokens=32768, reasoning_effort="low"))
         assert peer.calls[-1][2]["max_tokens"] == 32768
         change_key=ADMIN+"/deployments/peer/key"

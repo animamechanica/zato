@@ -58,6 +58,7 @@ def test(root, a):
     a.scans = 0
     a.wrong = False
     a.catalog = models("demo", OLD, "other")
+    a.catalog["data"][2]["input_modalities"] = ["audio", "text"]
     with serve(root, db, env) as (admin, data):
 
         def do(action, status=200, **fields):
@@ -85,6 +86,7 @@ def test(root, a):
         rev = change(admin, op, rev, CONFIG + "/activate", dict(digest=digest))["revision"]
         assert "other" not in [r["id"] for r in call(data, MODELS, key)["data"]]
         other = issue(admin, op, providers=["a"], models=["other"])["secret"]
+        assert "input_audio" in call(data, "/api/v1/catalog", other)["offers"][0]["features"]
         wait_until(lambda: call(admin, ADMIN + "/deployments", op)[0]["state"] == "ready")
         call(data, ROUTE, other, chat(model="other"))
         a.catalog = models("demo", NEW, "other")

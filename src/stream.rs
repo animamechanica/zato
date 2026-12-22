@@ -140,6 +140,8 @@ impl Observer {
                     self.token = choices.iter().any(|choice| {
                         let d = &choice["delta"];
                         text(&d["content"])
+                            || text(&d["audio"]["data"])
+                            || text(&d["audio"]["transcript"])
                             || text(&d["reasoning_content"])
                             || text(&d["reasoning"])
                             || d["tool_calls"].as_array().is_some_and(|calls| {

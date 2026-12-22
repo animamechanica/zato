@@ -231,6 +231,7 @@ impl IntoResponse for Fault {
                 "routing_loop"=>"Повтор шлюза или превышен лимит в четыре ZATO.",
                 "gateway_path_required"=>"Ключ предназначен для подключения другого ZATO.",
                 "stream_unsupported"=>"Для этого маршрута отключите stream.",
+                "media_unsupported"=>"Нет маршрута для этих вложений или формата ответа. Проверьте features в /api/v1/catalog.",
                 _=>self.1
             }}})),
         )
@@ -354,6 +355,7 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
         let obs=detailed.then(||s.snapshot());
         let r = &s.bundle.registry;
         let mut visible = BTreeMap::new();
+        let mut chat_features = BTreeMap::<_, BTreeSet<&str>>::new();
         // Catalog membership is independent of transient load and health.
 
         for d in &r.deployments {
@@ -393,6 +395,9 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                             }
                             offers.push(row);
                         }
+                        if !detailed && o.operation==CHAT {
+                            chat_features.entry(&o.model).or_default().extend(o.features.iter().map(String::as_str));
+                        }
                         visible
                             .entry(&o.model)
                             .or_insert_with(BTreeSet::new)
@@ -422,6 +427,9 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
             .map(|id| {
                 let mut row = json!({"id":id,"object":"model","created":0,"owned_by":"zato"});
                 let canonical = r.aliases.get(id).unwrap_or(id);
+                if let Some(features)=chat_features.get(canonical) {
+                    row["architecture"]=crate::chat::media::architecture(features);
+                }
                 let names: Vec<_> = visible[canonical]
                     .iter()
                     .filter_map(|provider| {

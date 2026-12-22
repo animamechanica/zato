@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use zato::selection::{Controls, Request};
+pub mod media;
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 
@@ -26,6 +27,7 @@ const PARAMETERS: &[&str] = &[
     "parallel_tool_calls",
     "reasoning_effort",
     "response_format",
+    "modalities",
 ];
 
 pub fn parameters(stream: bool) -> Vec<&'static str> {
@@ -119,10 +121,7 @@ impl Message {
             Value::Array(parts) if !parts.is_empty() => {
                 let mut n = 0;
                 for part in parts {
-                    if part["type"] != "text" || part.as_object().is_none_or(|v| v.len() != 2) {
-                        return Err(INVALID);
-                    }
-                    n += part["text"].as_str().ok_or(INVALID)?.chars().count();
+                    n += media::part(part, self.role == "user", q)?;
                 }
                 Ok(n)
             }
@@ -209,7 +208,12 @@ impl Chat {
                 q.features.insert("sse".into());
             }
         }
+        media::output(self.options.get("modalities"), self.options.get("audio"), q)?;
         for (name, value) in &self.options {
+            if matches!(name.as_str(), "modalities" | "audio") {
+                q.parameters.insert(name.clone());
+                continue;
+            }
             if !valid(name, value, self.stream == Some(true)) {
                 return Err(INVALID);
             }

@@ -12,6 +12,7 @@ pub(super) async fn extend_chat(
     o: &Offer,
     max_input_bytes: Option<usize>,
     max_tokens: Option<u32>,
+    media: Option<&[String]>,
 ) -> Result<String, Fault> {
     let mut doc = s.bundle.document.clone();
     let entry = doc["registry.yaml"]["deployments"]
@@ -30,6 +31,9 @@ pub(super) async fn extend_chat(
         if !names.iter().any(|p| p == name) {
             names.push(json!(name));
         }
+    }
+    if let Some(media) = media {
+        crate::chat::media::configure(entry, media)?;
     }
     if let Some(size) = max_input_bytes {
         if !(1..=crate::chat::MAX_BYTES).contains(&size) {
@@ -182,6 +186,7 @@ pub(super) async fn prepare(
     id: &str,
     prev: Option<&str>,
     vectors: bool,
+    media: &[String],
 ) -> Result<String, Fault> {
     let registry = &s.bundle.registry;
     let mut doc = s.bundle.document.clone();
@@ -276,6 +281,9 @@ pub(super) async fn prepare(
         offer["id"] = json!(name);
         offer["model"] = json!(model);
         offer["upstream_model"] = json!(id);
+        if !vectors {
+            crate::chat::media::configure(&mut offer, media)?;
+        }
         if let Some(n) = width {
             offer["parameters"] = json!(["input", "dimensions", "encoding_format"]);
             offer["features"] = json!(["fixed_dimensions", "float", "base64"]);
@@ -288,6 +296,9 @@ pub(super) async fn prepare(
     } else {
         for o in offers.iter_mut().filter(|o| o["model"] == model) {
             o["upstream_model"] = json!(id);
+            if o["operation"] == CHAT {
+                crate::chat::media::configure(o, media)?;
+            }
         }
     }
     finish(app, s, doc, changed, None).await
