@@ -1,0 +1,10 @@
+llms.txt
+docs/AGENT_API.md
+docs/AGENT_SETUP.md
+docs/AGENT_OPS.md
+docs/DECISIONS.md
+docs/QUICKSTART.md
+docs/ZATO/examples/api/openapi.yaml
+docs/ZATO/examples/api/admin.openapi.yaml
+docs/ZATO/examples/api/catalog-response.json
+docs/ZATO/examples/api/decisions-request.json
