@@ -112,6 +112,11 @@ def test(root, app, peer):
         assert peer.calls[0][1]["Authorization"]=="Bearer "+secret
         key=issue(admin,op,providers=["peer"],models=["tiny"])["secret"]
         assert call(data,ROUTE,key,chat(model="tiny"))["model"]=="tiny"
+        row = call(data, "/api/v1/catalog", key)["offers"][0]
+        assert "max_tokens" not in row["domains"] and row["max_input_bytes"] == 8388608
+        assert {"tools", "reasoning_effort", "user", "stream_options"} <= set(row["parameters"])
+        call(data, ROUTE, key, chat(model="tiny", max_tokens=32768, reasoning_effort="low"))
+        assert peer.calls[-1][2]["max_tokens"] == 32768
         change_key=ADMIN+"/deployments/peer/key"
         second=secrets.token_hex(24)
         post(dict(key="zs_forbidden"),400,change_key)

@@ -399,10 +399,9 @@ pub async fn connect(
     match operation {
         CHAT => {
             test_chat(up, endpoint, &id, q.stream).await?;
-            offer["parameters"] = json!(["messages", "max_tokens"]);
-            offer["domains"] = json!({"max_tokens":{"min":1,"max":512}});
+            offer["parameters"] = json!(crate::chat::parameters(q.stream));
+            offer["limits"]["max_input_bytes"] = json!(crate::chat::MAX_BYTES);
             if q.stream {
-                offer["parameters"] = json!(["messages", "max_tokens", "stream"]);
                 offer["features"] = json!(["sse"]);
             }
         }

@@ -355,6 +355,13 @@ async fn scan(s: &Shared, d: &Deployment) -> Result<Scan, Fault> {
 enum Action {
     View,
     Scan,
+    Chat {
+        offer: String,
+        max_input_bytes: Option<usize>,
+        max_tokens: Option<u32>,
+        #[serde(default)]
+        external: bool,
+    },
     Mode {
         mode: Mode,
     },
@@ -402,6 +409,29 @@ pub async fn handle(
         return Err(CONFLICT);
     }
     match cmd.action {
+        Action::Chat {
+            offer,
+            max_input_bytes,
+            max_tokens,
+            external: consent,
+        } => {
+            if s.upstreams[&d.id].gateway.is_some() || external(&s, d) && !consent {
+                return Err(INVALID);
+            }
+            let o = d
+                .offerings
+                .iter()
+                .find(|o| {
+                    o.id == offer
+                        && o.approved
+                        && o.operation == CHAT
+                        && o.profile == zato::registry::CHAT_PROFILE
+                        && o.relay.is_none()
+                })
+                .ok_or(INVALID)?;
+            let digest = package::extend_chat(&app, &s, d, o, max_input_bytes, max_tokens).await?;
+            return Ok(Json(json!({"digest":digest})));
+        }
         Action::Mode { mode } => {
             if mode == Mode::Auto
                 && (s.upstreams[&d.id].gateway.is_some()

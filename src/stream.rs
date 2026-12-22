@@ -142,6 +142,12 @@ impl Observer {
                         text(&d["content"])
                             || text(&d["reasoning_content"])
                             || text(&d["reasoning"])
+                            || d["tool_calls"].as_array().is_some_and(|calls| {
+                                calls.iter().any(|call| {
+                                    text(&call["function"]["name"])
+                                        || text(&call["function"]["arguments"])
+                                })
+                            })
                     });
                 }
                 if !v["usage"].is_null() || v["timings"].is_object() {

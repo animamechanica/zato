@@ -2,6 +2,7 @@ mod admin;
 mod analytics;
 #[path = "../extensions/audio/mod.rs"]
 mod audio;
+mod chat;
 mod console;
 mod decisions;
 mod discovery;

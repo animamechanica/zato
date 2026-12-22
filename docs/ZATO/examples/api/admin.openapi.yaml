@@ -171,6 +171,9 @@ paths:
         View the last scan or scan the provider. A complete scan updates
         availability and records ID changes. Prepare checks a candidate
         revision. Mode updates require the active configuration revision.
+        Chat stages an extended direct Chat contract for an existing offer.
+        It probes JSON and any enabled SSE. Omitted limits stay unchanged.
+        Inspect and activate the returned digest separately.
       parameters:
       - *revision
       requestBody:
@@ -182,7 +185,10 @@ paths:
               required: [node, action]
               properties:
                 node: {type: string}
-                action: {enum: [view, scan, mode, prepare]}
+                action: {enum: [view, scan, mode, prepare, chat]}
+                offer: {type: string, description: Existing direct Chat offering ID}
+                max_tokens: {type: integer, minimum: 1, maximum: 4294967295}
+                max_input_bytes: {type: integer, minimum: 1, maximum: 8388608}
                 mode: {enum: [manual, notify, auto]}
                 id: {type: string}
                 vectors: {type: boolean}

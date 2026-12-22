@@ -3,6 +3,55 @@ use super::*;
 use std::{fs, path::Path};
 use zato::selection::Candidate;
 
+// Only an explicit operator request may widen an already published contract.
+// Keep the other operations, domain restrictions and capacity limits intact.
+pub(super) async fn extend_chat(
+    app: &Runtime,
+    s: &Shared,
+    d: &Deployment,
+    o: &Offer,
+    max_input_bytes: Option<usize>,
+    max_tokens: Option<u32>,
+) -> Result<String, Fault> {
+    let mut doc = s.bundle.document.clone();
+    let entry = doc["registry.yaml"]["deployments"]
+        .as_array_mut()
+        .ok_or(INVALID)?
+        .iter_mut()
+        .find(|row| row["id"] == d.id)
+        .ok_or(INVALID)?["offerings"]
+        .as_array_mut()
+        .ok_or(INVALID)?
+        .iter_mut()
+        .find(|row| row["id"] == o.id)
+        .ok_or(INVALID)?;
+    let names = entry["parameters"].as_array_mut().ok_or(INVALID)?;
+    for name in crate::chat::parameters(o.features.iter().any(|f| f == "sse")) {
+        if !names.iter().any(|p| p == name) {
+            names.push(json!(name));
+        }
+    }
+    if let Some(size) = max_input_bytes {
+        if !(1..=crate::chat::MAX_BYTES).contains(&size) {
+            return Err(INVALID);
+        }
+        entry["limits"]["max_input_bytes"] = json!(size);
+    }
+    if let Some(max) = max_tokens {
+        let min = match o.domains.get("max_tokens") {
+            None => 1,
+            Some(zato::registry::Domain::Range { min, .. }) => *min,
+            _ => return Err(INVALID),
+        };
+        if max == 0 || i64::from(max) < min {
+            return Err(INVALID);
+        }
+        entry["domains"]["max_tokens"] = json!({"min":min,"max":max});
+    }
+    probe(s, d, o, &o.upstream_model).await?;
+    finish(app, s, doc, HashSet::from([o.id.clone()]), None).await
+}
+
 async fn probe(s: &Shared, d: &Deployment, o: &Offer, id: &str) -> Result<(), Fault> {
     if !s.ready(&d.id) {
         return Err(UNAVAILABLE);

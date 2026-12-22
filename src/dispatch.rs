@@ -1,6 +1,7 @@
 //! Only a failed connection before transmission can advance to another app.
 use crate::{
-    http::{Chat, Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type, single},
+    chat::Chat,
+    http::{Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type, single},
     server::{Permit, Shared},
     stream::Kind,
     text::{self, Embeddings, Responses},
@@ -136,8 +137,14 @@ pub async fn send(
             &d.id,
             q.input_bytes as usize,
         );
+        // Keep the header deadline and idle-read timeout. A healthy Chat SSE
+        // stream may take far longer than the ordinary JSON request budget.
+        let request = match payload {
+            Payload::Chat(chat) if chat.stream == Some(true) => request,
+            _ => request.timeout(budget),
+        };
         let result = trace
-            .upstream(timeout(headers.min(budget), request.timeout(budget).send()))
+            .upstream(timeout(headers.min(budget), request.send()))
             .await;
         s.response(
             &d.id,

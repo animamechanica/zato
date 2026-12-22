@@ -20,7 +20,7 @@ use uuid::Uuid;
 use zato::{
     auth,
     registry::{Binding, CHAT, CHAT_PROFILE, DECISION, EMBED, RESPONSES, SPEAKER, embedding},
-    selection::{self, Controls},
+    selection,
     usage::Trace,
 };
 
@@ -454,43 +454,6 @@ pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Chat {
-    pub model: String,
-    messages: Vec<Message>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    max_tokens: Option<u32>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    temperature: Option<f64>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub stream: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    stream_options: Option<StreamOptions>,
-    #[serde(default, skip_serializing)]
-    provider: Controls,
-}
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct StreamOptions {
-    include_usage: bool,
-}
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Message {
     role: String,
     content: String,
@@ -563,41 +526,6 @@ pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request
     })
 }
 
-impl Chat {
-    fn validate(&mut self, q: &mut selection::Request) -> Result<(), Fault> {
-        if self.model.is_empty()
-            || self.model.len() > 256
-            || self.messages.is_empty()
-            || self.messages.iter().any(|m| !m.valid_role())
-            || self.max_tokens == Some(0)
-            || self.temperature.is_some_and(|t| !(0.0..=2.0).contains(&t))
-            || self.stream_options.is_some() && self.stream != Some(true)
-        {
-            return Err(INVALID);
-        }
-        q.model.clone_from(&self.model);
-        q.controls = std::mem::take(&mut self.provider);
-        q.parameters.insert("messages".into());
-        if let Some(n) = self.max_tokens {
-            q.values.insert("max_tokens".into(), json!(n));
-        }
-        if let Some(t) = self.temperature {
-            q.values.insert("temperature".into(), json!(t));
-        }
-        if let Some(stream) = self.stream {
-            q.values.insert("stream".into(), json!(stream));
-            if stream {
-                q.features.insert("sse".into());
-            }
-        }
-        if self.stream_options.is_some() {
-            q.parameters.insert("stream_options".into());
-        }
-        q.parameters.extend(q.values.keys().cloned());
-        Ok(())
-    }
-}
-
 pub fn capped(value: &mut Option<u32>, cap: Option<u32>) -> Result<(), Fault> {
     if let Some(max) = cap
         && *value.get_or_insert(max) > max
@@ -661,11 +589,9 @@ async fn inference(
             return Ok((dispatch::Reply::Job(response), global, key));
         }
         let mut payload = if route.operation == CHAT {
-            let (mut chat, n) = read_json::<Chat>(req, 1024 * 1024).await?;
+            let (mut chat, n) = read_json::<crate::chat::Chat>(req, crate::chat::MAX_BYTES).await?;
             q.input_bytes = n as i64;
-            capped(&mut chat.max_tokens, cap)?;
-            chat.validate(&mut q)?;
-            let (system, other) = context_counts(&chat.messages);
+            let (system, other) = chat.validate(&mut q, cap)?;
             trace.context(system, other);
             dispatch::Payload::Chat(chat)
         } else if route.operation == "image.generate" {

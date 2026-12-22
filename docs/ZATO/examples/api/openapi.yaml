@@ -3,7 +3,7 @@ info:
   title: ZATO public API subset
   version: 0.3.0-design
   description: |
-    Music jobs, synchronous images and decision evaluation. Availability
+    Chat, music jobs, synchronous images and decision evaluation. Availability
     depends on the active bundle and the data key. The server URL is an
     example. The operator API has a separate specification.
 
@@ -90,6 +90,106 @@ paths:
                         output_fingerprint: {type: string}
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /v1/chat/completions:
+    post:
+      operationId: chatCompletions
+      description: |
+        Use only parameters listed on a single llm.chat offer. Requests are
+        limited to max_input_bytes and 8 MiB. Both token fields share the
+        max_tokens domain and the tenant output limit. Send at most one.
+        For function results include the original assistant tool_calls and
+        one tool message per call ID. The gateway never runs tools.
+      parameters:
+      - {$ref: '#/components/parameters/Policy'}
+      - {$ref: '#/components/parameters/Provider'}
+      - {$ref: '#/components/parameters/Deployment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model, messages]
+              not: {required: [max_tokens, max_completion_tokens]}
+              properties:
+                model: {$ref: '#/components/schemas/Model'}
+                provider: {$ref: '#/components/schemas/ProviderControls'}
+                messages:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [role]
+                    properties:
+                      role: {enum: [developer, system, user, assistant, tool]}
+                      content:
+                        oneOf:
+                        - {type: [string, 'null']}
+                        - type: array
+                          minItems: 1
+                          items:
+                            type: object
+                            required: [type, text]
+                            properties:
+                              type: {const: text}
+                              text: {type: string}
+                      name: {type: string}
+                      tool_call_id: {type: string}
+                      tool_calls: {type: array, items: {type: object}}
+                      reasoning_content: {type: string}
+                      reasoning: {type: string}
+                      refusal: {type: string}
+                tools:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, function]
+                    properties:
+                      type: {const: function}
+                      function: {type: object, required: [name]}
+                tool_choice:
+                  oneOf:
+                  - {enum: [auto, required, none]}
+                  - {type: object, required: [type, function]}
+                parallel_tool_calls: {type: boolean}
+                reasoning_effort: {type: string, minLength: 1}
+                user: {type: string, minLength: 1}
+                max_tokens: {type: integer, minimum: 1, maximum: 4294967295}
+                max_completion_tokens: {type: integer, minimum: 1, maximum: 4294967295}
+                temperature: {type: number, minimum: 0, maximum: 2}
+                top_p: {type: number, minimum: 0, maximum: 1}
+                frequency_penalty: {type: number, minimum: -2, maximum: 2}
+                presence_penalty: {type: number, minimum: -2, maximum: 2}
+                seed: {type: integer}
+                stop:
+                  oneOf:
+                  - {type: string}
+                  - {type: array, minItems: 1, maxItems: 4, items: {type: string}}
+                response_format: {type: object, required: [type]}
+                stream: {type: boolean}
+                stream_options:
+                  type: object
+                  required: [include_usage]
+                  properties:
+                    include_usage: {type: boolean}
+      responses:
+        '200':
+          description: Chat completion or a stream of deltas followed by [DONE]
+          content:
+            application/json:
+              schema: {type: object, required: [object, choices]}
+            text/event-stream:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/Busy'}
+        '502': {$ref: '#/components/responses/BadUpstream'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
   /api/v1/receipts/{id}:
     get:
       operationId: requestReceipt

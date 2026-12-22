@@ -693,17 +693,18 @@ fn apply_limit(
     identity: &zato::auth::Identity,
     q: &mut selection::Request,
 ) -> Result<(), Fault> {
-    let field = match q.operation.as_str() {
-        zato::registry::CHAT => "max_tokens",
-        zato::registry::RESPONSES => "max_output_tokens",
-        _ => return Ok(()),
-    };
-    if let Some(max) = s
+    let cap = s
         .sharing
         .tenants
         .get(&identity.tenant_id)
-        .and_then(|t| t.output)
+        .and_then(|t| t.output);
+    if q.operation == zato::registry::CHAT {
+        return crate::chat::apply_limit(q, cap);
+    }
+    if q.operation == zato::registry::RESPONSES
+        && let Some(max) = cap
     {
+        let field = "max_output_tokens";
         let v = q.values.entry(field.into()).or_insert(json!(max));
         if v.as_u64().is_none_or(|n| n > max as u64) {
             return Err(Fault(400, "output_limit"));
