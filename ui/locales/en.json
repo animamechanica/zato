@@ -427,7 +427,6 @@
   "За время работы потеряно записей ·": "Records lost since startup ·",
   "В списках доступно до 1 000 последних значений.": "Lists show up to 1,000 recent values.",
   "Медиана ·": "Median ·",
-  "· замеров": "· samples",
   "Сбои и обрывы ·": "Failures and interruptions ·",
   "Токен SSE · p50 ·": "SSE token · p50 ·",
   "Ответ · p95": "Response · p95",

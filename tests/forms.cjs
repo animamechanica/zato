@@ -210,11 +210,14 @@ async function run(page) {
   await nav('analytics');
   await shown('#requestCount');
   assert.equal(await page.innerText('#requestCount'),'0');
-  assert.equal(await page.innerText('#hitRate'),'—');
-  assert.equal(await page.innerText('#gatewayTime'),'—');
-  assert.equal(await page.innerText('#gatewayFirst'),'—');
-  assert.equal(await page.innerText('#gatewayRate'),'—');
-  assert.equal(await page.innerText('#upstreamTime'),'—');
+  for(const id of ['hitRate','gatewayTime','gatewayFirst','gatewayRate','upstreamTime']){
+    assert.equal(await page.innerText('#'+id),'Нет замеров');
+  }
+  const first=page.locator('.stat:has(#gatewayFirst)');
+  assert.equal(await first.locator('.metric-heading .ui-badge').innerText(),'p95');
+  assert.equal(await first.locator('.metric-heading span:first-child').innerText(),'ZATO до первого токена');
+  assert.equal(await first.locator('p,.metric-label').count(),0);
+  await shot('analytics-empty');
   await click('logging');
   await shown('#logLocal');
   assert(!await page.isChecked('#logLocal'));

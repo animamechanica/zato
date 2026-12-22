@@ -76,9 +76,13 @@ function analyticsAction(section,item) {
   link.onclick=()=>{resetAnalytics();statsQuery.filters[field]=item.id};
   $('detail').append(link);
 }
-function stat(label,value,note,id='') {
-  return '<div class="stat"><span class="metric-label">'+esc(label)+'</span><strong'+(id?' id="'+id+'"':'')+'>'+
-    esc(value)+'</strong><p>'+esc(note)+'</p></div>';
+function stat(label,value,note,id='',percentile='') {
+  const badge=percentile?'<span class="ui-badge badge-neutral badge-tag">'+esc(percentile)+'</span>':'';
+  const details=[].concat(note).filter(Boolean).map(part=>'<span>'+esc(part)+'</span>').join('');
+  const empty=value==='—'&&!details;
+  return '<div class="stat"><div class="metric-heading"><span>'+esc(label)+'</span>'+badge+'</div>'+
+    '<strong'+(id?' id="'+id+'"':'')+(empty?' class="metric-empty"':'')+'>'+
+    esc(empty?msg("Нет замеров"):value)+'</strong>'+(details?'<p>'+details+'</p>':'')+'</div>';
 }
 function telemetryDetails(sample){
   if(sample.format==='prometheus')return metricDetails(msg("Показатели сервиса")+' · '+sample.source,sample.series);
@@ -100,7 +104,7 @@ function nodeSummary(node,history) {
     cards.push(stat(msg("В работе"),number(g.active),msg("Сейчас")),
       stat(msg("Запросы"),number(g.records),msg("Завершено")+' · '+number(g.completed)),
       stat(msg("Ошибки HTTP"),number(g.errors),msg("Доля ошибок")+' · '+pct(g.completed?g.errors/g.completed:null)),
-      stat(msg("Ответ · p95"),ms(g.p95_ms),msg("Медиана ·")+' '+ms(g.p50_ms)));
+      stat(msg("Ответ"),ms(g.p95_ms),g.p50_ms!=null?msg("Медиана ·")+' '+ms(g.p50_ms):'','','p95'));
   }else if(sample.format==='prometheus'){
     note=msg("Значения счётчиков и датчиков всего узла.");
   }else{
@@ -113,7 +117,7 @@ function nodeSummary(node,history) {
     code(node.telemetry?msg("{n} с назад").replace('{n}',number(sample.age_secs)):msg("Нет данных"))+'</div><p>'+note+'</p>'+
     (g.queued!=null||g.queue_ms!=null||history?.metrics?.queued||history?.metrics?.queue_ms?
       '<p class="help">'+msg("Очередь общая для всего узла. Фильтр клиента на неё не влияет.")+'</p>':'')+
-    '<div class="stats">'+cards.join('')+'</div><div class="nodeHistory"><div class="detailAction"><h3></h3>'+
+    '<div class="stats reportStats">'+cards.join('')+'</div><div class="nodeHistory"><div class="detailAction"><h3></h3>'+
     '<select class="ui-control" aria-label="'+esc(msg("Метрика на графике")+' · '+name)+'"></select></div><div class="nodePlot"></div></div>'+
     '<div class="readings">'+(node.telemetry?telemetryDetails(sample):'')+'</div></section>';
 }
@@ -391,21 +395,23 @@ function workSummary(t){
 }
 function drawReport(data) {
   const t=data.total;
-  const cached=t.cache_samples?number(t.cached)+' / '+number(t.cache_input)+" "+msg("токенов"):msg("Нет замеров");
+  const cached=t.cache_samples?[number(t.cached)+' / '+number(t.cache_input)+" "+msg("токенов"),
+    msg("Замеры")+' · '+pct(t.cache_coverage)]:[];
   const warning=(data.lost?'<p class="warn">'+msg("Потери за период")+' · '+number(data.lost)+'</p>':
     data.dropped?"<p class=\"warn\">"+msg("За время работы потеряно записей ·")+" "+number(data.dropped)+'</p>':'')+
     (data.filters_truncated?"<p class=\"warn\">"+msg("В списках доступно до 1 000 последних значений.")+"</p>":'');
-  const timing=(label,p95,p50,count,id)=>stat(label,ms(p95),count?
-    msg("Медиана ·")+" "+ms(p50)+" "+msg("· замеров")+" "+number(count):msg("Нет замеров"),id);
+  const samples=count=>msg("Замеры")+' · '+number(count);
+  const timing=(label,p95,p50,count,id='',format=ms)=>stat(label,format(p95),count?
+    [p50!=null?msg("Медиана ·")+" "+format(p50):'',samples(count)]:[],id,'p95');
   const summary='<section class="stats reportStats">'+stat(msg("Запросы"),number(t.requests),msg("Сбои и обрывы ·")+" "+number(t.errors),'requestCount')+
-    stat(msg('Доля попаданий в кеш'),pct(t.hit_rate),cached+(t.requests?' · '+msg('Замеры')+' '+pct(t.cache_coverage):''),'hitRate')+
-    stat(msg("Первый байт"),ms(t.ttfb_ms),msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms))+
-    stat(msg("Ответ · p95"),elapsed(t.p95_ms),msg("Медиана ·")+" "+elapsed(t.p50_ms)+" "+msg("· замеров")+" "+number(t.duration_samples))+
-    timing(msg("Узел · p95"),t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+
-    timing(charts.gateway_p95_ms[0],t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
-    timing(charts.gateway_ttft_p95_ms[0],t.gateway_ttft_p95_ms,t.gateway_ttft_p50_ms,t.gateway_ttft_samples,'gatewayFirst')+
+    stat(msg('Доля попаданий в кеш'),pct(t.hit_rate),cached,'hitRate')+
+    stat(msg("Первый байт"),ms(t.ttfb_ms),t.ttft_ms!=null?msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms):'','','p50')+
+    timing(msg("Ответ"),t.p95_ms,t.p50_ms,t.duration_samples,'',elapsed)+
+    timing(msg("Узел"),t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+
+    timing(msg("ZATO за запрос"),t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
+    timing(msg("ZATO до первого токена"),t.gateway_ttft_p95_ms,t.gateway_ttft_p50_ms,t.gateway_ttft_samples,'gatewayFirst')+
     stat(charts.gateway_ms_per_1k_events[0],ms(t.gateway_ms_per_1k_events),t.sse_events?
-      msg("События SSE")+' · '+number(t.sse_events)+' '+msg("· замеров")+' '+number(t.gateway_stream_samples):msg("Нет замеров"),'gatewayRate')+
+      [msg("События SSE")+' · '+number(t.sse_events),samples(t.gateway_stream_samples)]:[],'gatewayRate')+
     '</section>'+workSummary(t);
   const notes='<p class="help">'+msg("Повторы отправки считаются попытками. Опрос статуса и скачивание не запускают модель. Генерации учитывают готовые ответы, аудио, изображения и впервые завершённые музыкальные задания.")+'</p>'+
     "<p class=\"help\">"+msg("ZATO учитывает обработку и проксирование без ожидания клиента и узла.")+" "+

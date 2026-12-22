@@ -21,10 +21,10 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       const data=await (await route.fetch()).json();
       const metrics={gateway_ms:[40.32,7],upstream_ms:[5678,7],'service.diarization_ms':[360,2],'gufo.queue_ms':[0,1],
         'gufo.completion_tokens_per_second':[117,2],'service.audio_seconds':[50,2]};
-      const values={requests:7,errors:1,gateway_samples:7,gateway_p95_ms:6.816,metrics,
+      const values={requests:7,errors:1,gateway_samples:7,gateway_p50_ms:3.47,gateway_p95_ms:6.816,metrics,
         gateway_ttft_p50_ms:.72,gateway_ttft_p95_ms:1.215,gateway_ttft_samples:5,
         gateway_stream_samples:5,sse_events:2080,gateway_ms_per_1k_events:12.45,
-        cache_samples:7,hit_rate:.85};
+        cache_samples:7,cache_input:1000,cached:850,cache_coverage:1,hit_rate:.85};
       Object.assign(data.total,values);
       data.metrics=metrics;
       // Disjoint runs, a measured zero and a single observation.
@@ -178,7 +178,14 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       for(const width of [1366,1024,390,320]){
         await page.setViewportSize({width,height:840});
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-        await page.locator('.reportStats').evaluate(el=>el.scrollIntoView({block:'start'}));
+        await page.locator('[data-part=summary] .reportStats').evaluate(el=>el.scrollIntoView({block:'start'}));
+        const heading=page.locator('.stat:has(#gatewayFirst) .metric-heading');
+        assert(await heading.evaluate(el=>{
+          const label=el.firstElementChild.getBoundingClientRect();
+          const badge=el.lastElementChild.getBoundingClientRect();
+          return label.right<badge.left && badge.right<=el.getBoundingClientRect().right+1 &&
+            (innerWidth<1366 || label.height<=parseFloat(getComputedStyle(el).lineHeight)+1);
+        }),lang+' first token heading at '+width);
         await shot(lang+'-summary-'+width);
         await page.locator('#requestsPlot').evaluate(el=>el.scrollIntoView({block:'center'}));
         await page.mouse.move(1,1);
