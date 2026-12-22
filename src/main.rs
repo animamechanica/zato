@@ -1,5 +1,6 @@
 mod admin;
 mod analytics;
+mod application;
 #[path = "../extensions/audio/mod.rs"]
 mod audio;
 mod chat;

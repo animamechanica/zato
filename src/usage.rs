@@ -486,7 +486,7 @@ impl Recent {
             "model_revision":event["model_revision"], "generations":event["generations"],
             "node":event["deployment"], "code":event["http_status"],
             "outcome":event["outcome"], "ms":event["duration_ms"],
-            "tenant":event["tenant_id"], "key_id":event["key_id"],
+            "tenant":event["tenant_id"], "key_id":event["key_id"], "app":event["app"],
             "headers_ms":event["headers_ms"], "ttfb_ms":event["ttfb_ms"], "ttft_ms":event["ttft_ms"],
             "gateway_ms":event["gateway_ms"], "upstream_ms":event["upstream_ms"],
             "provider":event["provider"], "usage_source":event["usage_source"],
@@ -606,12 +606,14 @@ impl Trace {
         self.meta["context_chars"] = json!({"instructions":system,"messages":messages});
     }
     pub fn check_mode(&mut self, stream: bool) {
+        self.meta["app"] = json!("zato-check");
         self.meta["check_mode"] = json!(if stream { "sse" } else { "json" });
     }
     pub fn task(&mut self, id: Uuid) {
         self.meta["task_id"] = json!(id.to_string());
     }
-    pub fn identify(&mut self, tenant: &str, key: &str) {
+    pub fn identify(&mut self, tenant: &str, key: &str, app: String) {
+        self.meta["app"] = Value::String(app);
         self.meta["tenant_id"] = json!(tenant);
         self.meta["key_id"] = json!(key);
     }

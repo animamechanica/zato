@@ -215,7 +215,9 @@ def resources(data, admin, op, key, job, other, second, a, b):
     wire(data, path, key, 502)
     a.mode = ""
     native["status"] = "running"
-    assert wire(data, path, key, headers={"X-Zato-Policy": "private-only"})["status"] == "running"
+    assert wire(data, path, key, headers={"X-Zato-Policy": "private-only",
+        "X-Zato-App": "music-player"})["status"] == "running"
+    assert any(r.get("app") == "music-player" for r in call(admin, CONSOLE, op)["requests"])
     wire(data, path + "/result", key, 409)
     assert ("GET", native_path + "/result") not in a.calls
 

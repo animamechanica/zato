@@ -264,10 +264,13 @@ pub(super) fn visit(
         // projects newer rows onto its known prefix, without rewriting them.
         if values.len() >= DIMENSIONS.len() {
             values.truncate(DIMENSIONS.len());
-        } else if values.len() == 4 {
+        } else if matches!(values.len(), 4 | 8) {
             values.resize_with(DIMENSIONS.len(), String::new);
         }
-        let labels: Labels = values.try_into().map_err(|_| Error::InvalidQuery)?;
+        let mut labels: Labels = values.try_into().map_err(|_| Error::InvalidQuery)?;
+        if labels[8].is_empty() {
+            labels[8] = "unknown".into();
+        }
         let mut summary: Summary =
             serde_json::from_str(&row.get::<_, String>(2)?).map_err(|_| Error::InvalidQuery)?;
         let at: i64 = row.get(0)?;

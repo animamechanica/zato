@@ -132,6 +132,7 @@ def route(operation):
 
 def invoke(offer, path, fields):
     headers = {"X-Zato-Policy": "private-only",
+               "X-Zato-App": "demo-agent",
                "X-Zato-Provider": offer["provider"]}
     model = offer["model"]
     row = next(m for m in models["data"] if m["id"] == model)
@@ -669,9 +670,20 @@ grant = {
 
 POST analytics принимает, например, {"hours":24,"group":"node"}.
 Доступны часы 1, 6, 24, 168, 720, 2160, 8760 и 17520. Для group и filters
-используй tenant, key_id, node, model (запрошенное имя), operation,
+используй tenant, key_id, app, node, model (запрошенное имя), operation,
 resolved (назначение), model_revision и outcome. Границы интервалов
 даны в миллисекундах Unix.
+
+Для сравнения приложений с общим ключом выбери group=app и передай
+публичный ID ключа в filters.key_id. Для одного приложения задай
+filters.app, например demo-agent. В запросах к модели укажи X-Zato-App
+с коротким постоянным именем без версий, секретов и личных данных.
+Подойдут латинские буквы, цифры и дефисы. Начни с буквы.
+
+ZATO берёт первое подходящее имя из X-Zato-App, X-Title или известных
+клиентов в User-Agent. Регистр игнорируется, пробелы становятся дефисами.
+Полный User-Agent не сохраняется. Старые и неопознанные запросы попадают
+в unknown. Клиент сам задаёт имя, оно не подтверждает личность и права.
 
 - total включает текущий интервал. Для окон до 720 часов comparison
   сравнивает два завершённых периода. Сначала проверь covered_ms, dropped

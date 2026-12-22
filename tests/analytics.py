@@ -19,6 +19,8 @@ REPLY = "private-reply-marker"
 
 class Counters(App):
     def do_POST(self):
+        assert not self.headers.get("X-Zato-App") and not self.headers.get("X-Title")
+        assert "PrivateOS" not in self.headers.get("User-Agent", "")
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = body["messages"][0]["content"]
         result = dict(object="chat.completion", model=body["model"],
@@ -76,15 +78,21 @@ def traffic(data, grants):
     pin_b = {"X-Zato-Deployment": "b-01"}
     call(data, ROUTE, one, chat("hit"), headers=pin_a)
     call(data, ROUTE, two, chat("miss", model=MODEL), headers=pin_a)
-    call(data, ROUTE, three, chat("unknown"), headers=pin_a)
-    for _ in range(16):
+    call(data, ROUTE, three, chat("unknown"), headers={
+        **pin_a, "X-Zato-App": "My Editor", "X-Title": "Ignored",
+        "User-Agent": "curl/8.1 (PrivateOS)"})
+    call(data, ROUTE, three, chat(), headers={
+        **pin_a, "X-Title": "Notes v2.4", "User-Agent": "curl/8.1 (PrivateOS)"})
+    call(data, ROUTE, three, chat(), headers={
+        **pin_a, "X-Zato-App": "user@private.invalid", "User-Agent": "curl/8.1 (PrivateOS)"})
+    for _ in range(14):
         call(data, ROUTE, three, chat(), headers=pin_a)
-    conn, response = request(data, ROUTE, three, chat(stream=True), pin_b)
+    conn, response = request(data, ROUTE, three, chat(stream=True), {**pin_b, "X-Title": "notes"})
     try:
         assert response.status == 200 and b"[DONE]" in response.read()
     finally:
         conn.close()
-    call(data, ROUTE, three, chat("failed"), 502, pin_b)
+    call(data, ROUTE, three, chat("failed"), 502, {**pin_b, "X-Zato-App": "my-editor"})
 
 
 def reports(admin, op, ids, rows):
@@ -154,6 +162,7 @@ def reports(admin, op, ids, rows):
     assert metrics["ttft_ms"] == [first_tokens[0], 1]
 
     groups = dict(tenant={"alpha": 2, "beta": 19}, key_id=dict(zip(ids, [1, 1, 19])),
+                  app={"my-editor": 2, "notes": 2, "curl": 1, "unknown": 16},
                   node={"a-01": 19, "b-01": 2}, model={ALIAS: 20, MODEL: 1},
                   operation={"llm.chat":21},resolved={MODEL:21},model_revision={"test-r1":21},
                   outcome={row["outcome"]: 20 if row["outcome"] == "ok" else 1 for row in rows})
@@ -164,6 +173,12 @@ def reports(admin, op, ids, rows):
         assert {g["label"]: g["stats"]["requests"] for g in result["groups"]} == counts
         assert result["filters"][field] == sorted(counts)
         assert result["groups"][0]["stats"]["requests"] == max(counts.values())
+    assert {row["app"] for row in rows} == set(groups["app"])
+    apps = report("app", key_id=ids[2])
+    assert {g["label"]: g["stats"]["requests"] for g in apps["groups"]} == {
+        **groups["app"], "unknown": 14}
+    editor = report(key_id=ids[2], app="my-editor")["total"]
+    assert editor["requests"] == 2 and editor["errors"] == 1
     alpha = report(tenant="alpha")["total"]
     assert alpha["requests"] == 2 and alpha["hit_rate"] == 0.2 and alpha["ttft_ms"] is None
     beta = report(tenant="beta")["total"]
@@ -220,6 +235,7 @@ def test(root, a, b):
         assert not any(row["id"] in json.dumps(stored) for row in rows)
         assert sum(json.loads(entry[2])["totals"]["requests"] for entry in stored) == 21
     private = [MARKER, REPLY, "client-cookie", "sensitive-upstream-error", "private_metric",
+               "PrivateOS", "Ignored", "user@private.invalid", "Notes v2.4", "curl/8.1",
                op, env["ZATO_MASTER_KEY"], *(g["secret"] for g in grants)]
     raw = json.dumps([result, rows, saved])
     assert all(value not in raw for value in private)
@@ -273,6 +289,18 @@ def test(root, a, b):
                 sql.execute("UPDATE rollups SET stats=? WHERE rowid=?", (json.dumps(stats), rowid))
         old = call(admin, REPORT, op, dict(QUERY, hours=2160))
         assert old["heatmap"] == {"hours": [], "unplaced": 21}
+        # A previous gateway wrote four, then eight dimensions. Historical
+        # traffic must remain filterable without guessing the application.
+        with sqlite3.connect(history) as sql:
+            for rowid, raw in sql.execute("SELECT rowid, labels FROM rollups").fetchall():
+                labels = json.loads(raw)
+                if labels[1] in ids[:2]:
+                    length = 4 if labels[1] == ids[0] else 8
+                    sql.execute("UPDATE rollups SET labels=? WHERE rowid=?",
+                                (json.dumps(labels[:length]), rowid))
+        old = call(admin, REPORT, op, dict(hours=2160, group="app",
+                                         filters={"app": "unknown"}))
+        assert old["total"]["requests"] == 16 and old["groups"][0]["label"] == "unknown"
 
 
 def alias_change(root, a):

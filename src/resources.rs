@@ -405,7 +405,11 @@ pub async fn resource(
         let global = s.global_permit()?;
         let token = bearer(req.headers())?;
         let identity = s.store.authenticate(token.clone()).await?;
-        trace.identify(&identity.tenant_id, &identity.key_id);
+        trace.identify(
+            &identity.tenant_id,
+            &identity.key_id,
+            crate::application::label(req.headers()),
+        );
         let key = s.admit(&identity)?;
         if !id
             .strip_prefix("job_")
@@ -423,10 +427,10 @@ pub async fn resource(
         };
         if req.uri().query().is_some()
             || req.headers().contains_key("content-encoding")
-            || req
-                .headers()
-                .keys()
-                .any(|k| k.as_str().starts_with("x-zato-") && k != "x-zato-policy")
+            || req.headers().keys().any(|k| {
+                k.as_str().starts_with("x-zato-")
+                    && !matches!(k.as_str(), "x-zato-policy" | "x-zato-app")
+            })
         {
             return Err(INVALID);
         }

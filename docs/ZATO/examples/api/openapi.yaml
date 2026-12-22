@@ -112,6 +112,7 @@ paths:
         Each non-text output requires its output_ feature and modalities.
         The audio object is required exactly when requesting audio output.
       parameters:
+      - {$ref: '#/components/parameters/Application'}
       - {$ref: '#/components/parameters/Policy'}
       - {$ref: '#/components/parameters/Provider'}
       - {$ref: '#/components/parameters/Deployment'}
@@ -247,6 +248,7 @@ paths:
         schema:
           type: string
           pattern: '^[A-Za-z0-9._:-]{1,128}$'
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       - $ref: '#/components/parameters/Provider'
       - $ref: '#/components/parameters/Deployment'
@@ -307,6 +309,7 @@ paths:
         Draining permits existing jobs. No owner failover is performed.
       parameters:
       - $ref: '#/components/parameters/JobId'
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       responses:
         '200': {$ref: '#/components/responses/Job'}
@@ -326,6 +329,7 @@ paths:
         returned status may still be active. Terminal states are final.
       parameters:
       - $ref: '#/components/parameters/JobId'
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       requestBody:
         required: false
@@ -348,6 +352,7 @@ paths:
       summary: Stream the audio artifact of a succeeded job
       parameters:
       - $ref: '#/components/parameters/JobId'
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       responses:
         '200':
@@ -381,6 +386,7 @@ paths:
         URL inputs and URL outputs. An asynchronous upstream response,
         wrong count or wrong dimensions produce a gateway error.
       parameters:
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       - $ref: '#/components/parameters/Provider'
       - $ref: '#/components/parameters/Deployment'
@@ -410,6 +416,7 @@ paths:
       x-profile: zato.decisions.v1
       summary: Evaluate questions with scoring provenance
       parameters:
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       - $ref: '#/components/parameters/Provider'
       - $ref: '#/components/parameters/Deployment'
@@ -440,6 +447,7 @@ paths:
       x-profile: typesafe.evaluate.v1
       summary: Evaluate questions using the TypeSafe response shape
       parameters:
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       - $ref: '#/components/parameters/Provider'
       - $ref: '#/components/parameters/Deployment'
@@ -474,6 +482,7 @@ paths:
         Tighter limits may apply. Check usage.state_truncated before acting
         on an answer. The active services offering accepts 256000 bytes.
       parameters:
+      - $ref: '#/components/parameters/Application'
       - $ref: '#/components/parameters/Policy'
       - $ref: '#/components/parameters/Provider'
       - $ref: '#/components/parameters/Deployment'
@@ -505,6 +514,16 @@ components:
       scheme: bearer
       description: Data key scoped by tenant, operation, provider and model
   parameters:
+    Application:
+      name: X-Zato-App
+      in: header
+      description: |
+        Optional analytics label for requests sharing one data key. Use
+        a short stable ASCII name, without secrets or personal data.
+        ZATO normalizes it to lowercase. Fallbacks are X-Title, a known
+        User-Agent product and finally unknown. Never used for access
+        control or forwarded to providers.
+      schema: {type: string, example: demo-agent}
     JobId:
       name: job_id
       in: path

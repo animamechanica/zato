@@ -963,10 +963,12 @@ components:
     AnalyticsDimension:
       type: string
       enum: [tenant, key_id, node, model, operation, resolved, model_revision,
-        outcome]
+        outcome, app]
       description: |
         Model retains the name sent by the caller. Resolved tracks its
         destination. Model revision refers to the selected offering.
+        App is an untrusted client label. Missing and legacy values use
+        "unknown". This dimension never affects routing or permissions.
     AnalyticsQuery:
       type: object
       additionalProperties: false

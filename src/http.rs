@@ -191,7 +191,7 @@ async fn console_origin(
     h.insert("access-control-allow-methods", "GET, POST".parse().unwrap());
     h.insert(
         "access-control-allow-headers",
-        "Authorization, Content-Type, Idempotency-Key, X-Zato-Task, X-Zato-Conversation, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
+        "Authorization, Content-Type, Idempotency-Key, X-Zato-App, X-Title, X-Zato-Task, X-Zato-Conversation, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
             .parse()
             .unwrap(),
     );
@@ -494,6 +494,7 @@ pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request
     if h.keys().any(|k| match k.as_str() {
         crate::peer::PATH
         | crate::peer::TARGET
+        | "x-zato-app"
         | "x-zato-task"
         | "x-zato-conversation"
         | "x-zato-provider"
@@ -558,7 +559,11 @@ async fn inference(
         let global = s.global_permit()?;
         let token = bearer(req.headers())?;
         let identity = s.store.authenticate(token.clone()).await?;
-        trace.identify(&identity.tenant_id, &identity.key_id);
+        trace.identify(
+            &identity.tenant_id,
+            &identity.key_id,
+            crate::application::label(req.headers()),
+        );
         let hops = crate::peer::incoming(req.headers(), s.gateway_id, identity.policy.gateway)?;
         let key = s.admit(&identity)?;
         if !identity.policy.operations.contains(&route.operation) {
