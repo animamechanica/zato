@@ -219,7 +219,7 @@ async function run(page) {
   await page.uncheck('#logLocal');
   await click('submit');
   await page.locator('#panel').waitFor({state:'hidden'});
-  assert.match(await page.innerText('#subtitle'),/в памяти/);
+  assert.match(await page.getAttribute('#logging','title'),/в памяти/);
   await nav('overview');
   await click('action');
   await shown('#tenant');
@@ -387,6 +387,8 @@ async function run(page) {
   await shown('#view .empty');
   await nav('nodes');
   await page.locator('.nodes .more').first().press('Enter');
+  await page.keyboard.press('Tab');
+  assert(await page.locator('#dismiss').evaluate(el=>document.activeElement===el));
   await page.keyboard.press('Tab');
   assert(await page.locator('#manage').evaluate(el=>document.activeElement===el));
   await page.keyboard.press('Enter');

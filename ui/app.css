@@ -78,11 +78,21 @@
   --foreground: #ffffff; --foreground-soft: #e6e7db;
   --muted-foreground: #cbc6bb; --faint-foreground: #bcb6aa;
   --accent-soft: #fff200; --accent-ink: #fff200; --accent-muted: #3a391c;
-  --border-subtle: #55584b; --border-strong: #d4d7c6; --border-panel: #d4d7c6;
+  --border-subtle: #55584b; --border-strong: #d4d7c6; --border-panel: #929687;
   --success: #72e68a; --warning: #ffda71; --info: #a8caff; --danger: #ffaaa0;
   --danger-soft: var(--danger); --focus-ring: #fff200;
   --success-muted:#203828; --warning-muted:#3c341c; --info-muted:#202e45; --danger-muted:#422623;
   color: var(--foreground); background: var(--background);
+}
+
+/* The canvas sits behind the original ink navigation and raised panels. */
+:root[data-tone="ink"] {
+  --background: #131410;
+  --surface-1: #23241f;
+  --surface-2: #30322a;
+  --surface-3: #3d4036;
+  --border-subtle: #65695c;
+  --accent-muted: #48451e;
 }
 
 @theme inline {
@@ -237,6 +247,13 @@ select.ui-control { padding-right:28px; }
 .badge-warning,.badge-accent { --badge-fill:var(--accent); --badge-text:var(--ink); }
 .badge-danger { --badge-fill:var(--paper); --badge-text:var(--ink); }
 .badge-danger > svg { color:#b82d2a; }
+:root[data-tone=ink] .ui-badge:not(.badge-warning,.badge-accent,.badge-danger) {
+  border-color:var(--border-subtle);
+}
+:root[data-tone=ink] .badge-danger {
+  --badge-fill:var(--danger-muted); --badge-text:var(--danger); border-color:var(--danger);
+}
+:root[data-tone=ink] .badge-danger > svg {color:inherit}
 .badge-pin { position:relative; margin-bottom:6px; }
 .badge-pin::after { content:""; position:absolute; left:calc(50% - 4px); bottom:-6px; width:8px; height:8px; background:var(--badge-fill); border-right:2px solid var(--ink); border-bottom:2px solid var(--ink); transform:rotate(45deg); }
 @media (pointer:coarse) {
@@ -304,7 +321,8 @@ vetka-segments.ui-segmented button:focus-visible {outline-offset:-3px}
   vetka-segments.ui-segmented {width:100%;flex-wrap:nowrap}
   vetka-segments.ui-segmented button {flex:auto;padding-inline:3px;font-size:clamp(12px,4cqw,15px);min-height:44px}
 }
-:root[data-tone=ink] vetka-segments.ui-segmented {border-color:var(--border-subtle)}
+:root[data-tone=ink] .ui-segmented {border-color:var(--border-panel)}
+vetka-segments.ui-segmented button[aria-pressed=true]:focus-visible {outline-color:var(--ink);outline-offset:-5px}
 .ui-row {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .ui-list-preview {display:flex;align-items:center;gap:8px;min-width:0}
 .ui-list-preview code {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -187,6 +187,7 @@ async function refresh(force=false) {
     placeTools();
     connection(msg("В сети"),'ok');
     $('environment').textContent=next.stand?msg("Локальный стенд"):'Admin API';
+    $('environment').title=next.stand?msg("Тестовый шлюз работает локально. Ответы моделей имитируются."):'';
     $('updated').textContent=msg("Обновлено в")+" "+time(Date.now());
     $('revision').innerHTML=icon('settings')+msg("Конфигурация")+"<small>r"+Number(next.config.revision)+' · '+esc(next.config.digest.slice(0,8))+'</small>';
     document.querySelector('.config').hidden=$('workspace').hidden=false;
@@ -319,7 +320,8 @@ function table(section,limit) {
     return '<tr data-section="'+section+'" data-index="'+i+'">'+row+
       '<td><div class="rowActions">'+scan+"<button class=\"more\" aria-controls=\"panel\" aria-label=\""+msg("Подробнее ·")+" "+esc(item.id)+'">'+icon('next')+'</button></div></td></tr>';
   }).join('');
-  return '<div class="sheet registryTable"><table class="'+section+'"><thead><tr>'+header+'<th aria-label="'+msg("Подробности")+'"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
+  const caption=section==='keys'&&snapshot.more_keys?'<caption>'+msg("Последние 100 активных ключей")+'</caption>':'';
+  return '<div class="sheet registryTable"><table class="'+section+'">'+caption+'<thead><tr>'+header+'<th aria-label="'+msg("Подробности")+'"></th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 
 function options(items,selected) {
@@ -342,16 +344,6 @@ function render() {
   $('statsLink').hidden=!!snapshot.stand;
   if(snapshot.stand&&page==='analytics')page='overview';
   configureActions();
-  const sub={
-    overview:snapshot.stand?msg("Тестовый шлюз работает локально. Ответы моделей имитируются."):msg("Состояние узлов и активной конфигурации"),
-    models:msg("Опубликованные модели и их псевдонимы"),
-    keys:snapshot.more_keys?msg("Последние 100 активных ключей"):msg("Активные ключи данных и их ограничения"),
-    nodes:msg("Состояние приложений и текущая нагрузка"),
-    analytics:msg("Запросы через ZATO за выбранный период"),
-    requests:snapshot.stand?msg("Последние 50 завершённых вызовов."):
-      msg("До 50 запросов за сутки ·")+" "+(!snapshot.logging?.available?msg("хранилище недоступно"):
-        (snapshot.logging.local?msg("память и диск"):msg("в памяти"))+(snapshot.logging.otel?" "+msg("· отправка в OpenTelemetry"):''))
-  };
   document.querySelectorAll('nav a').forEach(el=>{
     el.classList.toggle('nav-active',el.hash==='#'+page);
     if(el.hash==='#'+page){
@@ -360,7 +352,7 @@ function render() {
     }
     else el.removeAttribute('aria-current');
   });
-  $('pageTitle').textContent=titles[page]; $('subtitle').textContent=sub[page];
+  $('pageTitle').textContent=titles[page];
   document.title='ZATO · '+titles[page];
   if(page==='analytics') return renderAnalytics();
   const focused=focusedRowAction();
@@ -384,32 +376,55 @@ function render() {
   restoreRowAction(focused);
 }
 
+// Reveal explicit changes of context, never a polling or filtering update.
+function revealContent(element) {
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  element.animate([{opacity:.35,transform:'translateY(4px)'},{opacity:1,transform:'none'}],
+    {duration:140,easing:'cubic-bezier(.2,0,0,1)'});
+}
+let panelVersion=0;
 function show(title,html,glyph='list',inspect=false) {
   const panel=$('panel');
   $('toast').hidden=true;
-  const opening=panel.hidden;
+  panelVersion++;
+  const opening=panel.hidden||panel.inert;
+  const previous=document.activeElement;
+  panel.classList.toggle('inspect',inspect);
   if(opening){
     if(!history.state?.zatoPanel)history.pushState({zatoPanel:true},'');
+    panel.inert=false;
     panel.hidden=false;
   }else panel.dispatchEvent(new Event('close'));
-  if(opening||$('workspace').contains(document.activeElement)){
+  if(opening||$('workspace').contains(previous)){
     opener?.removeAttribute('aria-expanded');
-    opener=document.activeElement;
+    opener=previous;
     returnY=scrollY;
     if(opener.matches('.more'))opener.setAttribute('aria-expanded','true');
   }
-  panel.classList.toggle('inspect',inspect);
-  $('dismiss').querySelector('span').textContent=inspect?msg('Закрыть'):titles[page];
+  const dismiss=$('dismiss');
+  dismiss.classList.toggle('square',inspect);
+  dismiss.innerHTML=icon(inspect?'close':'arrow');
+  if(inspect){
+    dismiss.title=msg("Закрыть");
+    dismiss.setAttribute('aria-label',dismiss.title);
+    panel.querySelector('.dialogHead').append(dismiss);
+  }else{
+    dismiss.removeAttribute('title');
+    dismiss.removeAttribute('aria-label');
+    dismiss.append(titles[page]);
+    panel.prepend(dismiss);
+  }
   planSequence++;
   $('formIcon').innerHTML=icon(glyph);
   $('panelTitle').textContent=title;
   $('detail').innerHTML=html;
   $('detail').querySelectorAll('input:not([type=checkbox],[type=file]),textarea,select').forEach(el=>el.classList.add('ui-control'));
   $('detail').querySelectorAll('.primary,.secondary,.danger').forEach(el=>el.classList.add('ui-button'));
-  panel.scrollTop=0;
+  $('detail').scrollTop=$('panelTitle').scrollTop=0;
   if(!$('workspace').getClientRects().length)window.scrollTo(0,0);
   const first=$('detail').querySelector('[autofocus]');
   (first||$('panelTitle')).focus({preventScroll:true});
+  if(!opening)revealContent($('detail'));
 }
 function detailRows(fields){
   return fields.map(([name,value])=>{
@@ -475,6 +490,7 @@ function navigate() {
   closePanel(false);
   render();
   window.scrollTo(0,0);
+  if(snapshot)revealContent($('workspace'));
 }
 $('refreshModels').onclick=scanAll;
 $('view').onclick=e=>{
@@ -522,21 +538,33 @@ $('theme').onclick=()=>{
   void root.offsetWidth;
   requestAnimationFrame(()=>root.classList.remove('swapping'));
 };
-function closePanel(restore=true){
+async function closePanel(restore=true){
   const panel=$('panel');
-  if(panel.hidden)return;
+  if(panel.hidden||(restore&&panel.inert))return;
+  const version=++panelVersion;
   planSequence++;
   const split=$('workspace').getClientRects().length>0;
-  panel.hidden=true;
   panel.dispatchEvent(new Event('close'));
+  opener?.removeAttribute('aria-expanded');
+  // Never retain an issued key for the exit, or delay logout/navigation.
+  if(restore&&!$('secret')){
+    panel.inert=true;
+    const exit=panel.getAnimations();
+    if(exit.length)await Promise.allSettled(exit.map(a=>a.finished));
+    if(version!==panelVersion)return;
+  }
+  if(restore&&history.state?.zatoPanel)history.back();
+  panel.hidden=true;
+  panel.inert=false;
   $('detail').replaceChildren();
   $('panelTitle').textContent='';
-  opener?.removeAttribute('aria-expanded');
   if(restore){
     if(opener?.isConnected)opener.focus({preventScroll:true});
     else restoreRowAction(opener?.getAttribute('aria-label'));
-    if(!split)window.scrollTo(0,returnY);
-    if(history.state?.zatoPanel)history.back();
+    if(!split){
+      window.scrollTo(0,returnY);
+      revealContent($('workspace'));
+    }
   }
   opener=undefined;
 }

@@ -84,6 +84,9 @@ function configureActions() {
   $('clients').hidden=!!snapshot.stand||page!=='keys';
   $('clients').onclick=()=>directory();
   $('logging').hidden=!!snapshot.stand||!['analytics','requests'].includes(page);
+  const log=snapshot.logging;
+  $('logging').title=msg("До 50 запросов за сутки ·")+" "+(!log?.available?msg("хранилище недоступно"):
+    (log.local?msg("память и диск"):msg("в памяти"))+(log.otel?" "+msg("· отправка в OpenTelemetry"):''));
   $('logging').onclick=loggingForm;
   $('refreshModels').hidden=!!snapshot.stand||page!=='nodes'||!snapshot.nodes.some(n=>n.discovery);
   button.hidden=!!snapshot.stand;

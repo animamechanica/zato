@@ -48,10 +48,85 @@ function fixture(data){
       policy:{...policy,models:ids.slice(2),providers:['home','studio','scoring']}}];
   data.nodes=nodeNames.map((id,i)=>({...data.nodes[0],id,provider:['studio','home','scoring','studio','sample-cloud','mini-pc'][i],
     capacity_group:id,state:i===1?'closed':'ready',external:i===4,discovery:{changes:i===2?10:0}}));
-  data.models=ids.map((id,i)=>({...data.models[0],id,aliases:aliases[i],revision:'r'.repeat(64)}));
+  data.models=ids.map((id,i)=>({...data.models[0],id,aliases:aliases[i],revision:'r'.repeat(64),
+    offers:data.models[0].offers.map(offer=>({...offer,node:'speech'}))}));
   data.requests=ids.map((model,i)=>({model,id:'request-'+i,at:1750000000000,node:nodeNames[i%nodeNames.length],
-    code:200,ms:12345,gateway_ms:6.816,outcome:'ok',usage:{complete:true,prompt_tokens:12345}}));
+    code:i?200:502,ms:12345,gateway_ms:6.816,outcome:i?'ok':'upstream',usage:{complete:true,prompt_tokens:12345}}));
   return data;
+}
+
+async function checkInspector(page,check){
+  await page.setViewportSize({width:1340,height:700});
+  await page.click('nav a[href="#nodes"]');
+  await page.waitForSelector('.scanAll');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const first=page.locator('.nodes .more').first();
+  const motions=await first.evaluate(button=>{
+    button.click();
+    const animations=document.querySelector('#panel').getAnimations();
+    for(const animation of animations)animation.playbackRate=.1;
+    return animations.map(a=>a.transitionProperty).sort();
+  });
+  assert.deepEqual(motions,['opacity','transform']);
+  await page.evaluate(()=>Promise.all(document.querySelector('#panel').getAnimations().map(a=>a.finished)));
+  await check('ru-1340-inspect');
+  await page.click('#theme');
+  const detail=page.locator('#detail');
+  const title=page.locator('#panelTitle');
+  const before=await title.boundingBox();
+  const scrolled=await detail.evaluate(el=>{
+    el.scrollTop=el.scrollHeight;
+    return el.scrollTop;
+  });
+  assert(scrolled>0);
+  assert.deepEqual(await title.boundingBox(),before);
+  const header=await page.locator('#panel .dialogHead').boundingBox();
+  const content=await detail.boundingBox();
+  assert(content.y>=header.y+header.height-1 && content.y+content.height<700);
+  assert(await page.locator('#dismiss').evaluate(el=>el.closest('.dialogHead')!==null));
+  await check('ink-1340-scrolled');
+  await page.locator('.nodes .more').nth(1).click();
+  assert.equal(await detail.evaluate(el=>el.scrollTop),0);
+  assert.equal(await title.innerText(),'workstation');
+  // Interrupt a close in the same frame. The old exit must not wipe the new selection.
+  const exit=await first.evaluate(button=>{
+    const panel=document.querySelector('#panel');
+    document.querySelector('#dismiss').click();
+    const moving=panel.inert&&panel.getAnimations().length>0;
+    button.click();
+    return moving;
+  });
+  assert(exit);
+  await page.waitForSelector('#panel:not([inert]) #panelTitle');
+  assert.equal(await title.innerText(),'speech');
+  await page.keyboard.press('Escape');
+  await page.locator('#panel').waitFor({state:'hidden'});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await first.click();
+  assert.equal(await page.locator('#panel').evaluate(el=>el.getAnimations().length),0);
+  for(const [width,height] of [[1024,680],[390,844],[690,390]]){
+    await page.setViewportSize({width,height});
+    await detail.evaluate(el=>{el.scrollTop=el.scrollHeight});
+    const top=await page.locator('#dismiss').boundingBox();
+    const bottom=await detail.boundingBox();
+    const menu=await page.locator('.app-sidebar').boundingBox();
+    assert(top.y>=(width<1024?menu.y+menu.height:0) && bottom.y+bottom.height<=height);
+    assert(bottom.height>80);
+    await check('ink-'+width+'-scrolled');
+  }
+  await page.click('#dismiss');
+  await page.locator('#panel').waitFor({state:'hidden'});
+  await page.setViewportSize({width:1340,height:700});
+  for(const section of ['overview','models','nodes','keys','requests','analytics']){
+    await page.click('nav a[href="#'+section+'"]');
+    await page.waitForSelector('nav a[aria-current][href="#'+section+'"]');
+    if(section==='analytics')await page.waitForSelector('#report:not([aria-busy]) .drill');
+    await check('ink-1340-'+section);
+    await page.setViewportSize({width:390,height:844});
+    await check('ink-390-'+section);
+    await page.setViewportSize({width:1340,height:700});
+  }
+  await page.click('#theme');
 }
 
 (async()=>{
@@ -82,6 +157,28 @@ function fixture(data){
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         await document.fonts.ready;
         const issues=[];
+        if(document.documentElement.dataset.tone==='ink'){
+          const color=(el,property='backgroundColor')=>getComputedStyle(el)[property];
+          const sidebar=document.querySelector('.app-sidebar');
+          const border=innerWidth<1024?'borderBottomColor':'borderRightColor';
+          if([color(sidebar),color(document.body)].includes(color(sidebar,border)))issues.push('invisible separator');
+          const lightness=rgb=>rgb.match(/\d+/g).slice(0,3).reduce((sum,n,i)=>{
+            const c=Number(n)/255;
+            return sum+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+          },.05);
+          for(const el of document.querySelectorAll('.ui-badge,.metric-label,.nav-active,.more[aria-expanded=true]')){
+            if(!el.clientWidth)continue;
+            const ratio=lightness(color(el,'color'))/lightness(color(el));
+            if(Math.max(ratio,1/ratio)<4.5)issues.push('low contrast '+el.className);
+          }
+          for(const el of document.querySelectorAll('.panelBody,.sheet,.stat,.registry,.ui-badge.bad')){
+            if(!el.clientWidth||!el.offsetHeight)continue;
+            const edge=color(el,'borderTopColor');
+            if(parseFloat(getComputedStyle(el).borderTopWidth)&&
+               [color(el),color(document.body)].includes(edge))issues.push('invisible edge '+el.className);
+            if(color(el)===color(document.body))issues.push('lost surface '+el.className);
+          }
+        }
         if(document.documentElement.lang!=='ru'){
           for(const el of document.querySelectorAll('#workspace,.kit,#panel:not([hidden]),#login:not([hidden])')){
             if(!el.getClientRects().length||el.closest('[hidden]'))continue;
@@ -96,7 +193,7 @@ function fixture(data){
           const peak=select.nextElementSibling.getBoundingClientRect();
           if(box.right>peak.left&&box.bottom>peak.top)issues.push('chart value covered');
         }
-        const selector='html,.sheet,.stat,#panel:not([hidden]),th,td,.commands,.nodes td strong';
+        const selector='html,.sheet,.stat,#panel:not([hidden]),#detail,th,td,.commands,.nodes td strong';
         for(const el of document.querySelectorAll(selector)){
           if(!el.clientWidth)continue;
           if(el.scrollWidth>el.clientWidth+1)issues.push(el.tagName+' '+el.className+' overflow '+(el.scrollWidth-el.clientWidth));
@@ -110,7 +207,7 @@ function fixture(data){
       });
       if(issues.length)failures.push(name+' '+issues.join(', '));
       if(process.env.ZATO_SHOTS==='-'&&
-          (/ru-(1234|390|320|1024|717|450|600)-/.test(name)||/-(390|1234)-(nodes|kit|login)$/.test(name))){
+          (/^(ink-|ru-(1340|1234|390|320|1024|717|450|600)-)/.test(name)||/-(390|1234)-(nodes|kit|login)$/.test(name))){
         console.log('PNG',name,(await page.screenshot({animations:'disabled'})).toString('base64'));
       }
     };
@@ -137,6 +234,7 @@ function fixture(data){
     assert.equal(await page.inputValue('#language'),'ru');
     await page.press('#token','Enter');
     await page.waitForSelector('#workspace');
+    await checkInspector(page,check);
     for(const lang of langs){
       const initial=lang==='ru'||lang==='en';
       if(lang!=='ru'){
@@ -149,6 +247,7 @@ function fixture(data){
       for(const section of ['keys','overview','nodes','models','requests','analytics']){
         await page.click('nav a[href="#'+section+'"]');
         await page.waitForSelector('nav a[aria-current][href="#'+section+'"]');
+        assert.equal(await page.locator('.app-header p').count(),0);
         if(section==='analytics'){
           await page.click('[data-group=model]');
           await page.waitForSelector('#report:not([aria-busy]) .drill');

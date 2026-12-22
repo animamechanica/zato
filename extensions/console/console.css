@@ -35,6 +35,7 @@ button[aria-busy=true]:before {content:"";width:13px;height:13px;border-radius:5
   .primary:not(:disabled):hover {background:var(--accent-strong)}
   .secondary:not(:disabled):hover {background:var(--surface-3)}
   .danger:not(:disabled):hover {background:var(--danger);color:var(--paper)}
+  :root[data-tone=ink] .danger:not(:disabled):hover {color:var(--ink)}
   .stat:hover {border-color:var(--border-strong)}
   .sectionHead a:hover {background:var(--surface-2)}
   .pickList label:hover {border-color:var(--border-strong)}
@@ -49,6 +50,9 @@ button[aria-busy=true]:before {content:"";width:13px;height:13px;border-radius:5
 /* Shell */
 .shell-grid {display:grid;min-height:100svh}
 .app-sidebar {padding:16px;border-right:2px solid var(--ink)}
+:root[data-tone=ink] .app-sidebar {border-color:var(--border-panel)}
+:root[data-tone=ink] .connection-card {background:var(--surface-2);border-color:var(--border-panel)}
+:root[data-tone=ink] .kit-hero {box-shadow:inset 0 0 0 2px var(--border-panel)}
 .sidebar-brand {display:flex;align-items:center;padding:14px 12px}
 .brand {display:flex;align-items:center;justify-content:start;gap:12px}
 .brand-mark {width:40px;height:40px;display:grid;place-items:center;border-radius:var(--radius-sm);flex:none}
@@ -61,6 +65,8 @@ button[aria-busy=true]:before {content:"";width:13px;height:13px;border-radius:5
 .sidebar-groups :is(a,button) {color:var(--muted-foreground);border:2px solid transparent;
   min-height:46px;padding:10px 12px;gap:12px;border-radius:var(--radius-sm);justify-content:start;font:600 15px/1.4 var(--font-sans)}
 .sidebar-groups svg {width:17px;height:17px}
+/* Foreground and yellow selection must switch together, including SVG strokes. */
+.sidebar-groups a,.more {transition:scale var(--duration-press) var(--ease-out)}
 #revision {flex-wrap:wrap;row-gap:2px}
 #revision small {flex-basis:100%;text-align:left;padding-left:29px;font:12px/1.4 var(--font-mono)}
 .connection-card {display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;
@@ -78,8 +84,8 @@ main {min-width:0;position:relative;padding:22px 24px 44px}
 #theme.square svg {position:absolute}
 :root[data-tone=ink] .moon,:root:not([data-tone=ink]) .sun {display:none}
 .app-header {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:20px}
-.app-header>div:first-child {min-width:0;flex:1 1 270px}
-#subtitle {margin-top:6px;max-width:62ch}
+#pageTitle {min-width:0;overflow-wrap:anywhere}
+.keys caption {caption-side:bottom;padding:12px var(--gutter) 0;color:var(--muted-foreground);font-size:14px}
 .commands,.row,.sectionHead,.actions,.detailAction,.footer {display:flex;gap:10px;align-items:center}
 .commands,.detailAction {flex-wrap:wrap;min-width:0}
 .sectionHead,.detailAction {justify-content:space-between}
@@ -93,6 +99,7 @@ main {min-width:0;position:relative;padding:22px 24px 44px}
 .metric-label {display:inline-flex;align-items:center;max-width:100%;gap:8px;padding:3px 10px;
   border-radius:var(--radius-pill);background:var(--ink);color:var(--paper);font:800 14px/20px var(--font-display)}
 .metric-label:before,.diamond,#host:before {content:"";width:10px;height:10px;transform:rotate(45deg);background:var(--accent);flex:none}
+:root[data-tone=ink] .metric-label {background:var(--surface-3)}
 .stat strong {display:block;margin-top:7px;font:850 36px/1.1 var(--font-display);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 .stat small {margin-left:4px;font-size:20px;font-weight:650;letter-spacing:0;color:var(--muted-foreground)}
 .registry,.sheet,.kit-card {background:var(--surface-1);border:2px solid var(--border-panel);border-radius:var(--radius-md);
@@ -373,7 +380,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   .privacy {font-size:12px}
   .app-header {align-items:stretch;gap:12px;padding-bottom:16px;margin-bottom:16px}
   .app-header h1 {font-size:29px}
-  .app-header>div:first-child {flex-basis:100%}
+  #pageTitle {flex-basis:100%}
   .commands {gap:8px}
   .commands button {flex:1 1 auto;padding-inline:8px;font-size:14px;min-height:44px;white-space:nowrap}
   .commands button svg {width:16px;height:16px}
@@ -582,7 +589,7 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 .insights p {overflow-wrap:anywhere}
 .insights .warn {color:var(--danger);font-weight:750}
 .insights dl>div {grid-template-columns:1fr 1.2fr}
-.plot g:focus .zone {stroke:var(--ink);stroke-width:1}
+.plot g:focus .zone {stroke:var(--focus-ring);stroke-width:1}
 .plot g {touch-action:pan-y}
 .modelTools {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .modelTools output {font:650 13px var(--font-mono);white-space:nowrap}
@@ -596,7 +603,7 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 #moreFilters>div {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:8px}
 .workCounts {display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:14px;font-size:14px}
 .workCounts span {white-space:nowrap}
-.plot .marker {fill:var(--foreground);stroke:var(--surface);stroke-width:1}
+.plot .marker {fill:var(--foreground);stroke:var(--surface-1);stroke-width:1}
 .configurationKey::before {content:'●';margin-right:6px;color:var(--foreground)}
 #report .split vetka-segments {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:20px}
 #report .split vetka-segments button {padding-inline:6px;font-size:14px}
@@ -629,26 +636,69 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 /* Keep the list interactive beside details. Editing uses the whole workspace. */
 .wrap:has(>#panel:not([hidden])) >#workspace {display:none}
 #panel {width:min(100%,680px);margin-inline:auto;min-width:0}
-.panelBody {border:2px solid var(--ink);border-radius:var(--radius-lg);
+.panelBody {border:2px solid var(--border-panel);border-radius:var(--radius-lg);
   background:var(--surface-1);overflow:clip}
 #panel .dialogHead {position:static}
 #panelTitle:focus {outline:0}
-#dismiss {min-height:44px;margin-bottom:8px;gap:8px;color:var(--muted-foreground)}
-#dismiss svg {transform:rotate(180deg)}
-#dismiss:hover {color:var(--foreground);text-decoration:underline}
+#panel>#dismiss {min-height:44px;margin-bottom:8px;color:var(--muted-foreground)}
+#panel>#dismiss svg {transform:rotate(180deg)}
+#panel>#dismiss:hover {color:var(--foreground);text-decoration:underline}
+#panel.inspect .dialogHead {padding:10px 12px 10px clamp(16px,1.6vw,22px)}
+#panel.inspect #dismiss {width:44px;height:44px}
+#panel.inspect #panelTitle {max-height:30dvh;overflow:auto}
 tr:has(.more[aria-expanded=true]) {background:var(--accent-muted)}
 .more[aria-expanded=true] {background:var(--accent);color:var(--ink)}
 #detail :focus {scroll-margin-block:110px}
+#panel.inspect .panelBody {display:grid;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);max-height:calc(100dvh - 44px)}
+#panel.inspect #detail {min-height:0;overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scroll-padding-block:16px;
+  mask-image:linear-gradient(transparent,black 12px,black calc(100% - 12px),transparent)}
+/* On narrow screens the navigation takes the first row. Keep the whole
+   inspector inside the remaining space, even with larger browser fonts. */
+@media(max-width:1279px){
+  .shell-grid:has(#panel.inspect:not([hidden])) {height:100dvh;grid-template-rows:minmax(0,1fr)}
+  main:has(#panel.inspect:not([hidden])) {min-height:0;padding-bottom:16px}
+  .wrap:has(>#panel.inspect:not([hidden])) {display:flex;flex-direction:column;height:100%}
+  #panel.inspect {flex:1;min-height:0}
+  #panel.inspect .panelBody {max-height:100%}
+}
+@media(max-width:1023px){
+  .shell-grid:has(#panel.inspect:not([hidden])) {grid-template-rows:auto minmax(0,1fr)}
+}
 @media(min-width:1280px){
   .wrap:has(>#panel.inspect:not([hidden])) {
     display:grid;grid-template-columns:minmax(0,1fr) clamp(350px,30vw,440px);
     align-items:start;gap:18px}
   .wrap:has(>#panel.inspect:not([hidden])) >#workspace {display:block;min-width:0}
   .wrap:has(>#panel.inspect:not([hidden])) .stats {grid-template-columns:repeat(2,minmax(0,1fr))}
-  #panel.inspect {position:sticky;top:14px;max-height:calc(100dvh - 28px);overflow:auto;
-    padding:0 4px 4px;scroll-padding-top:56px}
-  #panel.inspect #dismiss {position:sticky;top:0;z-index:2;width:100%;justify-content:start;
-    background:var(--background)}
+  .wrap:has(>#panel.inspect:not([hidden])) >#error {grid-column:1/-1}
+  #panel.inspect {position:sticky;top:22px}
+}
+
+@media(prefers-reduced-motion:no-preference){
+  #panel {transition:opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out)}
+  #panel[inert] {opacity:0;transform:translateY(4px);transition-duration:var(--duration-press)}
+  #toast {transition:opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+    transition-behavior:allow-discrete;transition-property:opacity,transform,display}
+  #toast[hidden] {opacity:0;transform:translateY(4px)}
+  details::details-content {transition:opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out)}
+  details:not([open])::details-content {opacity:0;transform:translateY(-3px);
+    transition:opacity var(--duration-press) var(--ease-out),
+      transform var(--duration-press) var(--ease-out),content-visibility var(--duration-press) allow-discrete}
+  @starting-style {
+    #panel,#toast {opacity:0;transform:translateY(8px)}
+    :is(.feedback,#error,#appResult,#response,#plan):not([hidden]) {opacity:0;transform:translateY(4px)}
+  }
+  :is(.feedback,#error,#appResult,#response,#plan) {
+    transition:opacity var(--duration-fast) var(--ease-out),transform var(--duration-fast) var(--ease-out)}
+  @media(min-width:1280px){
+    #panel.inspect[inert] {transform:translateX(8px)}
+    @starting-style {#panel.inspect {opacity:0;transform:translateX(16px)}}
+  }
 }
 .plot [data-quality=loss] .bar,.plot [data-quality=gap] .bar {stroke-dasharray:3 2}
 .plot [data-quality=current] .bar {fill:var(--accent-muted)}
