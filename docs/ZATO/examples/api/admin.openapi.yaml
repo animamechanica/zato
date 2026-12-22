@@ -984,6 +984,13 @@ components:
             the current partial minute, hour or day.
         group:
           $ref: '#/components/schemas/AnalyticsDimension'
+        include_other_groups:
+          type: boolean
+          default: false
+          description: |
+            Ignore the filter on the grouping dimension for groups and
+            group_count only. Keep all other filters, including the time
+            window. Totals and charts still use the full filter set.
         filters:
           type: object
           default: {}
@@ -1197,8 +1204,9 @@ components:
           type: array
           maxItems: 200
           description: |
-            Highest request counts first after filtering. An empty label
-            represents a missing grouping value.
+            Highest request counts first after filtering. With
+            include_other_groups the rows can exceed the filtered total.
+            An empty label represents a missing grouping value.
           items:
             type: object
             additionalProperties: false

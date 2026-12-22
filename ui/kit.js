@@ -41,6 +41,11 @@ reason.oninput=()=>{
   $('required').hidden=valid;
 };
 const updateModels=modelSelection($('sampleModels'));
+function showFilters(){
+  $('sampleFilters').innerHTML=filterChip('app',msg("Приложение"),'demo-agent')+filterChip('node',msg("Узел"),'alpha');
+}
+showFilters();
+$('sampleFilters').onclick=e=>e.target.closest('[data-remove-filter]')?.remove();
 $('resetKit').onclick=()=>{
   document.querySelectorAll('input,textarea,select:not(#language)').forEach(field=>{
     if(field.type==='checkbox')field.checked=field.defaultChecked;
@@ -50,6 +55,7 @@ $('resetKit').onclick=()=>{
   for(const group of document.querySelectorAll('vetka-segments'))group.querySelector('button').click();
   weekdays.onchange();
   updateModels();
+  showFilters();
   filterSamples();
   reason.oninput();
   $('client').oninput();

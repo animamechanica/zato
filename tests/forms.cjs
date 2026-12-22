@@ -94,6 +94,11 @@ async function run(page) {
   await page.locator('#kitGroup').evaluate(el=>el.scrollIntoView({block:'center'}));
   await page.click('#kitGroup [value=node]');
   assert.match(await page.innerText('#kitGroupValue'),/alpha/);
+  await page.click('#sampleFilters [data-remove-filter=app]');
+  assert.equal(await page.locator('#sampleFilters .ui-filter-chip').count(),1);
+  await click('resetKit');
+  assert.equal(await page.locator('#sampleFilters .ui-filter-chip').count(),2);
+  await page.locator('#kitGroup').evaluate(el=>el.scrollIntoView({block:'center'}));
   await shot('kit-mobile');
   await page.locator('#samplePreview').press('Enter');
   await shown('#sampleList');
@@ -753,9 +758,14 @@ async function run(page) {
   await page.waitForFunction(()=>document.getElementById('by-app').value==='zato-console');
   await shown('#report:not([aria-busy])');
   assert.equal(await page.innerText('#requestCount'),'1');
+  assert.equal(await page.getAttribute('.drill','aria-pressed'),'true');
+  assert.equal(await page.innerText('[data-remove-filter=app]'),'Приложение · zato-console');
+  assert(!await page.locator('.comparisonFilters').evaluate(el=>el.textContent.includes('zk_')));
   await shot('analytics-app');
-  await page.selectOption('#by-app','');
+  await page.click('[data-remove-filter=app]');
   await shown('#report:not([aria-busy])');
+  assert.equal(await page.inputValue('#by-app'),'');
+  assert.equal(await page.innerText('#by-key_id option:checked'),'browser-client');
   await page.click('[data-group=key_id]');
   await shown('#report:not([aria-busy])');
   await page.selectOption('#period','1');
@@ -804,6 +814,8 @@ async function run(page) {
   await click('action');
   await shown('#report:not([aria-busy])');
   assert.equal(await page.inputValue('#by-key_id'),'');
+  assert.equal(await page.inputValue('#period'),'1');
+  assert.equal(await page.getAttribute('[data-group=model]','aria-pressed'),'true');
   await shot('analytics');
   await shown('.telemetry');
   assert.match(await page.innerText('.telemetry'),/1 \/ 3/);

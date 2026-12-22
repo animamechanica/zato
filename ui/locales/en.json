@@ -1046,5 +1046,7 @@
   "ZATO за запрос": "ZATO per request",
   "ZATO на 1000 событий": "ZATO per 1,000 events",
   "Замеров на пике": "Samples at peak",
-  "Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.": "Total ZATO time includes processing up to the first token. Time per 1,000 SSE events covers stream forwarding only."
+  "Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.": "Total ZATO time includes processing up to the first token. Time per 1,000 SSE events covers stream forwarding only.",
+  "Снять фильтр": "Remove filter",
+  "К графикам": "View charts"
 }

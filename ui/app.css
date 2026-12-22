@@ -254,6 +254,12 @@ pre {
 .ui-button > svg { width:var(--button-icon,20px); height:var(--button-icon,20px); flex-shrink:0; stroke-width:2; }
 .ui-badge { --badge-fill:var(--ink); --badge-text:var(--accent); display:inline-flex; align-items:center; justify-content:center; align-self:center; gap:5px; width:max-content; max-width:100%; min-height:26px; padding:2px 8px; border:2px solid var(--ink); background:var(--badge-fill); color:var(--badge-text); font:800 13px/18px var(--font-display); text-transform:capitalize; white-space:nowrap; }
 .ui-badge > svg { width:14px; height:14px; flex-shrink:0; stroke-width:2.5; }
+.ui-filter-chip { display:inline-flex; align-items:center; max-width:100%; min-width:0; gap:6px; padding:4px 9px;
+  min-height:32px; border:1px solid var(--border-subtle); border-radius:var(--radius-sm);
+  font:750 14px/20px var(--font-display); color:var(--foreground); background:var(--surface-2); text-align:left; }
+.ui-filter-chip span { min-width:0; overflow-wrap:anywhere; }
+.ui-filter-chip svg { flex:none; width:15px; height:15px; stroke-width:2.4; }
+.ui-filter-chip:hover { background:var(--surface-3); border-color:var(--border-strong); }
 .badge-pill { border-radius:var(--radius-pill); }
 .badge-tag,.badge-pin { border-radius:var(--radius-xs); }
 .badge-neutral { --badge-fill:var(--surface-2); --badge-text:var(--foreground); border-color:var(--border-subtle); }

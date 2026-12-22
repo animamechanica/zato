@@ -29,6 +29,8 @@ struct Query {
     group: String,
     #[serde(default)]
     filters: BTreeMap<String, String>,
+    #[serde(default)]
+    include_other_groups: bool,
 }
 
 pub async fn report(State(s): State<Shared>, req: Request) -> Result<Json<Value>, Fault> {
@@ -154,10 +156,15 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         .position(|k| *k == q.group)
         .ok_or(rusqlite::Error::InvalidQuery)?;
     history.visit(compare_start, end, |at, labels, summary| {
-        let mut matches = true;
+        let mut matches_group = true;
+        let mut matches_others = true;
         for (field, label) in DIMENSIONS.into_iter().zip(&labels) {
             if q.filters.get(field).is_some_and(|filter| filter != label) {
-                matches = false
+                if field == q.group {
+                    matches_group = false;
+                } else {
+                    matches_others = false;
+                }
             }
             if at < start || label.is_empty() {
                 continue;
@@ -169,7 +176,18 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
                 truncated = true;
             }
         }
-        if !matches {
+        // Keep alternatives visible in the comparison table only. Charts,
+        // totals and comparison periods still require every filter.
+        if !matches_others {
+            return;
+        }
+        if at >= start && (matches_group || q.include_other_groups) {
+            groups
+                .entry(labels[group].clone())
+                .or_default()
+                .merge(&summary.totals);
+        }
+        if !matches_group {
             return;
         }
         if at < compare_end - span {
@@ -197,10 +215,6 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         }
         let bucket = ((at - start) / step) as usize;
         buckets[bucket].merge(&summary);
-        groups
-            .entry(labels[group].clone())
-            .or_default()
-            .merge(&summary.totals);
         total.merge(&summary);
     })?;
     let (covered, lost) = history.coverage(start, end, step)?;

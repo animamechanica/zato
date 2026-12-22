@@ -186,6 +186,17 @@ def reports(admin, op, ids, rows):
         **groups["app"], "unknown": 14}
     editor = report(key_id=ids[2], app="my-editor")["total"]
     assert editor["requests"] == 2 and editor["errors"] == 1
+    selected = report("app", key_id=ids[2], app="my-editor")
+    assert selected["group_count"] == 1 and selected["groups"][0]["label"] == "my-editor"
+    compared = call(admin, REPORT, op, dict(hours=1, group="app", include_other_groups=True,
+                                          filters=dict(key_id=ids[2], app="my-editor")))
+    assert compared["groups"] == apps["groups"] and compared["group_count"] == 4
+    for field in ("total", "comparison", "metrics", "heatmap", "performance"):
+        assert compared[field] == selected[field], field
+    # The current bucket's missing_ms advances between the two requests.
+    for actual, expected in zip(compared["series"], selected["series"], strict=True):
+        assert {k: v for k, v in actual.items() if k != "quality"} == {
+            k: v for k, v in expected.items() if k != "quality"}
     alpha = report(tenant="alpha")["total"]
     assert alpha["requests"] == 2 and alpha["hit_rate"] == 0.2 and alpha["ttft_ms"] is None
     beta = report(tenant="beta")["total"]

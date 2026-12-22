@@ -542,6 +542,14 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   #chooseMetric {font-size:13px;padding-right:28px;background-position:right 6px center}
 }
 .split .detailAction {margin-bottom:14px}
+.comparisonFilters {display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-bottom:14px}
+.comparisonFilters:empty {display:none}
+.comparisonFilters :is([data-clear-filters],[data-show-charts]) {font-size:14px;min-height:32px;padding-inline:4px}
+.comparisonFilters :is([data-clear-filters],[data-show-charts]):hover {text-decoration:underline}
+.comparisonFilters [data-show-charts] {margin-left:auto}
+.comparisonFilters [data-show-charts] svg {transform:rotate(-90deg);width:16px;height:16px}
+.plots {scroll-margin-top:16px}
+@media(max-width:1023px){.plots {scroll-margin-top:148px}}
 .compactTime {white-space:normal}
 @container(min-width:681px){.compactTime {display:none}}
 #report table {font-variant-numeric:tabular-nums}
@@ -551,7 +559,10 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #report td:first-child {overflow-wrap:anywhere}
 #report :is(th,td):last-child {width:auto;padding-right:0}
 .drill {text-align:left;overflow-wrap:anywhere;min-height:36px;font-size:14px}
-.drill svg {width:15px;height:15px}
+#report .split tr:has(.drill) {cursor:pointer}
+#report .split tr:has(.drill[aria-pressed=true]) {background:var(--accent-muted)}
+.drill svg {width:15px;height:15px;color:var(--muted-foreground)}
+.drill[aria-pressed=true] svg {color:inherit;stroke-width:3}
 .drill:hover {text-decoration:underline}
 .metricDetails summary {cursor:pointer;font-weight:800;min-height:32px;display:list-item;line-height:32px}
 .metricDetails dl,.metricDetails table,.telemetry .stats,.telemetry .metricDetails {margin-top:12px}
@@ -591,7 +602,6 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #report [data-part]:empty {display:none}
 #report [data-part=nodes] {display:contents}
 #report .split {overflow-anchor:none}
-#report[aria-busy] .drill {pointer-events:none}
 #report [data-part=notes] {display:grid;gap:14px}
 .kit-card {container-type:inline-size}
 .kit-fields vetka-segments {justify-self:start}

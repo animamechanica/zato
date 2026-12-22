@@ -99,12 +99,7 @@ function configureActions() {
   if(page==='analytics'){
     $('test').hidden=true;
     button.innerHTML=icon('reload')+msg("Сбросить фильтры");
-    button.onclick=()=>{
-      resetAnalytics();
-      const tenant=document.querySelector('[data-group="tenant"]');
-      if(tenant?.getAttribute('aria-pressed')==='false')tenant.click();
-      else renderAnalytics();
-    };
+    button.onclick=clearReportFilters;
     return;
   }
   $('test').className='ui-button secondary';

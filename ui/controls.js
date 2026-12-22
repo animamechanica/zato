@@ -3,6 +3,12 @@ const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
 const code = v => '<code>'+esc(v)+'</code>';
 
+function filterChip(field,title,value){
+  const label=esc(title+' · '+value);
+  return '<button type="button" class="ui-filter-chip" data-remove-filter="'+esc(field)+'" aria-label="'+
+    msg("Снять фильтр")+' · '+label+'"><span>'+label+'</span><svg aria-hidden="true"><use href="#close"/></svg></button>';
+}
+
 // A target can be much wider than its alias. Keep both names selectable.
 function aliasChanges(entries) {
   if(!entries.length)return '';

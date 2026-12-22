@@ -8,7 +8,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(6000);
-    let stale=false,scenario=0;
+    let stale=false,scenario=0,compareApps=true;
     await page.route(admin+'/admin/v1/console',async route=>{
       if(!stale)return route.continue();
       const data=await (await route.fetch()).json();
@@ -18,6 +18,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     // Keep service samples live. Supply a deterministic, sparse history with
     // both short and long event labels, including an observed duration of 0.
     await page.route(admin+'/admin/v1/analytics',async route=>{
+      if(compareApps)return route.continue();
       const data=await (await route.fetch()).json();
       const metrics={gateway_ms:[40.32,7],upstream_ms:[5678,7],'service.diarization_ms':[360,2],'gufo.queue_ms':[0,1],
         'gufo.completion_tokens_per_second':[117,2],'service.audio_seconds':[50,2]};
@@ -69,6 +70,58 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     await page.goto(admin+'/#analytics');
     await page.fill('#token',op);
     await page.press('#token','Enter');
+    // Two actual applications share one key. Only the charts and totals
+    // narrow to one app. The table still lets us switch or clear in place.
+    const ready=()=>page.waitForSelector('#report:not([aria-busy])');
+    await ready();
+    await page.selectOption('#period','6');
+    await ready();
+    await page.selectOption('#by-tenant','test');
+    await ready();
+    await page.click('[data-group=app]');
+    await ready();
+    const notes=page.locator('.drill[data-label=notes]');
+    await notes.press('Enter');
+    await ready();
+    assert.equal(await page.innerText('#requestCount'),'2');
+    assert.equal(await page.locator('.drill').count(),2);
+    assert.equal(await notes.getAttribute('aria-pressed'),'true');
+    assert(await notes.evaluate(el=>el===document.activeElement));
+    await shot('app-filter');
+    await page.keyboard.press('Enter');
+    await ready();
+    assert.equal(await page.inputValue('#by-app'),'');
+    assert.equal(await page.innerText('#requestCount'),'3');
+    await page.setViewportSize({width:390,height:840});
+    await notes.tap();
+    await ready();
+    await page.locator('.drill[data-label=editor]').tap();
+    await ready();
+    assert.equal(await page.innerText('#requestCount'),'1');
+    assert.equal(await page.inputValue('#by-app'),'editor');
+    await page.evaluate(()=>refresh());
+    await ready();
+    await page.locator('.split').evaluate(el=>el.scrollIntoView({block:'center'}));
+    await shot('app-filter-390');
+    await page.click('[data-show-charts]');
+    assert(await page.locator('.plots').evaluate(el=>el.getBoundingClientRect().top>=
+      document.querySelector('.app-sidebar').getBoundingClientRect().bottom));
+    await page.click('[data-remove-filter=app]');
+    await ready();
+    assert.equal(await page.inputValue('#by-tenant'),'test');
+    assert.equal(await page.innerText('#requestCount'),'3');
+    await notes.tap();
+    await ready();
+    await page.click('[data-clear-filters]');
+    await ready();
+    assert.equal(await page.inputValue('#period'),'6');
+    assert.equal(await page.inputValue('#by-tenant'),'');
+    assert.equal(await page.inputValue('#by-app'),'');
+    assert.equal(await page.getAttribute('[data-group=app]','aria-pressed'),'true');
+    compareApps=false;
+    await page.setViewportSize({width:1366,height:840});
+    await page.selectOption('#period','24');
+    await ready();
     for(const lang of ['ru','en']){
       if(lang==='en'){
         await Promise.all([page.waitForEvent('load'),page.selectOption('#language',lang)]);
@@ -265,6 +318,6 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.waitForSelector('.telemetry');
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',engine,'RU/EN live and stale telemetry, history, heatmap, model and stage charts, filtering, stable hover, keyboard and touch');
+    console.log('PASS',engine,'app selection and reset, RU/EN live and stale telemetry, history, heatmap, model and stage charts, filtering, stable hover, keyboard and touch');
   }finally{await browser.close()}
 })().catch(err=>{console.error(err.message.slice(0,550),err.stack.split('\n').filter(l=>l.includes('[eval]')).at(-1));process.exit(1)});

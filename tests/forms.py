@@ -135,8 +135,12 @@ def main():
     with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
         if args.telemetry:
+            from core import ROUTE, chat, issue
             from telemetry import stack
             with stack(root) as (data, admin, op, _):
+                key = issue(admin, op, providers=["c"])["secret"]
+                for app in ("notes", "notes", "editor"):
+                    call(data, ROUTE, key, chat(), headers={"X-Zato-App": app})
                 run_browser(args, admin, data, op, None, Path(__file__).with_name("telemetry.cjs"))
             return
         if args.first:

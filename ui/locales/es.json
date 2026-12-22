@@ -1046,5 +1046,7 @@
   "ZATO за запрос": "ZATO por solicitud",
   "ZATO на 1000 событий": "ZATO por 1000 eventos",
   "Замеров на пике": "Muestras en el pico",
-  "Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.": "El tiempo total de ZATO incluye el procesamiento hasta el primer token. El tiempo por 1000 eventos SSE solo mide la retransmisión del flujo."
+  "Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.": "El tiempo total de ZATO incluye el procesamiento hasta el primer token. El tiempo por 1000 eventos SSE solo mide la retransmisión del flujo.",
+  "Снять фильтр": "Quitar filtro",
+  "К графикам": "Ver gráficos"
 }
