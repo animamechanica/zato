@@ -104,6 +104,32 @@ fn migrates_v0_once_and_discards_individual_records() {
 }
 
 #[test]
+fn older_workers_can_read_rollups_with_extra_dimensions() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE requests(at INTEGER, body TEXT);")
+        .unwrap();
+    storage::initialize(&mut db, None).unwrap();
+    let mut labels = crate::rollup::DIMENSIONS.to_vec();
+    labels.push("future");
+    db.execute(
+        "INSERT INTO rollups(width,at,labels,stats) VALUES(?1,0,?2,?3)",
+        params![
+            MINUTE,
+            json!(labels).to_string(),
+            json!(crate::rollup::Summary::default()).to_string()
+        ],
+    )
+    .unwrap();
+    let mut seen = 0;
+    storage::visit(&db, 0, MINUTE, |_, labels, _| {
+        assert_eq!(labels, crate::rollup::DIMENSIONS);
+        seen += 1;
+    })
+    .unwrap();
+    assert_eq!(seen, 1);
+}
+
+#[test]
 fn maintenance_keeps_only_the_last_730_calendar_days() {
     let mut db = Connection::open_in_memory().unwrap();
     db.execute_batch("CREATE TABLE requests(at INTEGER, body TEXT);")

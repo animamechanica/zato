@@ -260,9 +260,11 @@ pub(super) fn visit(
     while let Some(row) = rows.next()? {
         let mut values: Vec<String> =
             serde_json::from_str(&row.get::<_, String>(1)?).map_err(|_| Error::InvalidQuery)?;
-        // v1 summaries have four dimensions. Never project current aliases
-        // or model revisions onto historical requests.
-        if values.len() == 4 {
+        // Dimensions are append-only. A draining or rolled-back worker
+        // projects newer rows onto its known prefix, without rewriting them.
+        if values.len() >= DIMENSIONS.len() {
+            values.truncate(DIMENSIONS.len());
+        } else if values.len() == 4 {
             values.resize_with(DIMENSIONS.len(), String::new);
         }
         let labels: Labels = values.try_into().map_err(|_| Error::InvalidQuery)?;
