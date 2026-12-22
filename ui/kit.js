@@ -116,8 +116,27 @@ function plotHours(count){
 }
 bindChartHints($('sampleChart').closest('.ui-chart'));
 plotHours(12);
+function renderSeriesExample(kind){
+  const [label,values,format]={
+    line:[msg("Время ответа · p95"),[140,280,220,580,450,800,650,900,620,710,370,520],n=>n+' '+msg("мс")],
+    area:[msg("Попадания в кеш"),[.34,.4,.55,.42,.67,.91,.72,.56,null,.66,.85,.82],n=>Math.round(n*100)+'%'],
+    bars:[msg("Запросы"),[14,28,22,58,45,19,32,55,47,38,61,24],String]
+  }[kind];
+  const date=i=>String(8+i).padStart(2,'0')+':00';
+  const markers=values.map((_,i)=>i===3?'#18':i===7?'#19':'');
+  const info=i=>[date(i)+' – '+date(i+1),values[i]===null?msg("Нет замеров"):format(values[i]),markers[i]].filter(Boolean).join(' · ');
+  document.getElementById('seriesTitle').textContent=label;
+  document.getElementById('seriesPeak').textContent=msg("Пик")+' '+format(Math.max(...values));
+  document.getElementById('sampleSeries').innerHTML=seriesChart({label,kind,values,date,info,markers});
+}
+function initSeriesExample(){
+  bindChartHints(document.getElementById('charts'));
+  document.getElementById('seriesMetric').addEventListener('select-option',e=>renderSeriesExample(e.detail));
+  renderSeriesExample('line');
+}
+initSeriesExample();
 $('sampleHistory').innerHTML=historyChart([[.1,.28,10],[.45,.76,12],null,[0,0,9],[.7,1,6],[.26,.34,12]],
-  msg("Загрузка лейнов"),n=>Math.round(n*100)+'%',i=>(9+i)+':00',true);
+  msg("Загрузка лейнов"),n=>Math.round(n*100)+'%',i=>Math.floor(9+i)+(i%1?':30':':00'),true);
 $('sampleHours').innerHTML=hourGrid(Array.from({length:168},(_,i)=>
   i%24<7||i%24>20?0:Math.floor((i%24-6)*(7-Math.floor(i/24))/3)));
 $('sampleRank').innerHTML=metricBars([{title:'Chat A',value:174,note:msg("Замеры")+' · 20'},
@@ -139,6 +158,17 @@ for(const card of document.querySelectorAll('.kit-fields')){
   details.innerHTML="<summary>"+msg("Пример разметки")+"</summary><pre></pre>";
   const copy=card.cloneNode(true);
   copy.querySelectorAll('.indicator').forEach(el=>el.remove());
-  details.querySelector('pre').textContent=copy.innerHTML.trim().replace(/\n    /g,'\n');
+  if(card.id==='charts')copy.querySelector('#sampleSeries').replaceChildren();
+  const source=details.querySelector('pre');
+  source.textContent=copy.innerHTML.trim().replace(/\n    /g,'\n');
+  if(card.id==='charts'){
+    source.textContent=copy.outerHTML+'\n\n'+renderSeriesExample.toString()+
+      '\n'+initSeriesExample.toString()+'\ninitSeriesExample();';
+  }
   card.append(details);
 }
+// A translated page can still be hidden when the browser resolves its fragment.
+const initialSection=location.hash;
+if(initialSection)document.fonts.ready.then(()=>{
+  if(!scrollY&&location.hash===initialSection)$(initialSection.slice(1))?.scrollIntoView();
+});

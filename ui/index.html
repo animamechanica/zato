@@ -60,6 +60,7 @@
       <a href="#fields"><svg><use href="#settings"/></svg>Формы</a>
       <a href="#feedback"><svg><use href="#check"/></svg>Статусы</a>
       <a href="#tables"><svg><use href="#list"/></svg>Данные</a>
+      <a href="#charts"><svg><use href="#pulse"/></svg>Статистика</a>
     </div>
   </nav>
 </aside>
@@ -258,6 +259,22 @@
     <div class="ui-chart-caption">
       <span>Выберите столбец для просмотра числа запросов.</span>
       <output id="samplePoint" class="ui-chart-tip"></output>
+    </div>
+  </section>
+  <section id="charts" class="sheet kit-fields ui-chart">
+    <div class="detailAction">
+      <h3 id="seriesTitle"></h3>
+      <vetka-segments id="seriesMetric" aria-label="Метрика на графике">
+        <button type="button" value="bars" aria-pressed="false">Запросы</button>
+        <button type="button" value="area" aria-pressed="false">Кеш</button>
+        <button type="button" value="line" aria-pressed="true">Задержка</button>
+      </vetka-segments>
+    </div>
+    <div id="sampleSeries"></div>
+    <div class="ui-chart-caption chart-legend">
+      <span class="series-primary" id="seriesPeak"></span>
+      <span>12 часов</span>
+      <p class="ui-chart-tip" role="status"></p>
     </div>
   </section>
   <div class="sheet kit-fields">

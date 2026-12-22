@@ -151,30 +151,99 @@ function bindChartHints(root){
   });
 }
 
-// Draw a separate path per run. A rate describes a whole interval (step
-// area), while an observation sits at its midpoint (line and points).
-function trendPath(ys,step,baseline=null){
-  const area=baseline!==null;
+// Vetka SeriesChart geometry. Keep counts integral, ratios on a fixed scale
+// and fractional timings readable. Node gauges may also be negative.
+function chartScale(values,kind){
+  const high=Math.max(0,...values),low=Math.min(0,...values);
+  if(kind==='area'||(kind==='line'&&high===low))return [0,.25,.5,.75,1];
+  if(kind==='bars'&&high<=4)return Array.from({length:Math.max(high,1)+1},(_,i)=>i);
+  const raw=(high-low)/4;
+  const power=10**Math.floor(Math.log10(raw));
+  const size=[1,2,2.5,5,10].find(n=>n*power>=raw)*power;
+  const step=kind==='bars'?Math.ceil(size):size;
+  const first=Math.floor(low/step),last=Math.ceil(high/step);
+  return Array.from({length:Math.max(1,last-first)+1},(_,i)=>(first+i)*step);
+}
+
+// Split both the stroke and the fill at every missing interval.
+function trendPath(ys,step,baseline,kind,secondary=false){
   let html='',d='',start=0;
   ys.forEach((y,i)=>{
-    if(!Number.isFinite(y))return;
-    if(!d)start=i*step;
-    if(area){
-      d+=(d?'V':'M'+i*step+' ')+y+'H'+(i+1)*step;
+    if(y===null)return;
+    const x=(i+.5)*step;
+    if(!d)start=kind==='area'?i*step:x;
+    if(kind==='area'&&!secondary){
+      d+=(d?'V':'M'+start+' ')+y+'H'+(i+1)*step;
     }else{
-      d+=(d?'L':'M')+(i+.5)*step+' '+y;
+      d+=(d?'L':'M')+x+' '+y;
     }
     if(Number.isFinite(ys[i+1]))return;
-    if(area)html+='<path class="trendFill" d="'+d+'V'+baseline+'H'+start+'Z"/>';
-    html+='<path class="trendLine" d="'+d+'"/>';
+    if(!secondary){
+      const end=kind==='area'?(i+1)*step:x;
+      html+='<path class="trendFill" d="'+d+'L'+end+' '+baseline+'H'+start+'Z"/>';
+    }
+    html+='<path class="trendLine '+(secondary?'series-secondary':'series-primary')+'" d="'+d+'"/>';
     d='';
   });
   return html;
 }
 
 // A round stroke stays round even in a stretched SVG view box.
-function trendPoint(x,y,kind){
-  return '<path class="trendPoint '+kind+'" d="M'+x+' '+y+'h0"/>';
+function trendPoint(x,ys,i,kind){
+  const isolated=ys[i-1]==null&&ys[i+1]==null;
+  return '<path class="trendPoint '+kind+(isolated?' isolated':'')+'" d="M'+x+' '+ys[i]+'h0"/>';
+}
+
+// Round only the two top corners, like the compact .ui-bars example.
+function chartBar(cx,y,w){
+  if(y===100)return '<path class="zero" d="M'+(cx-w*.32)+' 100h'+w*.64+'"/>';
+  const half=w*.39,r=Math.min(half,5,(100-y)/2);
+  return '<path class="bar" d="M'+(cx-half)+' 100V'+(y+r)+'q0 -'+r+' '+r+' -'+r+
+    'H'+(cx+half-r)+'q'+r+' 0 '+r+' '+r+'V100Z"/>';
+}
+
+// The SVG stretches only the data. HTML labels keep the kit typography at
+// any width, including narrow cards and localized dates.
+function seriesChart({label,kind,values,peaks,ratio=kind==='area',date,info,quality=[],markers=[]}){
+  const samples=[...values,...(peaks||[])].filter(Number.isFinite);
+  const ticks=chartScale(samples,ratio?'area':kind);
+  const low=ticks[0],high=ticks.at(-1),w=300/values.length;
+  const y=v=>Number.isFinite(v)?100*(high-v)/(high-low):null;
+  const ys=values.map(y),tops=peaks?.map(y);
+  const numeric=new Intl.NumberFormat(uiLocale,{notation:high-low>=10000?'compact':'standard',maximumSignificantDigits:4});
+  const tick=v=>ratio?Math.round(v*100)+'%':numeric.format(v);
+  const scale=samples.length?ticks.map(v=>'<span>'+esc(tick(v))+'</span>').join(''):'';
+  const grid=samples.length?'<path class="guides" d="'+ticks.map(v=>'M0 '+y(v)+'H300').join('')+'"/>':'';
+  const empty=samples.length?'':'<span class="chart-empty">'+msg('Нет замеров за период')+'</span>';
+  const primary=kind==='bars'?'':trendPath(ys,w,y(0),kind);
+  const secondary=tops?trendPath(tops,w,y(0),'line',true):'';
+  const marks=ys.map((height,i)=>{
+    const text=esc(info(i)),cx=(i+.5)*w;
+    let mark='';
+    if(height!==null){
+      mark=kind==='bars'?chartBar(cx,height,w):trendPoint(cx,ys,i,tops?'mean':'sample');
+      if(tops)mark+=trendPoint(cx,tops,i,'series-secondary');
+    }
+    return '<g data-quality="'+esc(quality[i]||'')+'" tabindex="'+(i===ys.length-1?0:-1)+
+      '" aria-label="'+text+'" data-info="'+text+'"><rect class="zone" x="'+i*w+
+      '" width="'+w+'" height="100"/>'+mark+'</g>';
+  }).join('');
+  // Keep the full event descriptions on each interactive interval. Label
+  // only separated flags so consecutive changes never overwrite each other.
+  let last=-Infinity;
+  const flags=markers.some(Boolean)?'<div class="chart-flags" aria-hidden="true">'+ys.map((_,i)=>{
+    if(!markers[i])return '<span></span>';
+    const show=i-last>=ys.length/4;
+    if(show)last=i;
+    const edge=i+.5<ys.length*.13?'start':i+.5>ys.length*.87?'end':'';
+    return '<span class="chart-marker '+edge+'">'+(show?'<b>'+esc(markers[i])+'</b>':'')+'</span>';
+  }).join('')+'</div>':'';
+  const times=[0,.25,.5,.75,1].map(t=>'<span>'+esc(date(t*ys.length))+'</span>').join('');
+  return '<div class="chart-frame'+(flags?' annotated':'')+'">'+
+    '<div class="chart-scale" aria-hidden="true">'+scale+'</div><div class="chart-plot">'+
+    '<svg role="group" data-chart="'+kind+'" aria-label="'+esc(label)+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
+    grid+primary+secondary+marks+'</svg>'+flags+empty+'</div>'+
+    '<div class="chart-dates" aria-hidden="true">'+times+'</div></div>';
 }
 
 // Points are [mean, maximum, sample count] or null for a gap.
@@ -184,26 +253,15 @@ function historyChart(points,label,format,date,ratio=false){
   const n=samples.reduce((sum,p)=>sum+p[2],0);
   const mean=samples.reduce((sum,p)=>sum+p[0]*p[2],0)/n;
   const peak=Math.max(...samples.map(p=>p[1]));
-  const low=Math.min(0,...samples.map(p=>p[0]));
-  const high=Math.max(ratio?1:0,peak);
-  const y=v=>86-82*(v-low)/(high-low||1);
-  const w=600/points.length;
-  const line=trendPath(points.map(p=>p?y(p[0]):null),w);
-  const marks=points.map((p,i)=>{
-    const text=date(i)+' – '+date(i+1)+' · '+(p?
+  const info=i=>{
+    const p=points[i];
+    return date(i)+' – '+date(i+1)+' · '+(p?
       msg("Среднее")+' '+format(p[0])+' · '+msg("Пик")+' '+format(p[1])+' · '+msg("Замеры")+' '+p[2]:msg("Нет замеров"));
-    const x=(i+.5)*w;
-    return '<g tabindex="'+(i===points.length-1?0:-1)+'" data-info="'+esc(text)+'" aria-label="'+esc(text)+'">'+
-      '<rect class="zone" x="'+i*w+'" width="'+w+'" height="90"/>'+
-      (p?'<path class="range" d="M'+x+' '+y(p[0])+'V'+y(p[1])+'"/>'+
-        '<path class="peak" d="M'+(x-w*.25)+' '+y(p[1])+'h'+w*.5+'"/>'+
-        trendPoint(x,y(p[0]),'mean'):'')+'</g>';
-  });
-  return '<div class="ui-history ui-chart"><div class="ui-key"><span>'+msg("Среднее")+' <b>'+esc(format(mean))+
-    '</b></span><span>'+msg("Пик")+' <b>'+esc(format(peak))+'</b></span><span>'+msg("Замеры")+' '+n+'</span></div>'+
-    '<svg role="group" aria-label="'+esc(label)+'" viewBox="0 0 600 90" preserveAspectRatio="none">'+
-    '<path class="guides" d="M0 4H600 M0 '+y(0)+'H600 M0 45H600 M0 86H600"/>'+line+marks.join('')+'</svg>'+
-    '<div class="ui-chart-caption"><span>'+esc(date(0))+'</span><span>'+esc(date(points.length))+
+  };
+  const frame=seriesChart({label,kind:'line',ratio,values:points.map(p=>p?.[0]),peaks:points.map(p=>p?.[1]),date,info});
+  return '<div class="ui-history ui-chart">'+frame+
+    '<div class="ui-chart-caption chart-legend"><span class="series-primary">'+msg("Среднее")+' <b>'+esc(format(mean))+
+    '</b></span><span class="series-secondary">'+msg("Пик")+' <b>'+esc(format(peak))+'</b></span><span>'+msg("Замеры")+' '+n+
     '</span><p class="ui-chart-tip" role="status"></p></div></div>';
 }
 

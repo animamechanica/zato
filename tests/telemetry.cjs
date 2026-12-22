@@ -28,7 +28,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       // Disjoint runs, a measured zero and a single observation.
       [4,5,3,6,8,2,null,4,5,6,4,8,7,5,2,4,8,5,null,3,null,6,3,8,4,7,8,6,3,5].forEach((n,i)=>{
         if(n===null)return;
-        Object.assign(data.series.at(i-30),{requests:n,cache_samples:n,hit_rate:i===19?0:n/10,
+        Object.assign(data.series.at(i-30),{requests:n,quality:{state:'complete'},cache_samples:n,hit_rate:i===19?0:n/10,
           gateway_samples:n,gateway_p95_ms:i===19?0:n/2});
       });
       Object.assign(data.series.at(-5),values);
@@ -77,8 +77,12 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.evaluate(()=>document.fonts.ready);
       await page.selectOption('#chooseMetric','gateway_p95_ms');
       assert.equal(await page.locator('#requestsPlot .bar').count(),27);
+      assert.equal(await page.locator('#requestsPlot .chart-marker').count(),2);
+      assert.equal(await page.locator('#requestsPlot .chart-marker b').count(),1);
+      assert.deepEqual(await page.locator('#cachePlot .chart-scale span').allTextContents(),['0%','25%','50%','75%','100%']);
       assert.equal(await page.locator('#cachePlot .trendFill').count(),4);
       assert.equal(await page.locator('#thirdPlot .trendLine').count(),4);
+      assert.equal(await page.locator('#thirdPlot .trendFill').count(),4);
       assert.equal(await page.locator('#thirdPlot .isolated').count(),1);
       assert.equal(await page.locator('#thirdPlot .trendPoint').count(),27);
       assert.equal(await page.locator('#cachePlot .isolated').count(),1);
@@ -90,6 +94,9 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.keyboard.press('Escape');
       await page.selectOption('#chooseMetric','errors');
       assert.equal(await page.getAttribute('#thirdPlot svg','data-chart'),'bars');
+      await page.selectOption('#chooseMetric','ttft_ms');
+      await page.waitForSelector('#thirdPlot .chart-empty');
+      assert.equal(await page.locator('#thirdPlot .chart-scale span').count(),0);
       await page.selectOption('#chooseMetric','gateway_p95_ms');
       assert.equal(await page.locator('.telemetry').count(),2);
       assert.equal(await page.locator('#by-node option[value="b-01"]').count(),1);
@@ -159,11 +166,20 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
         await page.setViewportSize({width,height:840});
         await page.locator('#requestsPlot').evaluate(el=>el.scrollIntoView({block:'center'}));
         await page.mouse.move(1,1);
+        await page.evaluate(()=>document.activeElement.blur());
+        await page.keyboard.press('Escape');
         await page.evaluate(async()=>{
           await document.fonts.ready;
           await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         });
         const initial=await geometry();
+        for(const dates of await page.locator('.plot .chart-dates').all()){
+          assert(await dates.evaluate(el=>{
+            const labels=Array.from(el.children).map(span=>span.getBoundingClientRect()).filter(r=>r.width);
+            return labels.length>=2&&labels.every((r,i)=>!i||r.left>=labels[i-1].right);
+          }));
+        }
+        await shot(lang+'-series-'+width);
         await point.hover();
         await tip.waitFor();
         assert.match(await tip.innerText(),/7.*#18/);

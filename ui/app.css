@@ -364,7 +364,7 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
 .ui-notice.danger-note {--tone:var(--danger);--tint:var(--danger-muted)}
 .ui-bars {display:flex;align-items:stretch;gap:4px;height:120px;border-bottom:1px solid var(--border-subtle)}
 .ui-bars button {flex:1;align-items:end}
-.ui-bars button::before {content:"";width:85%;max-width:48px;height:var(--height);background:var(--accent);
+.ui-bars button::before {content:"";width:85%;max-width:48px;height:var(--height);background:var(--chart-fill);
   border:2px solid var(--ink);border-radius:var(--radius-xs) var(--radius-xs) 0 0}
 .ui-bars button:is(:hover,:focus-visible)::before {background:var(--foreground)}
 
@@ -382,30 +382,79 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
   font:650 12px/1.45 var(--font-sans);font-variant-numeric:tabular-nums;
   background:var(--foreground);color:var(--surface-1);box-shadow:var(--shadow-1)}
 
-/* Metric history, weekly activity and comparison bars. */
-.ui-key,.ui-history .ui-chart-caption,.ui-heat .ui-chart-caption {
-  display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;
-  font:550 13px/1.5 var(--font-sans);color:var(--muted-foreground)}
-.ui-key b,.ui-ranking b {font:650 13px/1.5 var(--font-mono);color:var(--foreground)}
-.ui-key span::before {content:"";display:inline-block;width:9px;height:9px;border-radius:50%;
-  background:var(--foreground);margin-right:5px}
-.ui-key span:nth-child(2)::before {width:12px;height:3px;border-radius:0;vertical-align:middle;background:var(--muted-foreground)}
-.ui-key span:last-child {margin-left:auto}
-.ui-key span:last-child::before {display:none}
-.ui-history svg {display:block;width:100%;height:100px;margin:6px 0;stroke:none;overflow:visible}
-.ui-chart svg path {vector-effect:non-scaling-stroke;pointer-events:none;fill:none}
-.ui-chart .guides {stroke:var(--border-subtle);stroke-width:1;stroke-dasharray:3 3}
-.ui-chart .zone {fill:transparent}
-.ui-chart g:is(:hover,:focus) .zone {fill:var(--foreground);fill-opacity:.09}
-.ui-chart g:focus .zone {stroke:var(--focus-ring);stroke-width:1}
-.ui-chart .trendLine {stroke:var(--foreground);stroke-width:2;stroke-linejoin:round}
-.ui-chart svg .trendFill {fill:var(--accent);fill-opacity:.58;stroke:none}
-.ui-chart .trendPoint {stroke:var(--foreground);stroke-width:5;stroke-linecap:round}
-.ui-chart .isolated,.ui-chart g:is(:hover,:focus) .trendPoint {stroke-width:7}
-.ui-history .range {stroke:var(--muted-foreground);stroke-width:1;stroke-dasharray:2 2}
-.ui-history .peak {stroke:var(--muted-foreground);stroke-width:2}
-.ui-history .ui-chart-caption {justify-content:space-between;font:12px var(--font-mono);min-height:32px}
+/* Shared Vetka series frame, axes and legend. */
+.ui-chart {--series-color:var(--chart-line);min-width:0}
+.ui-chart .series-secondary {--series-color:var(--muted-foreground)}
+.chart-frame {min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);
+  column-gap:10px;row-gap:12px;padding:20px 16px 9px 10px;
+  background:var(--surface-1);border:2px solid var(--border-subtle);border-radius:var(--radius-md);
+  font:750 15px/1.3 var(--font-display);font-variant-numeric:tabular-nums;color:var(--muted-foreground)}
+.chart-frame.annotated {padding-top:44px}
+.chart-scale {display:flex;flex-direction:column-reverse;justify-content:space-between;text-align:right;line-height:0}
+.chart-plot {position:relative;min-width:0}
+.chart-empty {position:absolute;inset:0;margin:auto;width:fit-content;height:fit-content;
+  text-align:center;background:var(--surface-1);padding:4px;pointer-events:none}
+.chart-dates {grid-column:2;display:flex;justify-content:space-between;align-items:start;gap:4px;position:relative}
+.chart-dates span {max-width:49%;text-align:center}
+.chart-dates span:not(:first-child,:last-child) {position:absolute;left:50%;transform:translateX(-50%)}
+.chart-dates span:nth-child(2) {left:25%}
+.chart-dates span:nth-child(4) {left:75%}
+.chart-dates span:first-child {text-align:left}
+.chart-dates span:last-child {text-align:right}
+.chart-flags {position:absolute;inset:0;display:flex;pointer-events:none;color:var(--foreground)}
+.chart-flags span {position:relative;flex:1}
+.chart-marker::before,.chart-marker::after {content:"";position:absolute;left:50%;transform:translateX(-50%)}
+.chart-marker::before {inset-block:0;width:1.5px;background:currentColor}
+.chart-marker::after {top:-11px;border:5px solid transparent;border-top:7px solid currentColor}
+.chart-marker b {position:absolute;top:-35px;left:50%;transform:translateX(-50%);white-space:nowrap;
+  max-width:18cqi;overflow:hidden;text-overflow:ellipsis}
+.chart-marker.start b {transform:none}
+.chart-marker.end b {transform:translateX(-100%)}
+.chart-plot svg {display:block;width:100%;height:172px;overflow:visible;stroke:none;fill:none}
+.chart-plot svg path {vector-effect:non-scaling-stroke;pointer-events:none}
+.chart-plot .guides {stroke:var(--border-subtle);stroke-width:1}
+.chart-plot g {touch-action:pan-y}
+.chart-plot .zone {fill:transparent}
+.chart-plot g:is(:hover,:focus) .zone {fill:var(--chart-line);fill-opacity:.1}
+.chart-plot g:focus .zone {stroke:var(--focus-ring);stroke-width:1}
+.chart-plot .trendLine {stroke:var(--series-color);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.chart-plot .trendLine.series-secondary {stroke-dasharray:7 5}
+.chart-plot .trendFill {fill:var(--chart-fill);fill-opacity:.65}
+.chart-plot .trendPoint {stroke:var(--series-color);stroke-width:6;stroke-linecap:round;opacity:0}
+.chart-plot .isolated,.chart-plot g:is(:hover,:focus) .trendPoint {opacity:1}
+.chart-plot .bar {fill:var(--chart-fill);stroke:var(--ink);stroke-width:2}
+.chart-plot svg:has(g:nth-of-type(50)) .bar {stroke-width:.8}
+.chart-plot .zero {stroke:var(--muted-foreground);stroke-width:2}
+.chart-plot [data-quality=current] .bar {fill:var(--accent-muted);stroke:var(--chart-line)}
+.chart-plot [data-quality=loss] .bar,.chart-plot [data-quality=gap] .bar {stroke-dasharray:3 2}
+.chart-plot g:is(:hover,:focus) .bar {fill:var(--chart-line)}
+.chart-legend {display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;margin-top:12px;
+  font:700 14px/1.5 var(--font-sans);font-variant-numeric:tabular-nums}
+.chart-legend span:not(:last-of-type)::before {content:"";display:inline-block;vertical-align:middle;
+  width:24px;margin-right:8px;border-top:3px solid var(--series-color)}
+.chart-legend span.series-secondary::before {border-top-style:dashed}
+.chart-legend span:last-of-type {margin-left:auto;color:var(--muted-foreground)}
 .ui-history .ui-chart-tip,.ui-heat .ui-chart-tip {top:auto;bottom:0;text-wrap:balance}
+@container(max-width:720px){
+  .chart-dates span:nth-child(even) {display:none}
+}
+@container(max-width:440px){
+  .chart-frame {font-size:13px;column-gap:6px;padding-inline:8px 12px}
+  .chart-plot svg {height:132px}
+  .chart-dates {grid-column:1/-1}
+  .chart-dates span:nth-child(3) {display:none}
+  .chart-legend {gap:6px 12px;font-size:13px}
+  .chart-legend span:not(:last-of-type)::before {margin-right:5px}
+}
+@container(max-width:280px){
+  .chart-frame {font-size:12px}
+  .chart-plot .bar {stroke-width:1.25}
+}
+
+/* Weekly activity and comparisons. */
+.ui-heat .ui-chart-caption {display:flex;align-items:center;flex-wrap:wrap;
+  font:550 13px/1.5 var(--font-sans);color:var(--muted-foreground)}
+.ui-ranking b {font:650 13px/1.5 var(--font-mono);color:var(--foreground)}
 .ui-hours {display:grid;grid-template-columns:24px repeat(24,minmax(0,1fr));gap:3px;
   font:12px/1.5 var(--font-mono);color:var(--muted-foreground);align-items:center;text-align:center}
 .ui-hours button {width:100%;height:24px;border-radius:4px;min-width:0;border:1px solid var(--border-subtle)}
@@ -426,6 +475,4 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
 @container(max-width:480px){
   .ui-hours {gap:2px;font-size:10px}
   .ui-hours button {height:28px;border-radius:2px}
-  .ui-key {gap:4px 12px;font-size:12px}
-  .ui-history .ui-chart-caption {min-height:44px;font-size:11px;gap:3px}
 }

@@ -159,11 +159,12 @@ function eventLabel(e){
     e.timeout_secs?msg("Таймаут")+' '+e.timeout_secs+' '+msg("с"):''].filter(Boolean).join(' · ');
 }
 function chart(report,field) {
-  const events=new Map();
+  const events=new Map(),markers=[];
   for(const e of report.events||[]){
     const i=Math.floor((e.at-report.start)/report.step);
     if(!events.has(i))events.set(i,[]);
     events.get(i).push(eventLabel(e));
+    markers[i]='#'+e.revision;
   }
   const [title,format]=charts[field]||averages[field];
   const values=report.series.map((row,i)=>{
@@ -179,13 +180,9 @@ function chart(report,field) {
   const kind=format===pct?'area':
     ['requests','errors','attempts','model_calls','generations','input','output','cached'].includes(field)?'bars':'line';
   const peak=Math.max(...values.filter(Number.isFinite),0);
-  const max=kind==='area'?1:peak||1;
   const x=i=>stamp(report.start+i*report.step,report.step);
-  const width=300/values.length;
-  const ys=values.map(n=>Number.isFinite(n)?94-80*n/max:null);
-  const trend=kind==='bars'?'':trendPath(ys,width,kind==='area'?94:null);
-  const marks=values.map((n,i)=>{
-    const y=ys[i],cx=(i+.5)*width;
+  const info=i=>{
+    const n=values[i];
     const row=report.series[i];
     const count=field==='input'?row.metrics?.prompt_tokens?.[1]:field==='output'?row.metrics?.completion_tokens?.[1]:
       field==='ttfb_ms'?row.ttfb_samples:['p50_ms','p95_ms'].includes(field)?row.duration_samples:
@@ -200,34 +197,18 @@ function chart(report,field) {
     const changes=events.get(i)||[];
     const note=changes.length?' · '+changes.slice(0,2).join(' · ')+(changes.length>2?' +'+(changes.length-2):''):'';
     const value=n==null?msg('Нет замеров'):field==='requests'?title+' · '+format(n):format(n);
-    const text=x(i)+' – '+x(i+1)+' · '+value+
+    return x(i)+' – '+x(i+1)+' · '+value+
       (field!=='requests'&&row.requests?' · '+msg('Замеры')+' '+(n==null?0:count??0)+' / '+row.requests:'')+quality+note;
-    let mark='';
-    if(y!==null){
-      if(kind==='bars'){
-        const height=Math.max(2,94-y);
-        mark='<rect x="'+(i*width+width*.1)+'" y="'+(94-height)+'" width="'+(width*.8)+'" height="'+height+'" rx="1" class="'+(n?'bar':'zero')+'"/>';
-      }else{
-        const isolated=ys[i-1]==null&&ys[i+1]==null;
-        mark=trendPoint(cx,y,isolated?'isolated':'sample');
-      }
-    }
-    return '<g data-quality="'+(q?.state||'')+'" tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'">'+
-      '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
-      mark+(changes.length?'<path class="marker" d="M'+cx+' 9l-4-7h8Z"/>':'')+'</g>';
-  }).join('');
+  };
   const measured=values.some(Number.isFinite);
-  const caption=measured?msg("Интервал ·")+' '+interval(report.step)+
-    (kind==='area'?'<span>0–100%</span>':''):msg("Нет замеров за период");
-  const body='<svg role="group" data-chart="'+kind+'" aria-label="'+esc(title)+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
-    '<path class="guides" d="M0 14H300 M0 54H300 M0 94H300"/>'+trend+marks+'</svg>'+
-    '<div class="ui-chart-caption"><div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
-    '<span class="interval">'+caption+'</span>'+
-    '<p class="ui-chart-tip" role="status"></p></div>';
+  const frame=seriesChart({label:title,kind,values,date:x,info,markers,quality:report.series.map(row=>row.quality?.state)});
+  const body=frame+'<div class="ui-chart-caption"><span class="interval">'+
+    msg("Интервал ·")+' '+interval(report.step)+
+    '</span><p class="ui-chart-tip" role="status"></p></div>';
   return {body,peak:measured?msg("Пик")+' '+format(peak):'—'};
 }
 function plotPanel(id,heading){
-  return '<div class="sheet plot ui-chart"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
+  return '<div class="plot ui-chart"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
     '<div class="plotBody" id="'+id+'"></div></div>';
 }
 function breakdown(data) {
@@ -423,7 +404,7 @@ function drawReport(data) {
       '<button type="button" value="'+id+'" data-group="'+id+'" aria-pressed="'+(statsQuery.group===id)+'">'+title+'</button>').join('');
     const chooser='<select class="ui-control" id="chooseMetric" aria-label="'+msg("Метрика на графике")+'"></select>';
     root.innerHTML='<div data-part="warning"></div><div data-part="summary"></div><details class="sheet insights"><summary>' + msg("Что изменилось и где задержка") + '</summary><div data-part="insights"></div><details><summary>' + msg("Как читать показатели") + '</summary><div data-part="notes"></div></details></details>'+
-      '<section class="plots">'+plotPanel('requestsPlot','<h3>'+charts.requests[0]+'</h3>')+
+      '<section class="sheet plots">'+plotPanel('requestsPlot','<h3>'+charts.requests[0]+'</h3>')+
       plotPanel('cachePlot','<h3>'+charts.hit_rate[0]+'</h3>')+plotPanel('thirdPlot',chooser)+'</section>'+
       "<section class=\"sheet split\"><div class=\"detailAction\"><h2>"+msg("Сравнение")+"</h2>"+
       "<vetka-segments aria-label=\""+msg("Группировать по")+"\">"+tabs+'</vetka-segments></div>'+
