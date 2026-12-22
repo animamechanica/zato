@@ -1,0 +1,29 @@
+name: Deploy ZATO
+on:
+  push:
+    branches: [master]
+
+jobs:
+  deploy:
+    if: vars.ZATO_DEPLOY == 'true'
+    runs-on: podman
+    timeout-minutes: 45
+    steps:
+      - name: Test, build, upgrade and check service
+        env:
+          REVISION: ${{ forgejo.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, socket
+          with socket.socket(socket.AF_UNIX) as channel:
+              channel.settimeout(2600)
+              channel.connect("\0zato-deploy-v1")
+              channel.sendall((os.environ["REVISION"] + "\n").encode())
+              channel.shutdown(socket.SHUT_WR)
+              result = ""
+              for line in channel.makefile():
+                  result = line.strip()
+                  print(result, flush=True)
+              if result not in {"healthy", "superseded"}:
+                  raise SystemExit("Deployment failed")
+          PY
