@@ -1,5 +1,10 @@
 'use strict';
 
+// HTTPS ingress serves the console and data API on one origin.
+function dataOrigin() {
+  return location.protocol==='https:' ? location.origin : 'http://'+location.hostname+':'+Number(snapshot.data_port);
+}
+
 // A file or a pasted bootstrap result stays in this tab only.
 function secretFrom(raw) {
   const value=raw.trim();
@@ -410,7 +415,7 @@ function issueKey(existing='') {
       savedKey(tenant,key,!policy.gateway&&chosen.find(m=>m.offers.some(o=>(isText(o)||isApp(o))&&eligible(o)))?.id,ops,allowed);
       if(policy.gateway){
         $('secret').closest('label').insertAdjacentHTML('beforebegin','<div class="inset"><strong>'+msg("Для другого ZATO")+
-          '</strong><small>'+msg("Адрес API")+'</small>'+code('http://'+location.hostname+':'+Number(snapshot.data_port))+'</div>');
+          '</strong><small>'+msg("Адрес API")+'</small>'+code(dataOrigin())+'</div>');
       }else connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
       refresh(true);
     },{note:external.size?msg("По умолчанию только частная сеть"):(operations.length===1?operations[0]+' · ':'')+msg("Только частная сеть")});
@@ -791,7 +796,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
   const modes=Object.keys(textOperations).filter(op=>allowed.includes(op)&&catalog.some(m=>m.offers.some(o=>o.operation===op)));
   const startMode=modes.find(op=>find(model)?.offers.some(o=>o.operation===op))||modes[0];
   const title=modes.length>1?msg("Запрос к модели"):startMode==='llm.chat'?msg("Чат с моделью"):textOperations[startMode][0];
-  const endpoint='http://'+location.hostname+':'+Number(snapshot.data_port)+'/v1';
+  const endpoint=dataOrigin()+'/v1';
   form(title,'chat',
     dataKeyField(expectedKey)+
     '<label'+(modes.length===1?' hidden':'')+">"+msg("Тип запроса")+"<select id=\"apiMode\">"+
