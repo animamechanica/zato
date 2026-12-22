@@ -156,6 +156,7 @@ paths:
                       properties:
                         id: {type: string}
                         profiles: {type: array, items: {type: string}}
+                        media: {type: array, items: {type: string}}
                   offer: {type: object}
                   digest: {type: string, pattern: '^[a-f0-9]{64}$'}
                   elapsed_ms: {type: integer, minimum: 0}
@@ -173,6 +174,10 @@ paths:
         revision. Mode updates require the active configuration revision.
         Chat stages an extended direct Chat contract for an existing offer.
         It probes JSON and any enabled SSE. Omitted limits stay unchanged.
+        For Chat, media replaces the media features of this offer. Omit to
+        preserve them. An empty array disables media. Check the provider
+        declaration and test a sample. The probe checks text only. Remote
+        URLs are disabled by default and fetched only by the upstream.
         Inspect and activate the returned digest separately.
       parameters:
       - *revision
@@ -187,6 +192,12 @@ paths:
                 node: {type: string}
                 action: {enum: [view, scan, mode, prepare, chat]}
                 offer: {type: string, description: Existing direct Chat offering ID}
+                media:
+                  type: array
+                  uniqueItems: true
+                  items:
+                    enum: [input_image, input_audio, input_video, input_file,
+                      output_audio, output_image, output_video, remote_media]
                 max_tokens: {type: integer, minimum: 1, maximum: 4294967295}
                 max_input_bytes: {type: integer, minimum: 1, maximum: 8388608}
                 mode: {enum: [manual, notify, auto]}

@@ -673,7 +673,6 @@
   "Отпечаток ·": "Empreinte ·",
   "Без истории. Шлюз передаёт store=false.": "Aucun historique. La passerelle envoie store=false.",
   "Введите текст для векторизации…": "Saisissez le texte à intégrer…",
-  "Текст и IP клиента могут получить": "Le texte et l'IP du client peuvent être envoyés à",
   "Как подключиться": "Guide de connexion",
   "токены": "jetons",
   "Одновременно у клиента —": "Requêtes simultanées par client —",
@@ -1032,5 +1031,14 @@
   "История отключена в настройках журнала.": "Historique désactivé dans les paramètres du journal.",
   "Срок хранения истёк": "Résultat expiré",
   "Скачать до": "Télécharger avant le",
-  "Повтор с тем же ключом не создаст новую запись.": "La même clé d’idempotence ne générera pas de nouvel audio."
+  "Повтор с тем же ключом не создаст новую запись.": "La même clé d’idempotence ne générera pas de nouvel audio.",
+  "Прикрепить": "Joindre",
+  "Изображения": "Images",
+  "Аудио": "Audio",
+  "Видео": "Vidéo",
+  "Документы": "Documents",
+  "Не удалось прочитать файл.": "Impossible de lire le fichier.",
+  "Выберите непустой файл поддерживаемого формата.": "Choisissez un fichier non vide dans un format pris en charge.",
+  "Нет узла, который принимает все эти вложения.": "Aucun nœud ne prend en charge toutes ces pièces jointes.",
+  "Запрос, вложения и IP клиента могут получить": "La demande, les pièces jointes et l’IP du client peuvent être envoyées à"
 }

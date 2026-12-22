@@ -60,7 +60,13 @@ gufo_request_queue_seconds_sum 0.1
         return super().do_POST()
 
 
+def chat_files(registry, routes, bindings):
+    registry["deployments"][0]["offerings"][0]["features"].extend(
+        ["input_image","input_audio","input_video","input_file"])
+
+
 def operations(registry, routes, bindings):
+    chat_files(registry, routes, bindings)
     audio(registry, routes, bindings)
     registry["deployments"][0]["offerings"][-2]["features"] = ["diarization"]
     text(registry, routes, bindings)
@@ -214,7 +220,7 @@ def main():
             return
 
         with backend(handler=Collector) as sink, patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
-                root, {"a": a}, stderr_logs=False,
+                root, {"a": a}, extra=chat_files, stderr_logs=False,
                 otlp_port=sink.server_port if args.browser == "webkit" else None
         ) as (data, admin, op, path):
             sink.mode = "ok"
@@ -251,6 +257,12 @@ def main():
             assert "gufo" not in state["nodes"][1]
             assert state["nodes"][0]["gufo"]["lanes"] == 3
             assert len(a.calls) == 6 and len(b.calls) == 1
+            parts = a.calls[0][2]["messages"][0]["content"]
+            assert [v["type"] for v in parts]==["text","image_url","input_audio","video_url","file"]
+            assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
+            assert parts[2]["input_audio"]==dict(data="UklGRg==",format="wav")
+            assert parts[3]["video_url"]["url"].startswith("data:video/mp4;base64,")
+            assert parts[4]["file"]["filename"]=="agenda.pdf"
             assert [r[2].get("stream",False) for r in a.calls[1:3]] == [False,True]
             assert all(r[2]["model"]=="new-model-sha256-"+"d"*64 for r in a.calls[1:3])
             assert a.calls[3][2]["store"] is False

@@ -254,6 +254,28 @@ async function run(page) {
   assert.equal(await page.locator('#deployment option').count(),2);
   await page.selectOption('#deployment','a-01');
   await page.fill('#tokens','1');
+  const picture={name:'illustration.png',mimeType:'image/png',buffer:Buffer.from('PNG')};
+  await page.setInputFiles('#chatFiles',{...picture,buffer:Buffer.alloc(4096)});
+  await shown('#feedback');
+  assert.equal(await page.locator('#attachments button').count(),0);
+  const picker=page.waitForEvent('filechooser');
+  await page.focus('#attach');
+  await page.keyboard.press('Enter');
+  await (await picker).setFiles({...picture,name:'long'.repeat(28)+'.png'});
+  await page.setViewportSize({width:390,height:844});
+  await shot('chat-long-name-390');
+  await page.focus('#attachments button');
+  await page.keyboard.press('Enter');
+  await shown('#attach:focus');
+  await page.setInputFiles('#chatFiles',[picture,
+    {name:'note.wav',mimeType:'audio/wav',buffer:Buffer.from('RIFF')},
+    {name:'clip.mp4',mimeType:'video/mp4',buffer:Buffer.from('mp4')},
+    {name:'agenda.pdf',mimeType:'application/pdf',buffer:Buffer.from('PDF')}]);
+  assert.equal(await page.locator('#attachments button').count(),4);
+  await page.waitForFunction(()=>document.querySelector('#attachments').getBoundingClientRect().bottom
+      <=document.querySelector('#edit .footer').getBoundingClientRect().top+1);
+  await shot('chat-media-390');
+  await page.setViewportSize({width:1366,height:800});
   await shot('chat');
   await click('submit');
   await shown('#answer:not(:empty)');
@@ -587,7 +609,10 @@ async function run(page) {
   await page.selectOption('#deployment','a-01');
   assert(!await page.locator('#sendOutside').isChecked());
   assert(!await page.locator('#chatExternal').isVisible());
+  await page.setInputFiles('#chatFiles',picture);
   await page.selectOption('#deployment','b-01');
+  assert(!await page.locator('#attach').isVisible());
+  assert.equal(await page.locator('#attachments button').count(),0);
   await page.check('#sendOutside');
   await click('submit');
   await shown('#answer:not(:empty)');

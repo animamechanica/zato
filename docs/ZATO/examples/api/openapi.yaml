@@ -87,6 +87,12 @@ paths:
                       properties:
                         id: {type: string}
                         provider_models: {type: array, items: {type: string}}
+                        architecture:
+                          type: object
+                          description: Union across visible Chat offers. Check the exact catalog offer.
+                          properties:
+                            input_modalities: {type: array, items: {type: string}}
+                            output_modalities: {type: array, items: {type: string}}
                         output_fingerprint: {type: string}
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -99,6 +105,12 @@ paths:
         max_tokens domain and the tenant output limit. Send at most one.
         For function results include the original assistant tool_calls and
         one tool message per call ID. The gateway never runs tools.
+        Media parts are for user messages only. The same offer must have
+        all required input_image, input_audio, input_video or input_file
+        features. Only remote_media allows HTTP(S) URLs in URL parts.
+        The upstream fetches them. Otherwise use matching base64 data URLs.
+        Each non-text output requires its output_ feature and modalities.
+        The audio object is required exactly when requesting audio output.
       parameters:
       - {$ref: '#/components/parameters/Policy'}
       - {$ref: '#/components/parameters/Provider'}
@@ -128,12 +140,7 @@ paths:
                         - {type: [string, 'null']}
                         - type: array
                           minItems: 1
-                          items:
-                            type: object
-                            required: [type, text]
-                            properties:
-                              type: {const: text}
-                              text: {type: string}
+                          items: {$ref: '#/components/schemas/ChatPart'}
                       name: {type: string}
                       tool_call_id: {type: string}
                       tool_calls: {type: array, items: {type: object}}
@@ -153,6 +160,18 @@ paths:
                   - {enum: [auto, required, none]}
                   - {type: object, required: [type, function]}
                 parallel_tool_calls: {type: boolean}
+                modalities:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items: {enum: [text, audio, image, video]}
+                audio:
+                  type: object
+                  additionalProperties: false
+                  required: [voice, format]
+                  properties:
+                    voice: {type: string, minLength: 1, maxLength: 128}
+                    format: {enum: [wav, mp3, flac, opus, aac, pcm16]}
                 reasoning_effort: {type: string, minLength: 1}
                 user: {type: string, minLength: 1}
                 max_tokens: {type: integer, minimum: 1, maximum: 4294967295}
@@ -584,6 +603,68 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    MediaURL:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: {type: string, format: uri}
+    ChatPart:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [type, text]
+        properties:
+          type: {const: text}
+          text: {type: string}
+      - type: object
+        additionalProperties: false
+        required: [type, image_url]
+        properties:
+          type: {const: image_url}
+          image_url:
+            type: object
+            additionalProperties: false
+            required: [url]
+            properties:
+              url: {type: string, format: uri}
+              detail: {enum: [auto, low, high, original]}
+      - type: object
+        additionalProperties: false
+        required: [type, audio_url]
+        properties:
+          type: {const: audio_url}
+          audio_url: {$ref: '#/components/schemas/MediaURL'}
+      - type: object
+        additionalProperties: false
+        required: [type, video_url]
+        properties:
+          type: {const: video_url}
+          video_url: {$ref: '#/components/schemas/MediaURL'}
+      - type: object
+        additionalProperties: false
+        required: [type, input_audio]
+        properties:
+          type: {const: input_audio}
+          input_audio:
+            type: object
+            additionalProperties: false
+            required: [data, format]
+            properties:
+              data: {type: string, contentEncoding: base64, minLength: 1}
+              format: {enum: [wav, mp3, flac, ogg, opus, webm, aac, m4a, pcm16]}
+      - type: object
+        additionalProperties: false
+        required: [type, file]
+        properties:
+          type: {const: file}
+          file:
+            type: object
+            additionalProperties: false
+            required: [file_data]
+            properties:
+              file_data: {type: string, minLength: 1, description: Base64 or a base64 data URL}
+              filename: {type: string, minLength: 1, maxLength: 255}
     Error:
       type: object
       additionalProperties: false

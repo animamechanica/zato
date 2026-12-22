@@ -673,7 +673,6 @@
   "Отпечаток ·": "Fingerprint ·",
   "Без истории. Шлюз передаёт store=false.": "No history. Gateway sends store=false.",
   "Введите текст для векторизации…": "Enter text to embed…",
-  "Текст и IP клиента могут получить": "Text and client IP may be sent to",
   "Как подключиться": "Connection guide",
   "токены": "tokens",
   "Одновременно у клиента —": "Concurrent requests per client —",
@@ -1032,5 +1031,14 @@
   "История отключена в настройках журнала.": "History is off in log settings.",
   "Срок хранения истёк": "Result expired",
   "Скачать до": "Download by",
-  "Повтор с тем же ключом не создаст новую запись.": "Reusing the same idempotency key won’t generate new audio."
+  "Повтор с тем же ключом не создаст новую запись.": "Reusing the same idempotency key won’t generate new audio.",
+  "Прикрепить": "Attach",
+  "Изображения": "Images",
+  "Аудио": "Audio",
+  "Видео": "Video",
+  "Документы": "Documents",
+  "Не удалось прочитать файл.": "Could not read the file.",
+  "Выберите непустой файл поддерживаемого формата.": "Choose a nonempty file in a supported format.",
+  "Нет узла, который принимает все эти вложения.": "No single node accepts all these attachments.",
+  "Запрос, вложения и IP клиента могут получить": "Request, attachments and client IP may be sent to"
 }

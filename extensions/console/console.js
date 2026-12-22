@@ -453,7 +453,8 @@ function inspect(section,v) {
       ...(v.output_fingerprint?[[msg("Отпечаток"),v.output_fingerprint]]:[]),
       ...v.offers.map(o=>[o.node+(o.external?" "+msg("· внешний"):''),!isText(o)?(isApp(o)?appTypes[o.operation].label+' · '+o.profile:o.operation):
         textOperations[o.operation][0]+' · '+(o.dimensions?o.dimensions+'D · '+o.features.join(', '):
-          o.features.includes('sse')?msg("JSON и SSE"):'JSON')])]);
+          o.features.includes('sse')?msg("JSON и SSE"):'JSON')+
+          (o.operation==='llm.chat'?chatFileTypes(o.features).map(t=>' · '+t.label).join(''):'')])]);
   }else if(section==='keys'){
     const p=v.policy;
     details(keyName(v),[['ID',[v.id]],...(p.gateway?[[msg('Тип узла'),'ZATO']]:[]),[msg("Клиент"),v.tenant],

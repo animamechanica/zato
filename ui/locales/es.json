@@ -673,7 +673,6 @@
   "Отпечаток ·": "Huella digital ·",
   "Без истории. Шлюз передаёт store=false.": "Sin historial. La puerta de enlace envía store=false.",
   "Введите текст для векторизации…": "Introduce texto para incrustar…",
-  "Текст и IP клиента могут получить": "El texto y la IP del cliente pueden enviarse a",
   "Как подключиться": "Guía de conexión",
   "токены": "tokens",
   "Одновременно у клиента —": "Solicitudes concurrentes por cliente —",
@@ -1032,5 +1031,14 @@
   "История отключена в настройках журнала.": "Historial desactivado en los ajustes de registro.",
   "Срок хранения истёк": "Resultado caducado",
   "Скачать до": "Descargar antes de",
-  "Повтор с тем же ключом не создаст новую запись.": "La misma clave de idempotencia no generará otro audio."
+  "Повтор с тем же ключом не создаст новую запись.": "La misma clave de idempotencia no generará otro audio.",
+  "Прикрепить": "Adjuntar",
+  "Изображения": "Imágenes",
+  "Аудио": "Audio",
+  "Видео": "Vídeo",
+  "Документы": "Documentos",
+  "Не удалось прочитать файл.": "No se pudo leer el archivo.",
+  "Выберите непустой файл поддерживаемого формата.": "Elige un archivo no vacío de un formato compatible.",
+  "Нет узла, который принимает все эти вложения.": "Ningún nodo admite todos estos adjuntos.",
+  "Запрос, вложения и IP клиента могут получить": "La solicitud, los adjuntos y la IP del cliente pueden enviarse a"
 }

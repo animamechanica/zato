@@ -673,7 +673,6 @@
   "Отпечаток ·": "Fingerprint ·",
   "Без истории. Шлюз передаёт store=false.": "Kein Verlauf. Gateway sendet store=false.",
   "Введите текст для векторизации…": "Text zum Einbetten eingeben…",
-  "Текст и IP клиента могут получить": "Text und Client-IP können gesendet werden an",
   "Как подключиться": "Verbindungsanleitung",
   "токены": "Tokens",
   "Одновременно у клиента —": "Gleichzeitige Anfragen pro Client —",
@@ -1032,5 +1031,14 @@
   "История отключена в настройках журнала.": "Verlauf in den Protokolleinstellungen deaktiviert.",
   "Срок хранения истёк": "Ergebnis abgelaufen",
   "Скачать до": "Herunterladen bis",
-  "Повтор с тем же ключом не создаст новую запись.": "Derselbe Idempotenzschlüssel erzeugt kein neues Audio."
+  "Повтор с тем же ключом не создаст новую запись.": "Derselbe Idempotenzschlüssel erzeugt kein neues Audio.",
+  "Прикрепить": "Anhängen",
+  "Изображения": "Bilder",
+  "Аудио": "Audio",
+  "Видео": "Video",
+  "Документы": "Dokumente",
+  "Не удалось прочитать файл.": "Datei konnte nicht gelesen werden.",
+  "Выберите непустой файл поддерживаемого формата.": "Wählen Sie eine nicht leere Datei in einem unterstützten Format.",
+  "Нет узла, который принимает все эти вложения.": "Kein Knoten unterstützt alle diese Anhänge.",
+  "Запрос, вложения и IP клиента могут получить": "Anfrage, Anhänge und Client-IP können gesendet werden an"
 }

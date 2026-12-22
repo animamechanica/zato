@@ -789,6 +789,29 @@ function setupDataKey(key) {
     }catch{if(input.isConnected)feedback(msg("Выберите файл ключа клиента."),input)}
   };
 }
+function chatFileTypes(features) {
+  const formats={
+    input_image:[msg("Изображения"),['png','jpg','jpeg','webp','gif']],
+    input_audio:[msg("Аудио"),['wav','mp3','flac','ogg','opus','m4a','aac']],
+    input_video:[msg("Видео"),['mp4','webm','mov']],
+    input_file:[msg("Документы"),['pdf','txt']]
+  };
+  return Object.keys(formats).filter(k=>features.includes(k))
+    .map(kind=>({kind,label:formats[kind][0],extensions:formats[kind][1]}));
+}
+async function chatPart({file,kind,ext}){
+  const data=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(',')[1]);
+    reader.onerror=reader.onabort=reject;
+    reader.readAsDataURL(file);
+  });
+  if(kind==='input_audio')return {type:'input_audio',input_audio:{data,format:ext}};
+  if(kind==='input_file')return {type:'file',file:{filename:file.name,file_data:data}};
+  const family=kind==='input_video'?'video':'image', type=family+'_url';
+  const mime=family+'/'+({jpg:'jpeg',mov:'quicktime'}[ext]||ext);
+  return {type,[type]:{url:'data:'+mime+';base64,'+data}};
+}
 function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textOperations)) {
   const catalog=snapshot.models.filter(m=>m.offers.some(isText));
   const routes=routesFor();
@@ -797,6 +820,9 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
   const startMode=modes.find(op=>find(model)?.offers.some(o=>o.operation===op))||modes[0];
   const title=modes.length>1?msg("Запрос к модели"):startMode==='llm.chat'?msg("Чат с моделью"):textOperations[startMode][0];
   const endpoint=dataOrigin()+'/v1';
+  let attachments=[], fileTypes=[], fileOffers=[];
+  const eligible=items=>fileOffers.filter(o=>items.every(a=>o.features.includes(a.kind)));
+  const budget=offers=>Math.min(8388608,Math.max(...offers.map(o=>o.max_input_bytes)));
   form(title,'chat',
     dataKeyField(expectedKey)+
     '<label'+(modes.length===1?' hidden':'')+">"+msg("Тип запроса")+"<select id=\"apiMode\">"+
@@ -808,12 +834,16 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
     '<label id="chatExternal" class="switchRow" hidden><input type="checkbox" role="switch" id="sendOutside">'+
       "<span>"+msg("Внешняя обработка")+"<small id=\"chatDestination\"></small></span></label>"+
     "<label>"+msg("Сообщение")+"<textarea id=\"prompt\" rows=\"3\" placeholder=\""+msg("Введите сообщение для модели…")+"\" required></textarea></label>"+
+    '<div id="chatMedia" hidden><div class="row">'+
+    '<button type="button" class="secondary" id="attach" aria-describedby="fileTypes">'+icon('file')+msg("Прикрепить")+'</button>'+
+    '<small class="help" id="fileTypes"></small><input type="file" id="chatFiles" multiple hidden></div>'+
+    '<div id="attachments" aria-live="polite"></div></div>'+
     '<section class="inset" id="response" aria-live="polite" hidden><h3 id="answerState"></h3><div class="reply" id="answer"></div><small class="help" id="usage"></small></section>',
     msg("Отправить")+icon('arrow'),async()=>{
       const bearer=secretFrom($('dataKey').value);
       if(!/^zk_[0-9a-f]{32}\.[0-9a-f]{64}$/.test(bearer))return feedback(msg("Укажите ключ клиента с префиксом zk_."),$('dataKey'));
       if(expectedKey&&bearer.split('.')[0]!==expectedKey)return feedback(msg("Для проверки выбран другой ключ."),$('dataKey'));
-      if(!$('prompt').value.trim())return feedback(msg("Введите сообщение."),$('prompt'));
+      if(!$('prompt').value.trim()&&!attachments.length)return feedback(msg("Введите сообщение."),$('prompt'));
       const headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
       if($('sendOutside').required&&!$('sendOutside').checked)return feedback(msg("Подтвердите отправку внешнему провайдеру."));
       if(!$('sendOutside').checked)headers['X-Zato-Policy']='private-only';
@@ -822,6 +852,20 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       const max=$('tokens').valueAsNumber;
       const body=op==='llm.chat'?{model,max_tokens:max,messages:[{role:'user',content:input}]}:
         op==='llm.responses'?{model,input,max_output_tokens:max,store:false}:{model,input};
+      let maxBytes;
+      if(attachments.length){
+        const routes=eligible(attachments).filter(o=>!o.external||$('sendOutside').checked);
+        if(!routes.length)return feedback(msg("Подтвердите отправку внешнему провайдеру."),$('sendOutside'));
+        maxBytes=budget(routes);
+        try {
+          const parts=await Promise.all(attachments.map(chatPart));
+          if(input.trim())parts.unshift({type:'text',text:input});
+          body.messages[0].content=parts;
+        }catch{return feedback(msg("Не удалось прочитать файл."),$('attach'))}
+      }
+      const payload=JSON.stringify(body);
+      if(attachments.length&&new Blob([payload]).size>maxBytes)
+        return feedback(msg("Слишком большой запрос для выбранного узла."),$('attach'));
       if(op==='text.embed')headers['X-Zato-Output-Fingerprint']=find(model).output_fingerprint;
       $('response').hidden=false;
       $('answerState').textContent=msg("Ожидаем ответ…");
@@ -834,12 +878,12 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       stop.onclick=()=>controller.abort();
       const timer=setTimeout(()=>controller.abort(),op==='text.embed'?125000:60000);
       try {
-        const res=await fetch(endpoint+textOperations[op][1],{method:'POST',headers,body:JSON.stringify(body),
+        const res=await fetch(endpoint+textOperations[op][1],{method:'POST',headers,body:payload,
           credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
         if(!res.ok){
           const errors={400:msg("Проверьте модель и лимит токенов."),401:msg("Ключ недействителен или отозван."),
             403:msg("Недостаточно прав у ключа."),404:msg("Модель недоступна с этим ключом."),
-            413:msg("Слишком длинное сообщение."),429:msg("Достигнут лимит запросов."),
+            413:attachments.length?msg("Слишком большой запрос для выбранного узла."):msg("Слишком длинное сообщение."),429:msg("Достигнут лимит запросов."),
             502:msg("Узел вернул ошибку."),503:msg("Нет свободных подходящих узлов."),504:msg("Узел не ответил вовремя."),
             508:msg("Обнаружен цикл или превышен лимит в четыре шлюза.")};
           $('response').hidden=true;
@@ -877,6 +921,42 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       }
     });
   setupDataKey(key);
+  function showFiles(items){
+    attachments=items;
+    $('prompt').required=!items.length;
+    $('response').hidden=true;
+    $('sendOutside').checked=false;
+    $('attach').removeAttribute('aria-invalid');
+    feedback('');
+    $('attachments').innerHTML=items.map(({file},i)=>
+      '<div class="row"><span>'+esc(file.name)+'</span><small class="help">'+number(Math.ceil(file.size/1024))+' '+msg("КиБ")+
+      '</small><button type="button" class="square" data-remove="'+i+'" aria-label="'+msg("Удалить")+' '+esc(file.name)+'">'+icon('close')+'</button></div>').join('');
+  }
+  $('attach').onclick=()=>$('chatFiles').click();
+  $('attachments').onclick=e=>{
+    const button=e.target.closest('button');
+    if(!button)return;
+    showFiles(attachments.filter((_,i)=>i!==Number(button.dataset.remove)));
+    $('attach').focus();
+  };
+  $('chatFiles').onchange=e=>{
+    const files=[...e.target.files];
+    e.target.value='';
+    if(!files.length)return;
+    const items=[...attachments];
+    for(const file of files){
+      const ext=file.name.toLowerCase().split('.').pop();
+      const type=fileTypes.find(t=>t.extensions.includes(ext));
+      if(!type||!file.size)return feedback(msg("Выберите непустой файл поддерживаемого формата."),$('attach'));
+      items.push({file,kind:type.kind,ext});
+    }
+    const candidates=eligible(items);
+    if(!candidates.length)return feedback(msg("Нет узла, который принимает все эти вложения."),$('attach'));
+    if(items.reduce((n,a)=>n+4*Math.ceil(a.file.size/3),0)>=budget(candidates))
+      return feedback(msg("Файл слишком большой для выбранного узла."),$('attach'));
+    showFiles(items);
+    $('attachments').scrollIntoView({block:'nearest'});
+  };
   const cancel=$('cancel');
   cancel.insertAdjacentHTML('beforebegin',"<button type=\"button\" class=\"secondary bad\" hidden id=\"abortChat\">"+msg("Остановить")+"</button>");
   function settings(force) {
@@ -897,11 +977,17 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       $('deployment').innerHTML=options([['',msg("Авто")],...ids.map(n=>[n,nodeLabel(n)])]);
     }
     const available=offers.filter(o=>!$('deployment').value||o.node===$('deployment').value);
+    fileOffers=op==='llm.chat'?available:[];
+    fileTypes=chatFileTypes(fileOffers.flatMap(o=>o.features));
+    $('chatMedia').hidden=!fileTypes.length;
+    $('fileTypes').textContent=fileTypes.map(t=>t.label).join(' · ');
+    $('chatFiles').accept=fileTypes.flatMap(t=>t.extensions.map(ext=>'.'+ext)).join(',');
+    showFiles([]);
     const external=[...new Set(available.filter(o=>o.external).map(o=>o.provider))];
     $('chatExternal').hidden=!external.length;
     $('sendOutside').required=external.length>0&&available.every(o=>o.external);
     $('sendOutside').checked=false;
-    $('chatDestination').textContent=msg("Текст и IP клиента могут получить")+" "+external.join(', ')+'.';
+    $('chatDestination').textContent=msg("Запрос, вложения и IP клиента могут получить")+" "+external.join(', ')+'.';
     const ranges=available.map(o=>o.tokens).filter(Boolean);
     const input=$('tokens');
     input.min=ranges.length?Math.min(...ranges.map(r=>r[0])):1;

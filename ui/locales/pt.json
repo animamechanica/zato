@@ -673,7 +673,6 @@
   "Отпечаток ·": "Impressão digital ·",
   "Без истории. Шлюз передаёт store=false.": "Sem histórico. O gateway envia store=false.",
   "Введите текст для векторизации…": "Digite o texto para incorporar…",
-  "Текст и IP клиента могут получить": "O texto e o IP do cliente podem ser enviados para",
   "Как подключиться": "Guia de conexão",
   "токены": "tokens",
   "Одновременно у клиента —": "Solicitações simultâneas por cliente —",
@@ -1032,5 +1031,14 @@
   "История отключена в настройках журнала.": "Histórico desativado nas configurações de registro.",
   "Срок хранения истёк": "Resultado expirado",
   "Скачать до": "Baixar até",
-  "Повтор с тем же ключом не создаст новую запись.": "A mesma chave de idempotência não gera outro áudio."
+  "Повтор с тем же ключом не создаст новую запись.": "A mesma chave de idempotência não gera outro áudio.",
+  "Прикрепить": "Anexar",
+  "Изображения": "Imagens",
+  "Аудио": "Áudio",
+  "Видео": "Vídeo",
+  "Документы": "Documentos",
+  "Не удалось прочитать файл.": "Não foi possível ler o arquivo.",
+  "Выберите непустой файл поддерживаемого формата.": "Escolha um arquivo não vazio em um formato compatível.",
+  "Нет узла, который принимает все эти вложения.": "Nenhum nó aceita todos estes anexos.",
+  "Запрос, вложения и IP клиента могут получить": "A solicitação, os anexos e o IP do cliente podem ser enviados para"
 }

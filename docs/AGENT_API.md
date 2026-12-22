@@ -157,6 +157,66 @@ print(rid, answer["choices"][0]["finish_reason"])
 Если у модели нет max_tokens, выбери совместимый профиль. Не снимай
 ограничения ключа и private-only для обхода отказа.
 
+## Вложения в Chat Completions
+
+В /v1/models поле architecture показывает типы входа и выхода, доступные
+ключу хотя бы на одном маршруте модели. Для отправки выбери одну строку
+llm.chat в /api/v1/catalog. В её features должны быть сразу все нужные
+возможности. Например, для картинки и записи нужны input_image и input_audio
+в одной строке. Для потока там же нужен sse.
+
+Передай в messages[].content сообщения user массив частей в нужном порядке.
+Вложение уходит на узел вместе с текстом. Шлюз не скачивает, не преобразует
+и не сохраняет файлы. Условия хранения на стороне провайдера могут отличаться.
+
+| features    | type        | Данные внутри одноимённого объекта             |
+|-------------|-------------|------------------------------------------------|
+| input_image | image_url   | url с data:image/png;base64, и данными         |
+| input_audio | input_audio | data в Base64 без префикса, format wav или mp3 |
+| input_audio | audio_url   | url с data:audio/wav;base64, и данными         |
+| input_video | video_url   | url с data:video/mp4;base64, и данными         |
+| input_file  | file        | file_data в Base64, необязательный filename   |
+
+Пример для локальных файлов. Функция использует invoke из раздела выше.
+Перед вызовом убедись, что выбранные форматы поддерживаются самой моделью.
+
+```python
+from base64 import b64encode
+from pathlib import Path
+
+
+def describe_clip(offer, movie, speech, limit):
+    required = {"input_video", "input_audio"}
+    if offer["operation"] != "llm.chat" or not required.issubset(
+            offer["features"]):
+        raise ValueError("Нужен один маршрут для видео и аудио")
+    video = b64encode(Path(movie).read_bytes()).decode("ascii")
+    audio = b64encode(Path(speech).read_bytes()).decode("ascii")
+    parts = [
+        {"type": "text", "text": "Сопоставь видео и комментарий."},
+        {"type": "video_url",
+         "video_url": {"url": "data:video/mp4;base64," + video}},
+        {"type": "input_audio", "input_audio": {"data": audio, "format": "wav"}}
+    ]
+    fields = {"messages": [{"role": "user", "content": parts}],
+              "max_tokens": limit}
+    return invoke(offer, "/v1/chat/completions", fields)
+```
+
+Форматы audio_url и video_url зависят от провайдера. Ссылки HTTP(S) вместо
+data URL требуют remote_media. Ссылку получает и открывает провайдер.
+Не передавай секреты в URL. Для file не используй путь или чужой file_id.
+Весь JSON с Base64 должен поместиться в max_input_bytes и 8 МиБ. При
+media_unsupported выбери совместимый маршрут. Не удаляй вложение молча.
+
+Для звукового ответа нужны output_audio и параметры modalities и audio.
+Передай modalities равным ["text", "audio"], а audio объектом с полями
+voice и format. Имя голоса выбирает клиент из поддерживаемых провайдером.
+Читай message.audio.data или delta.audio.data в потоке. Для генерации
+изображения или видео через Chat нужны output_image или output_video
+и соответствующее значение image или video в modalities. Схему результата
+определяет провайдер. Лимит обычного JSON с медиарезультатом — 32 МиБ.
+
 ## Инструменты в Chat Completions
 
 В GET /api/v1/catalog проверь parameters одной подходящей строки llm.chat.
@@ -508,12 +568,21 @@ nodes[].discovery.mode. Каждый POST discovery требует If-Match
   "node": "local",
   "action": "chat",
   "offer": "local.chat",
+  "media": ["input_image"],
   "max_input_bytes": 8388608,
   "max_tokens": 32768
 }
 ```
 
 Это пример значений. Оба лимита необязательны, пропуск сохраняет текущий.
+При новом подключении ZATO читает input_modalities и output_modalities
+из architecture или самой записи /v1/models. Это декларация провайдера.
+На существующем маршруте action=scan покажет заявленные возможности в
+rows[].media. Для изменения action=chat принимает полный список media.
+Пропуск сохраняет текущие возможности, пустой массив отключает вложения и
+медиаответы. Разрешай remote_media только при контроле сетевого доступа
+на стороне провайдера. Автозамена ревизии с другими возможностями пропускается.
+Проверь реальный файл после активации. Обычная проба проверяет только текст.
 Для внешнего провайдера нужно подтверждение external=true. Импортированные
 маршруты меняют на исходном шлюзе. Проверка отправляет короткий Chat
 и проверяет SSE, если он включён. Ответ содержит digest черновика.
