@@ -160,6 +160,13 @@ def reports(admin, op, ids, rows):
     assert metrics["ttfb_ms"] == [sum(first_bytes), len(first_bytes)]
     assert total["ttft_p95_ms"] == first_tokens[0]
     assert metrics["ttft_ms"] == [first_tokens[0], 1]
+    stream, = [r for r in rows if r.get("gateway_ttft_ms") is not None]
+    assert 0 <= stream["gateway_ttft_ms"] <= stream["gateway_ms"]
+    assert 0 <= stream["gateway_stream_ms"] <= stream["gateway_ms"]
+    assert stream["sse_events"] == total["sse_events"] == 2
+    assert total["gateway_ttft_samples"] == total["gateway_stream_samples"] == 1
+    assert total["gateway_ttft_p50_ms"] == total["gateway_ttft_p95_ms"]
+    assert abs(total["gateway_ms_per_1k_events"] - stream["gateway_stream_ms"] * 500) < 1e-6
 
     groups = dict(tenant={"alpha": 2, "beta": 19}, key_id=dict(zip(ids, [1, 1, 19])),
                   app={"my-editor": 2, "notes": 2, "curl": 1, "unknown": 16},
@@ -202,7 +209,8 @@ def reports(admin, op, ids, rows):
         unit = 60_000 if hours <= 24 else 3600_000 if hours <= 720 else 86_400_000
         assert period["start"] % unit == period["step"] % unit == 0
         for field in ("requests", "errors", "cache_samples", "cache_input", "cached",
-                      "gateway_samples", "upstream_samples"):
+                      "gateway_samples", "upstream_samples", "gateway_ttft_samples",
+                      "gateway_stream_samples", "sse_events"):
             assert sum(b[field] for b in period["series"]) == total[field]
     return full
 

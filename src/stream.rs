@@ -6,6 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::stream::unfold;
+use serde::Deserialize;
 use serde_json::Value;
 use std::io;
 use zato::usage::{Trace, Usage};
@@ -20,6 +21,46 @@ pub enum Kind {
 pub const MAX_ARTIFACT: usize = 256 * 1024 * 1024;
 const MAX_OBSERVED: usize = 64 * 1024;
 
+// Only skip building a Value for a fully validated, ordinary text delta
+// after TTFT is known. Unknown fields (including errors, timings and tools),
+// non-null usage and escaped strings fall back to the full parser. Serde's
+// IgnoredAny would skip validation of some malformed strings and numbers.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct TextChunk<'a> {
+    id: &'a str,
+    object: &'a str,
+    created: u64,
+    model: &'a str,
+    system_fingerprint: Option<&'a str>,
+    #[serde(borrow)]
+    choices: [TextChoice<'a>; 1],
+    #[serde(default)]
+    usage: (),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct TextChoice<'a> {
+    index: u64,
+    #[serde(borrow)]
+    delta: TextDelta<'a>,
+    #[serde(default)]
+    logprobs: (),
+    finish_reason: (),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct TextDelta<'a> {
+    content: Option<&'a str>,
+    reasoning_content: Option<&'a str>,
+    reasoning: Option<&'a str>,
+}
+
 #[derive(Default)]
 struct Observer {
     check_model: Option<String>,
@@ -33,6 +74,7 @@ struct Observer {
     done: bool,
     error: bool,
     token: bool,
+    events: u64,
 }
 
 impl Observer {
@@ -49,14 +91,38 @@ impl Observer {
     }
 
     fn observe(&mut self, chunk: &[u8], usage: &mut Usage) {
+        // Most HTTP reads contain exactly one complete data line. Borrow it
+        // directly, but never bypass an unfinished line or a multi-line event.
+        if self.line.is_empty()
+            && self.data.is_empty()
+            && !self.oversized
+            && chunk.len() < MAX_OBSERVED
+            && let Some(data) = chunk.strip_prefix(b"data:")
+            && let Some(event) = data
+                .strip_suffix(b"\n\n")
+                .or_else(|| data.strip_suffix(b"\r\n\r\n"))
+            && !event.contains(&b'\n')
+        {
+            self.event(event.trim_ascii(), usage);
+        } else {
+            self.consume_lines(chunk, usage);
+        }
+        if self.parse_failed {
+            *usage = Usage::default();
+        }
+    }
+
+    fn consume_lines(&mut self, chunk: &[u8], usage: &mut Usage) {
         for &b in chunk {
             if b == b'\n' {
                 if self.line.last() == Some(&b'\r') {
                     self.line.pop();
                 }
                 if self.line.is_empty() && !self.oversized {
-                    self.event(usage);
-                    self.data.clear();
+                    let mut data = std::mem::take(&mut self.data);
+                    self.event(data.trim_ascii(), usage);
+                    data.clear();
+                    self.data = data;
                 } else if let Some(data) = self.line.strip_prefix(b"data:") {
                     let data = data.strip_prefix(b" ").unwrap_or(data);
                     if !self.oversized && self.data.len() + data.len() < MAX_OBSERVED {
@@ -76,13 +142,9 @@ impl Observer {
                 self.oversized = true;
             }
         }
-        if self.parse_failed {
-            *usage = Usage::default();
-        }
     }
 
-    fn event(&mut self, usage: &mut Usage) {
-        let event = self.data.trim_ascii();
+    fn event(&mut self, event: &[u8], usage: &mut Usage) {
         if event.is_empty() {
             return;
         }
@@ -96,6 +158,14 @@ impl Observer {
         }
         if self.terminal.is_some() {
             self.error = true;
+            return;
+        }
+        self.events += 1;
+        if self.token
+            && self.check_model.is_none()
+            && self.response_model.is_none()
+            && serde_json::from_slice::<TextChunk>(event).is_ok()
+        {
             return;
         }
         let text = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
@@ -204,7 +274,11 @@ pub fn relay(
             }),
         ),
     };
-    trace.hand_off();
+    if observer.is_some() {
+        trace.start_sse();
+    } else {
+        trace.hand_off();
+    }
     let stop = permits.1.watch(trace.id);
     let initial = Some((upstream, trace, permits, observer, stop));
     let stream = unfold(initial, move |state| async move {
@@ -224,7 +298,11 @@ pub fn relay(
                 trace.record(chunk.len());
                 if let Some(obs) = &mut observer {
                     obs.observe(&chunk, &mut trace.usage);
-                    trace.stream_progress(obs.token, obs.outcome());
+                    trace.stream_progress(
+                        obs.token,
+                        obs.outcome(),
+                        (!obs.parse_failed).then_some(obs.events),
+                    );
                 }
                 trace.hand_off();
                 Some((Ok(chunk), Some((upstream, trace, permits, observer, stop))))
@@ -253,6 +331,75 @@ pub fn relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const TEXT: &str = r#"{"id":"a","object":"chat.completion.chunk","created":123,"model":"test","choices":[{"index":0,"delta":{"content":"ёж"},"finish_reason":null}]}"#;
+
+    #[test]
+    fn fast_chat_path_matches_full_observation_across_event_boundaries() {
+        assert!(serde_json::from_str::<TextChunk>(TEXT).is_ok());
+        let usage = r#"{"usage":{"prompt_tokens":12,"completion_tokens":3}}"#;
+        let stream = format!(
+            ": heartbeat\n\ndata: {TEXT}\n\ndata: {TEXT}\r\n\r\ndata: {TEXT}\n\ndata: {usage}\n\ndata: [DONE]\n\n"
+        );
+        for size in 1..=stream.len() {
+            let mut observer = Observer::default();
+            let mut counts = Usage::default();
+            for chunk in stream.as_bytes().chunks(size) {
+                observer.observe(chunk, &mut counts);
+            }
+            assert!(observer.token && !observer.parse_failed && counts.complete);
+            assert_eq!(observer.outcome(), Some("ok"));
+            assert_eq!(observer.events, 4);
+            assert_eq!(counts.completion_tokens, Some(3));
+        }
+        let mut observer = Observer::default();
+        let mut counts = Usage::default();
+        for event in stream.split_inclusive("\n\n") {
+            observer.observe(event.as_bytes(), &mut counts);
+        }
+        assert_eq!(observer.events, 4);
+        assert!(counts.complete);
+    }
+
+    #[test]
+    fn ordinary_deltas_cannot_hide_malformed_data_usage_or_errors() {
+        let first = format!("data: {TEXT}\n\n");
+        let mut cases = vec![
+            TEXT.replace("ёж", r#"\uD800"#).into_bytes(),
+            TEXT.replace("123", "1e9999").into_bytes(),
+            TEXT.replace(
+                r#""ёж""#,
+                &format!("{}0{}", "[".repeat(150), "]".repeat(150)),
+            )
+            .into_bytes(),
+        ];
+        let mut invalid = TEXT.as_bytes().to_vec();
+        invalid[TEXT.find("ёж").unwrap()] = 0xff;
+        cases.push(invalid);
+        for bad in cases {
+            let mut obs = Observer::default();
+            let mut usage = Usage::default();
+            obs.observe(first.as_bytes(), &mut usage);
+            obs.observe(&[b"data: ", bad.as_slice(), b"\n\n"].concat(), &mut usage);
+            assert!(obs.parse_failed);
+        }
+        for extra in [
+            r#""usage":{"prompt_tokens":2,"completion_tokens":3}"#,
+            r#""error":{"message":"failed"}"#,
+            r#""timings":{"predicted_ms":1}"#,
+            r#""id":"duplicate""#,
+        ] {
+            let json = format!("{{{extra},{}", &TEXT[1..]);
+            assert!(serde_json::from_str::<TextChunk>(&json).is_err());
+            let mut obs = Observer::default();
+            let mut usage = Usage::default();
+            obs.observe(first.as_bytes(), &mut usage);
+            obs.observe(format!("data: {json}\n\n").as_bytes(), &mut usage);
+            assert_eq!(obs.error, extra.starts_with("\"error\""));
+            assert_eq!(usage.complete, extra.starts_with("\"usage\""));
+            assert!(!obs.parse_failed);
+        }
+    }
+
     #[test]
     fn splits_inside_utf8_and_crlf() {
         let data = ": comment\r\n\r\ndata: {\"delta\":\"ёж\"}\r\n\r\ndata: {\"usage\":\r\ndata: {\"prompt_tokens\":1,\"completion_tokens\":3}}\r\n\r\ndata: [DONE]\r\n\r\n";
@@ -293,11 +440,12 @@ mod tests {
         for done in [false, true] {
             let mut trace = Trace::start(uuid::Uuid::new_v4(), 1, recent.clone(), &route);
             trace.status = Some(200);
+            trace.start_sse();
             let mut obs = Observer::default();
             let mut chunk = |data: &str| {
                 trace.record(data.len());
                 obs.observe(data.as_bytes(), &mut trace.usage);
-                trace.stream_progress(obs.token, obs.outcome());
+                trace.stream_progress(obs.token, obs.outcome(), Some(obs.events));
                 obs.token
             };
             assert!(!chunk(
@@ -320,6 +468,9 @@ mod tests {
             let row = &recent.snapshot()[0];
             assert_eq!(row["outcome"], if done { "ok" } else { "incomplete" });
             assert_eq!(row["ttft_ms"].is_number(), done);
+            assert_eq!(row["gateway_ttft_ms"].is_number(), done);
+            assert_eq!(row["sse_events"], if done { 4 } else { 1 });
+            assert!(row["gateway_stream_ms"].is_number());
             assert_eq!(row["usage"]["complete"], done);
             if done {
                 assert_eq!(row["usage"]["input_cache_read"], 5);

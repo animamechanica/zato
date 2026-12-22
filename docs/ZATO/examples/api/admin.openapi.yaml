@@ -1061,8 +1061,35 @@ components:
         ttft_samples: {type: integer, minimum: 0}
         ttft_p95_ms: {type: [integer, 'null'], minimum: 0}
         gateway_p50_ms: {type: [number, 'null'], minimum: 0}
-        gateway_p95_ms: {type: [number, 'null'], minimum: 0}
+        gateway_p95_ms:
+          type: [number, 'null']
+          minimum: 0
+          description: |
+            Cumulative gateway wall time per request, including the whole
+            stream. Excludes measured upstream and client waits.
         gateway_samples: {type: integer, minimum: 0}
+        gateway_ttft_p50_ms: {type: [number, 'null'], minimum: 0}
+        gateway_ttft_p95_ms:
+          type: [number, 'null']
+          minimum: 0
+          description: |
+            Gateway time through the chunk with the first observed token.
+            Included in gateway time per request. Excludes measured waits.
+        gateway_ttft_samples: {type: integer, minimum: 0}
+        gateway_stream_samples: {type: integer, minimum: 0}
+        sse_events:
+          type: integer
+          minimum: 0
+          description: |
+            Observed SSE data events including usage. Excludes comments,
+            empty data, [DONE] and streams with parse failures.
+        gateway_ms_per_1k_events:
+          type: [number, 'null']
+          minimum: 0
+          description: |
+            1000 times the sum of gateway_stream_ms divided by total
+            sse_events. Includes relay work only, excluding request setup
+            and measured waits. Null without observed events.
         upstream_p50_ms: {type: [number, 'null'], minimum: 0}
         upstream_p95_ms: {type: [number, 'null'], minimum: 0}
         upstream_samples: {type: integer, minimum: 0}
@@ -1213,7 +1240,8 @@ components:
             service.* names.
           propertyNames:
             anyOf:
-            - enum: [headers_ms, gateway_ms, upstream_ms, input_bytes,
+            - enum: [headers_ms, gateway_ms, gateway_ttft_ms,
+                gateway_stream_ms, sse_events, upstream_ms, input_bytes,
                 output_bytes, ms, attempts, long_input,
                 ttfb_ms, ttft_ms, prompt_tokens, completion_tokens,
                 input_cache_read, input_cache_write, input_uncached,

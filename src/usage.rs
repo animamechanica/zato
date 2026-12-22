@@ -489,6 +489,8 @@ impl Recent {
             "tenant":event["tenant_id"], "key_id":event["key_id"], "app":event["app"],
             "headers_ms":event["headers_ms"], "ttfb_ms":event["ttfb_ms"], "ttft_ms":event["ttft_ms"],
             "gateway_ms":event["gateway_ms"], "upstream_ms":event["upstream_ms"],
+            "gateway_ttft_ms":event["gateway_ttft_ms"],
+            "gateway_stream_ms":event["gateway_stream_ms"], "sse_events":event["sse_events"],
             "provider":event["provider"], "usage_source":event["usage_source"],
             "input_bytes":event["input_bytes"], "output_bytes":event["output_bytes"],
             "output_limit":event["output_limit"], "output_limit_exceeded":event["output_limit_exceeded"],
@@ -522,13 +524,17 @@ impl WaitTime {
     }
 
     pub async fn measure<F: Future>(&self, future: F) -> F::Output {
+        self.measure_since(Instant::now(), future).await
+    }
+
+    async fn measure_since<F: Future>(&self, start: Instant, future: F) -> F::Output {
         struct Guard<'a>(&'a WaitTime, Instant);
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
                 self.0.add(self.1.elapsed());
             }
         }
-        let _guard = Guard(self, Instant::now());
+        let _guard = Guard(self, start);
         future.await
     }
 }
@@ -540,6 +546,9 @@ pub struct Trace {
     client_wait: Arc<WaitTime>,
     upstream_wait: WaitTime,
     handed_off: Option<Instant>,
+    sse_start_us: Option<u128>,
+    sse_events: Option<u64>,
+    first_token: bool,
     meta: Value,
     attempt: Option<Instant>,
     attempts: usize,
@@ -584,6 +593,9 @@ impl Trace {
             client_wait: Arc::default(),
             upstream_wait: WaitTime::default(),
             handed_off: None,
+            sse_start_us: None,
+            sse_events: None,
+            first_token: false,
             attempt: None,
             attempts: 0,
             finished: false,
@@ -631,21 +643,27 @@ impl Trace {
         self.handed_off = Some(Instant::now());
     }
 
+    // Measure the relay separately from authentication, upload and routing.
+    // Reuse the same boundary as the first downstream hand-off.
+    pub fn start_sse(&mut self) {
+        let now = Instant::now();
+        self.sse_start_us = Some(self.gateway_time(now).as_micros());
+        self.handed_off = Some(now);
+    }
+
     pub async fn upstream<F: Future>(&mut self, future: F) -> F::Output {
+        let start = Instant::now();
         if let Some(at) = self.handed_off.take() {
-            self.client_wait.add(at.elapsed());
+            self.client_wait.add(start.duration_since(at));
         }
-        self.upstream_wait.measure(future).await
+        self.upstream_wait.measure_since(start, future).await
     }
 
     // Wall time inside this handler (including local storage and scheduling),
     // not CPU time. Subtract waits once, before rounding to microseconds.
-    fn timings(&self, end: Instant) -> (f64, Option<f64>) {
-        let ms = |d: Duration| d.as_micros() as f64 / 1000.0;
-        let upstream = self.upstream_wait.elapsed();
+    fn gateway_time(&self, end: Instant) -> Duration {
         let elapsed = self.handed_off.unwrap_or(end).duration_since(self.started);
-        let gateway = elapsed.saturating_sub(self.client_wait.elapsed() + upstream);
-        (ms(gateway), (self.attempts > 0).then(|| ms(upstream)))
+        elapsed.saturating_sub(self.client_wait.elapsed() + self.upstream_wait.elapsed())
     }
 
     pub fn model_revision(&mut self, model: Option<&crate::registry::Model>) {
@@ -680,10 +698,19 @@ impl Trace {
         }
         self.bytes += n;
     }
-    pub fn stream_progress(&mut self, token: bool, terminal: Option<&'static str>) {
-        if token && self.meta.get("ttft_ms").is_none() {
-            self.meta["ttft_ms"] = json!(self.started.elapsed().as_millis());
+    pub fn stream_progress(
+        &mut self,
+        token: bool,
+        terminal: Option<&'static str>,
+        events: Option<u64>,
+    ) {
+        if token && !self.first_token {
+            self.first_token = true;
+            let now = Instant::now();
+            self.meta["ttft_ms"] = json!(now.duration_since(self.started).as_millis());
+            self.meta["gateway_ttft_ms"] = json!(self.gateway_time(now).as_micros() as f64 / 1000.);
         }
+        self.sse_events = events;
         self.stream_outcome = terminal;
     }
     pub fn websocket_end(&mut self, input: usize, code: u16, outcome: &str) {
@@ -767,9 +794,18 @@ impl Trace {
         });
         v["dropped_events"] = json!(DROPPED.load(Ordering::Relaxed));
         if event == "request_finished" {
-            let (gateway, upstream) = self.timings(end);
-            v["gateway_ms"] = json!(gateway);
-            v["upstream_ms"] = json!(upstream);
+            let gateway_us = self.gateway_time(end).as_micros();
+            v["gateway_ms"] = json!(gateway_us as f64 / 1000.);
+            v["upstream_ms"] = json!(
+                (self.attempts > 0)
+                    .then(|| self.upstream_wait.elapsed().as_micros() as f64 / 1000.)
+            );
+            if let (Some(start), Some(count)) = (self.sse_start_us, self.sse_events)
+                && count > 0
+            {
+                v["sse_events"] = json!(count);
+                v["gateway_stream_ms"] = json!(gateway_us.saturating_sub(start) as f64 / 1000.);
+            }
             self.recent.record(&v);
         }
         if stderr_enabled() && LOG.try_send(v).is_err() {
@@ -810,7 +846,7 @@ mod tests {
         trace.started -= us(40_000);
         let start = trace.started;
         trace.client_wait.add(us(8_000));
-        assert_eq!(trace.timings(start + us(8_123)), (0.123, None));
+        assert_eq!(trace.gateway_time(start + us(8_123)), us(123));
         trace.attempt("m", "m", "a", "a", 0);
         trace.upstream_wait.add(us(2_000));
         trace.retry();
@@ -820,7 +856,7 @@ mod tests {
         // response is dropped belongs to neither the gateway nor upstream.
         trace.handed_off = Some(start + us(21_000));
         trace.status = Some(200);
-        trace.stream_progress(true, Some("ok"));
+        trace.stream_progress(true, Some("ok"), Some(1));
         drop(trace);
         let row = &recent.snapshot()[0];
         assert_eq!(row["attempts"], 2);

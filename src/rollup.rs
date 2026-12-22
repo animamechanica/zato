@@ -45,6 +45,9 @@ impl Summary {
         for field in [
             "headers_ms",
             "gateway_ms",
+            "gateway_ttft_ms",
+            "gateway_stream_ms",
+            "sse_events",
             "upstream_ms",
             "input_bytes",
             "output_bytes",
@@ -156,9 +159,22 @@ pub struct Totals {
     #[serde(default)]
     gateway_us: Histogram,
     #[serde(default)]
+    gateway_ttft_us: Histogram,
+    #[serde(default)]
+    stream: StreamTotals,
+    #[serde(default)]
     upstream_us: Histogram,
     ttfb: Histogram,
     ttft: Histogram,
+}
+
+// Merge the numerators and denominators, not per-request rates. Legacy
+// requests without event counts must not contribute any gateway time.
+#[derive(Default, Serialize, Deserialize)]
+struct StreamTotals {
+    relay_us: u64,
+    events: u64,
+    samples: usize,
 }
 
 // A request may have zero model attempts, multiple retries, or many images.
@@ -227,6 +243,10 @@ impl Totals {
         self.cached += other.cached;
         self.durations.merge(&other.durations);
         self.gateway_us.merge(&other.gateway_us);
+        self.gateway_ttft_us.merge(&other.gateway_ttft_us);
+        self.stream.relay_us += other.stream.relay_us;
+        self.stream.events += other.stream.events;
+        self.stream.samples += other.stream.samples;
         self.upstream_us.merge(&other.upstream_us);
         self.ttfb.merge(&other.ttfb);
         self.ttft.merge(&other.ttft);
@@ -237,6 +257,17 @@ impl Totals {
         self.errors += usize::from(r["outcome"] != "ok");
         self.durations.observe(&r["ms"]);
         self.gateway_us.observe_fractional_ms(&r["gateway_ms"]);
+        self.gateway_ttft_us
+            .observe_fractional_ms(&r["gateway_ttft_ms"]);
+        if let (Some(events), Some(ms)) =
+            (r["sse_events"].as_u64(), r["gateway_stream_ms"].as_f64())
+            && events > 0
+            && ms >= 0.0
+        {
+            self.stream.events += events;
+            self.stream.relay_us += (ms * 1000.).round() as u64;
+            self.stream.samples += 1;
+        }
         self.upstream_us.observe_fractional_ms(&r["upstream_ms"]);
         self.ttfb.observe(&r["ttfb_ms"]);
         self.ttft.observe(&r["ttft_ms"]);
@@ -270,6 +301,12 @@ impl Totals {
             "gateway_p50_ms":self.gateway_us.fractional_ms(50),
             "gateway_p95_ms":self.gateway_us.fractional_ms(95),
             "gateway_samples":self.gateway_us.count(),
+            "gateway_ttft_p50_ms":self.gateway_ttft_us.fractional_ms(50),
+            "gateway_ttft_p95_ms":self.gateway_ttft_us.fractional_ms(95),
+            "gateway_ttft_samples":self.gateway_ttft_us.count(),
+            "sse_events":self.stream.events,
+            "gateway_stream_samples":self.stream.samples,
+            "gateway_ms_per_1k_events":(self.stream.events>0).then(|| self.stream.relay_us as f64 / self.stream.events as f64),
             "upstream_p50_ms":self.upstream_us.fractional_ms(50),
             "upstream_p95_ms":self.upstream_us.fractional_ms(95),
             "upstream_samples":self.upstream_us.count(),
@@ -282,6 +319,35 @@ impl Totals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stream_cost_is_event_weighted_and_old_buckets_stay_unknown() {
+        let mut old = serde_json::to_value(Summary::default()).unwrap();
+        let totals = old["totals"].as_object_mut().unwrap();
+        totals.remove("gateway_ttft_us");
+        totals.remove("stream");
+        let mut summary: Summary = serde_json::from_value(old).unwrap();
+        summary.record(&json!({"gateway_ms":90,"ttft_ms":7}));
+        let unknown = serde_json::from_value::<Summary>(serde_json::to_value(&summary).unwrap())
+            .unwrap()
+            .totals
+            .result();
+        assert!(unknown["gateway_ms_per_1k_events"].is_null());
+        assert!(unknown["gateway_ttft_p95_ms"].is_null());
+        summary.record(
+            &json!({"gateway_ms":5,"gateway_ttft_ms":0,"gateway_stream_ms":1.5,"sse_events":100}),
+        );
+        let mut other = Summary::default();
+        other.record(&json!({"gateway_ms":50,"gateway_ttft_ms":0.84,"gateway_stream_ms":8.5,"sse_events":900}));
+        summary.merge(&other);
+        let result = summary.totals.result();
+        assert_eq!(result["gateway_ttft_samples"], 2);
+        assert_eq!(result["gateway_ttft_p50_ms"], 0.0);
+        assert_eq!(result["gateway_ttft_p95_ms"], 0.84);
+        assert_eq!(result["gateway_stream_samples"], 2);
+        assert_eq!(result["sse_events"], 1000);
+        assert_eq!(result["gateway_ms_per_1k_events"], 10.0);
+    }
+
     #[test]
     fn old_buckets_merge_without_inventing_gateway_samples() {
         let mut old = Summary::default();
