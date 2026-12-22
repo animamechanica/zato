@@ -164,7 +164,7 @@ td .row svg {width:18px}
 .filter {display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px}
 .filter label {position:relative;flex:1;min-width:min(100%,220px)}
 .filter svg {position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted-foreground)}
-.filter .ui-control {background:var(--surface-2);border-width:1px;min-height:40px;padding-block:6px}
+.filter .ui-control {background-color:var(--surface-2);border-width:1px;min-height:40px;padding-block:6px}
 .filter input.ui-control {padding-left:40px;min-height:100%}
 .filter select {width:auto;max-width:100%}
 @container(max-width:900px){
@@ -500,7 +500,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .telemetry .stats:empty {display:none}
 .plot .plotHead {min-height:32px;gap:8px}
 .plotHead span {margin-left:auto;white-space:nowrap}
-#chooseMetric {flex:1;min-width:0;min-height:32px;padding:2px 6px;font-family:var(--font-sans);font-weight:750;border-width:1px}
+#chooseMetric {flex:1;min-width:0;min-height:32px;padding-block:2px;padding-left:9px;font-family:var(--font-sans);font-weight:750;border-width:1px}
 .split .detailAction {margin-bottom:14px}
 .compactTime {white-space:normal}
 @container(min-width:681px){.compactTime {display:none}}

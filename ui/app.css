@@ -229,7 +229,20 @@ pre {
 .ui-control:disabled { cursor:not-allowed; color:var(--muted-foreground); background:var(--surface-2); border-color:var(--border-subtle); }
 .ui-control[aria-invalid="true"] { border-color:var(--danger); background:var(--danger-muted); }
 .ui-control[readonly] { background:var(--surface-2); }
-select.ui-control { padding-right:28px; }
+/* The native picker still handles input, keyboard and accessibility. */
+@media not (forced-colors: active) {
+  select.ui-control:not([multiple]):is(:not([size]), [size="1"]) {
+    appearance: none;
+    padding-right: 36px;
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 16px 16px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 6 4.5 4.5L12.5 6' fill='none' stroke='%2336372f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  [data-tone="ink"] select.ui-control:not([multiple]):is(:not([size]), [size="1"]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 6 4.5 4.5L12.5 6' fill='none' stroke='%23e6e7db' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
 .ui-segmented { display:inline-flex; max-width:100%; flex-wrap:wrap; gap:2px; padding:2px; border:2px solid var(--ink); border-radius:var(--radius-pill); background:var(--ink); }
 .ui-segmented button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:32px; min-width:44px; border:2px solid transparent; border-radius:var(--radius-pill); padding:3px 14px; background:transparent; color:#e6e7db; font-size:16px; line-height:20px; font-weight:800; cursor:pointer; }
 .ui-segmented button > svg { width:18px; height:18px; flex-shrink:0; stroke-width:2; }
