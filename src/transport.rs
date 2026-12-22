@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn address_classes() {
-        assert!(public_v4("91.210.169.63".parse().unwrap()));
+        assert!(public_v4("8.8.8.8".parse().unwrap()));
         for ip in [
             "127.0.0.1",
             "10.0.0.1",

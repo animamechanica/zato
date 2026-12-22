@@ -1,10 +1,32 @@
-/.DS_Store
-.DS_Store
-/target/
-/local-state/
+# Local operator data and private project material
+/.private/
+/local-state
+/state/
+/todo/
 /todo-legacy/
+/new_todo/
+/AGENTS.md
+/DESIGN.md
+/zato-design-kit/
+/deploy/
 .env
+.env.*
+!.env.example
 *.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.sqlite*
 *.db*
+*.zip
+*.bundle
+*.tar.gz
+
+# Build and editor caches
+/target/
+.DS_Store
 __pycache__/
 .venv/
+.ruff_cache/
+.obsidian/

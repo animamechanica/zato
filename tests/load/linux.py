@@ -16,7 +16,6 @@ import wire
 
 @contextmanager
 def proxy(folder, url):
-    guest_https.HOST = "127.0.0.1"
     with guest_https.ingress(folder, url) as (port, pem):
         ctx = ssl.create_default_context(cadata=pem)
         address = f"https://127.0.0.1:{port}"
