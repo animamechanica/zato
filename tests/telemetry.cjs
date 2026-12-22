@@ -232,14 +232,20 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
         await page.setViewportSize({width,height:840});
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
         await page.locator('[data-part=summary] .reportStats').evaluate(el=>el.scrollIntoView({block:'start'}));
-        const heading=page.locator('.stat:has(#gatewayFirst) .metric-heading');
-        assert(await heading.evaluate(el=>{
-          const label=el.firstElementChild.getBoundingClientRect();
-          const badge=el.lastElementChild.getBoundingClientRect();
-          return label.right<badge.left && badge.right<=el.getBoundingClientRect().right+1 &&
-            (innerWidth<1366 || label.height<=parseFloat(getComputedStyle(el).lineHeight)+1);
-        }),lang+' first token heading at '+width);
+        const heading=page.locator('.stat:has(#gatewayFirst) .metric-label');
+        assert.equal(await heading.innerText(),'ZATO TTFT · p95');
+        assert(await heading.evaluate(el=>el.clientHeight<=26&&el.scrollWidth<=el.clientWidth+1),
+          lang+' first token heading at '+width);
         await shot(lang+'-summary-'+width);
+        if(width===390){
+          await heading.tap();
+          await page.waitForSelector('#metric-tip-gatewayFirst');
+          assert.equal(await page.innerText('#metric-tip-gatewayFirst'),
+            lang==='ru'?'ZATO до первого токена':'ZATO to first token');
+          await shot(lang+'-metric-tip');
+          await page.tap('#gatewayFirst');
+          assert(!await page.isVisible('#metric-tip-gatewayFirst'));
+        }
         await page.locator('#requestsPlot').evaluate(el=>el.scrollIntoView({block:'center'}));
         await page.mouse.move(1,1);
         await page.evaluate(()=>document.activeElement.blur());

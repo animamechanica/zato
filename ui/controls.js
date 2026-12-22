@@ -3,6 +3,42 @@ const esc = value => String(value ?? '—').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
 const code = v => '<code>'+esc(v)+'</code>';
 
+function metricLabel(label,percentile='',id=''){
+  const suffix=percentile?' · '+esc(percentile):'';
+  const full='<span class="metric-label">'+esc(label)+suffix+'</span>';
+  const acronym={firstByte:'TTFB',gatewayFirst:'ZATO TTFT'}[id];
+  const short=acronym||{hitRate:msg("Кеш"),gatewayTime:'ZATO',gatewayRate:'ZATO / 1k SSE'}[id];
+  if(!short)return full;
+  const tip='metric-tip-'+id;
+  return '<div class="metric-heading">'+(acronym?'':full)+
+    '<button type="button" class="metric-label" aria-describedby="'+tip+'">'+esc(short)+suffix+'</button>'+
+    '<span role="tooltip" id="'+tip+'" hidden>'+esc(label)+'</span></div>';
+}
+
+// Keep the explanation out of the card layout, including on touch screens.
+let metricTip;
+function showMetricTip(button){
+  if(metricTip&&metricTip===button?.nextElementSibling)return;
+  if(metricTip)metricTip.hidden=true;
+  metricTip=button?.nextElementSibling;
+  if(!metricTip)return;
+  metricTip.hidden=false;
+  const top=innerWidth<1024?document.querySelector('.app-sidebar').getBoundingClientRect().bottom:0;
+  metricTip.classList.toggle('below',button.getBoundingClientRect().top<top+metricTip.offsetHeight+8);
+}
+document.addEventListener('pointerover',e=>{
+  if(e.pointerType!=='touch'&&e.target.matches('button.metric-label'))showMetricTip(e.target);
+});
+document.addEventListener('pointerout',e=>{
+  if(e.pointerType!=='touch'&&e.target.matches('button.metric-label'))showMetricTip();
+});
+document.addEventListener('click',e=>showMetricTip(e.target.closest('button.metric-label')));
+document.addEventListener('focusin',e=>{
+  if(e.target.matches('button.metric-label'))showMetricTip(e.target);
+});
+document.addEventListener('focusout',e=>{if(e.target.matches('button.metric-label'))showMetricTip()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')showMetricTip()});
+
 function filterChip(field,title,value){
   const label=esc(title+' · '+value);
   return '<button type="button" class="ui-filter-chip" data-remove-filter="'+esc(field)+'" aria-label="'+

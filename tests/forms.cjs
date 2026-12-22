@@ -219,10 +219,20 @@ async function run(page) {
     assert.equal(await page.innerText('#'+id),'Нет замеров');
   }
   const first=page.locator('.stat:has(#gatewayFirst)');
-  assert.equal(await first.locator('.metric-heading .ui-badge').innerText(),'p95');
-  assert.equal(await first.locator('.metric-heading span:first-child').innerText(),'ZATO до первого токена');
-  assert.equal(await first.locator('p,.metric-label').count(),0);
+  assert.equal(await first.locator('.metric-label').innerText(),'ZATO TTFT · p95');
+  assert.equal(await first.locator('p').count(),0);
+  assert.equal(await page.innerText('.stat:has(#firstByte) .metric-label'),'TTFB · p50');
   await shot('analytics-empty');
+  await first.locator('.metric-label').hover();
+  await shown('#metric-tip-gatewayFirst');
+  assert.equal(await page.innerText('#metric-tip-gatewayFirst'),'ZATO до первого токена');
+  await page.keyboard.press('Escape');
+  assert(!await page.isVisible('#metric-tip-gatewayFirst'));
+  await page.locator('.stat:has(#firstByte) .metric-label').focus();
+  await shown('#metric-tip-firstByte');
+  assert.equal(await page.innerText('#metric-tip-firstByte'),'До первого байта');
+  await page.keyboard.press('Tab');
+  assert(!await page.isVisible('#metric-tip-firstByte'));
   await click('logging');
   await shown('#logLocal');
   assert(!await page.isChecked('#logLocal'));
@@ -746,7 +756,13 @@ async function run(page) {
   await page.locator('#extra').evaluate(el=>el.open=false);
   await shown('[data-group="key_id"][aria-pressed=true]');
   assert.equal(await page.innerText('.drill'),'browser-client');
-  assert.equal(await page.getAttribute('.drill','title'),'browser-client');
+  assert.equal(await page.getAttribute('.drill','title'),null);
+  await page.mouse.move(1,1);
+  assert(!await page.isVisible('.drill svg'));
+  await page.locator('.split tbody tr').hover();
+  assert(await page.isVisible('.drill svg'));
+  assert.equal(await page.getAttribute('.drill use','href'),'#funnel');
+  assert(await page.locator('.drill svg').evaluate(svg=>svg.getBBox().width>0));
   assert(!await page.locator('#by-key_id').evaluate(el=>el.textContent.includes('zk_')));
   await page.click('.drill');
   await page.waitForFunction(()=>document.getElementById('by-key_id').value.startsWith('zk_'));
@@ -759,6 +775,9 @@ async function run(page) {
   await shown('#report:not([aria-busy])');
   assert.equal(await page.innerText('#requestCount'),'1');
   assert.equal(await page.getAttribute('.drill','aria-pressed'),'true');
+  await page.mouse.move(1,1);
+  assert(await page.isVisible('.drill svg'));
+  assert.equal(await page.getAttribute('.drill use','href'),'#check');
   assert.equal(await page.innerText('[data-remove-filter=app]'),'Приложение · zato-console');
   assert(!await page.locator('.comparisonFilters').evaluate(el=>el.textContent.includes('zk_')));
   await shot('analytics-app');

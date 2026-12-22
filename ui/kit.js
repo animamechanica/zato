@@ -45,6 +45,9 @@ function showFilters(){
   $('sampleFilters').innerHTML=filterChip('app',msg("Приложение"),'demo-agent')+filterChip('node',msg("Узел"),'alpha');
 }
 showFilters();
+const sampleMetrics=[[msg("До первого байта"),'p50','firstByte'],[msg("Ответ"),'p95'],
+  [msg("ZATO за запрос"),'p95','gatewayTime'],[msg("ZATO до первого токена"),'p95','gatewayFirst']];
+sampleMetrics.forEach((args,i)=>$('sampleMetrics').children[i].insertAdjacentHTML('afterbegin',metricLabel(...args)));
 $('sampleFilters').onclick=e=>e.target.closest('[data-remove-filter]')?.remove();
 $('resetKit').onclick=()=>{
   document.querySelectorAll('input,textarea,select:not(#language)').forEach(field=>{

@@ -189,6 +189,18 @@ async function checkInspector(page,check){
         }
         const select=document.querySelector('#chooseMetric');
         if(select){
+          const sheet=document.querySelector('.split');
+          const boxLeft=sheet.getBoundingClientRect().left+sheet.clientLeft;
+          const row=sheet.querySelector('tbody tr');
+          if(row){
+            const rect=row.getBoundingClientRect();
+            if(Math.abs(rect.left-boxLeft)>1||Math.abs(rect.right-boxLeft-sheet.clientWidth)>1)
+              issues.push('inset comparison row');
+          }
+          for(const label of document.querySelectorAll('[data-part=summary] .metric-label')){
+            if(label.clientWidth&&(label.scrollWidth>label.clientWidth+1||label.clientHeight>27))
+              issues.push('metric label does not fit '+label.innerText);
+          }
           const box=select.getBoundingClientRect();
           const peak=select.nextElementSibling.getBoundingClientRect();
           if(box.right>peak.left&&box.bottom>peak.top)issues.push('chart value covered');
@@ -265,6 +277,13 @@ async function checkInspector(page,check){
           assert.equal(await page.locator('.commands button:visible').count(),2);
           assert.equal(await page.innerText('#pageTitle'),titles[lang]);
           if(initial)assert.equal(await page.innerText('.commands .scanAll'),lang==='ru'?'Обновить модели':'Refresh models');
+        }
+        if(section==='requests'){
+          assert.equal(await page.locator('#filter').count(),1);
+          await page.selectOption('#filter','speech');
+          assert.equal(await page.locator('#results tbody tr').count(),1);
+          await page.selectOption('#filter','');
+          assert.equal(await page.locator('#results tbody tr').count(),ids.length);
         }
         for(const width of initial?[1440,1234,1024,937,887,768,757,717,712,600,559,480,450,390,370,320]:[1440,1234,1024,768,600,390,320]){
           await page.setViewportSize({width,height:840});

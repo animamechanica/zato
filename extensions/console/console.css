@@ -499,10 +499,17 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #report {grid-template-columns:minmax(0,1fr)}
 .reportStats {grid-template-columns:repeat(2,minmax(0,1fr))}
 .reportStats .stat {hyphens:none}
-.metric-heading {display:flex;align-items:flex-start;justify-content:space-between;gap:6px;
-  font:800 15px/20px var(--font-display);letter-spacing:-.02em;text-wrap:balance}
-.metric-heading .ui-badge {align-self:flex-start;flex:none;min-height:20px;padding:0 5px;
-  border:0;font:650 12px/20px var(--font-mono);text-transform:none;letter-spacing:0}
+.reportStats .metric-label {justify-self:start;font-size:13px;text-wrap:balance}
+.metric-heading {position:relative;display:flex;min-width:0;container-type:inline-size}
+.metric-heading:has([role=tooltip]:not([hidden])) {z-index:2}
+.metric-heading button.metric-label {cursor:help;white-space:nowrap}
+.metric-heading [role=tooltip] {position:absolute;bottom:calc(100% + 6px);left:0;z-index:2;
+  width:max-content;max-width:100%;padding:6px 9px;border-radius:var(--radius-sm);
+  background:var(--foreground);color:var(--surface-1);box-shadow:var(--shadow-1);
+  font:650 13px/1.4 var(--font-sans);pointer-events:none}
+.metric-heading .below {bottom:auto;top:calc(100% + 6px)}
+@container(width >= 220px){.metric-heading span.metric-label ~ * {display:none}}
+@container(width < 220px){.metric-heading span.metric-label {display:none}}
 @supports (grid-template-rows:subgrid){
   .reportStats .stat {display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:0;align-items:start}
 }
@@ -558,10 +565,22 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #report td:not(:first-child) {white-space:nowrap}
 #report td:first-child {overflow-wrap:anywhere}
 #report :is(th,td):last-child {width:auto;padding-right:0}
+.split table {margin-inline:calc(-1 * var(--gutter));width:calc(100% + 2 * var(--gutter))}
+@container(min-width:441px){
+  .split :is(th,td):first-child {padding-left:var(--gutter)}
+  #report .split :is(th,td):last-child {padding-right:var(--gutter)}
+}
+@container(min-width:441px) and (max-width:680px){
+  #report .split :is(th,td):nth-last-child(2) {padding-right:var(--gutter)}
+}
 .drill {text-align:left;overflow-wrap:anywhere;min-height:36px;font-size:14px}
 #report .split tr:has(.drill) {cursor:pointer}
 #report .split tr:has(.drill[aria-pressed=true]) {background:var(--accent-muted)}
 .drill svg {width:15px;height:15px;color:var(--muted-foreground)}
+.drill[aria-pressed=false] svg {visibility:hidden}
+@media(hover:hover) and (pointer:fine){
+  .split tr:hover .drill[aria-pressed=false] svg {visibility:visible}
+}
 .drill[aria-pressed=true] svg {color:inherit;stroke-width:3}
 .drill:hover {text-decoration:underline}
 .metricDetails summary {cursor:pointer;font-weight:800;min-height:32px;display:list-item;line-height:32px}
@@ -571,7 +590,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #extra td:first-child {width:50%}
 @container(max-width:440px){
   .split table,.split tbody,.split thead {display:block}
-  .split tr {display:grid;grid-template-columns:1fr 1fr 46%;align-items:baseline}
+  .split tr {display:grid;grid-template-columns:1fr 1fr 46%;align-items:baseline;padding-inline:var(--gutter)}
   .split tbody tr {border-top:1px solid var(--border-subtle);padding-bottom:8px}
   .split th:first-child {display:none}
   .split td {height:auto;border:0;padding-block:0}
@@ -593,9 +612,12 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   #reportFilters {grid-template-columns:repeat(2,minmax(0,1fr))}
   .sheet.plots {grid-template-columns:minmax(0,1fr);gap:18px}
   #report {gap:10px}
-  .metric-heading {font-size:14px;line-height:19px}
   .reportStats .stat strong {font-size:21px}
   .reportStats .stat strong.metric-empty {font-size:14px}
+}
+@media(max-width:369px){
+  .reportStats .stat {padding-inline:8px}
+  .reportStats .metric-label {font-size:12px;letter-spacing:-.02em;padding-inline:6px;gap:4px}
 }
 
 .split .detailAction {flex-wrap:wrap}

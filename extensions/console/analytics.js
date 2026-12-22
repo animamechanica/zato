@@ -77,10 +77,9 @@ function analyticsAction(section,item) {
   $('detail').append(link);
 }
 function stat(label,value,note,id='',percentile='') {
-  const badge=percentile?'<span class="ui-badge badge-neutral badge-tag">'+esc(percentile)+'</span>':'';
   const details=[].concat(note).filter(Boolean).map(part=>'<span>'+esc(part)+'</span>').join('');
   const empty=value==='—'&&!details;
-  return '<div class="stat"><div class="metric-heading"><span>'+esc(label)+'</span>'+badge+'</div>'+
+  return '<div class="stat">'+metricLabel(label,percentile,id)+
     '<strong'+(id?' id="'+id+'"':'')+(empty?' class="metric-empty"':'')+'>'+
     esc(empty?msg("Нет замеров"):value)+'</strong>'+(details?'<p>'+details+'</p>':'')+'</div>';
 }
@@ -232,7 +231,7 @@ function breakdown(data) {
     const name=esc(labelFor(data,field,label));
     const active=statsQuery.filters[field]===label;
     return '<tr><td>'+(label?'<button type="button" class="drill" data-field="'+field+'" data-label="'+esc(label)+
-      '" aria-pressed="'+active+'" title="'+name+'">'+name+icon(active?'check':'filter')+'</button>':name)+
+      '" aria-pressed="'+active+'">'+name+icon(active?'check':'funnel')+'</button>':name)+
     '</td><td>'+number(s.requests)+'</td><td class="wide">'+number(s.errors)+'</td><td class="wide">'+number(s.input)+'</td>'+
     '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+esc(elapsed(s.p95_ms))+
     '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>';
@@ -418,7 +417,7 @@ function drawReport(data) {
     [p50!=null?msg("Медиана ·")+" "+format(p50):'',samples(count)]:[],id,'p95');
   const summary='<section class="stats reportStats">'+stat(msg("Запросы"),number(t.requests),msg("Сбои и обрывы ·")+" "+number(t.errors),'requestCount')+
     stat(msg('Доля попаданий в кеш'),pct(t.hit_rate),cached,'hitRate')+
-    stat(msg("Первый байт"),ms(t.ttfb_ms),t.ttft_ms!=null?msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms):'','','p50')+
+    stat(msg("До первого байта"),ms(t.ttfb_ms),t.ttft_ms!=null?msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms):'','firstByte','p50')+
     timing(msg("Ответ"),t.p95_ms,t.p50_ms,t.duration_samples,'',elapsed)+
     timing(msg("Узел"),t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+
     timing(msg("ZATO за запрос"),t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
