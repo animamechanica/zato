@@ -22,6 +22,8 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       const metrics={gateway_ms:[40.32,7],upstream_ms:[5678,7],'service.diarization_ms':[360,2],'gufo.queue_ms':[0,1],
         'gufo.completion_tokens_per_second':[117,2],'service.audio_seconds':[50,2]};
       const values={requests:7,errors:1,gateway_samples:7,gateway_p95_ms:6.816,metrics,
+        gateway_ttft_p50_ms:.72,gateway_ttft_p95_ms:1.215,gateway_ttft_samples:5,
+        gateway_stream_samples:5,sse_events:2080,gateway_ms_per_1k_events:12.45,
         cache_samples:7,hit_rate:.85};
       Object.assign(data.total,values);
       data.metrics=metrics;
@@ -57,7 +59,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await route.fulfill({json:data});
     });
     const shot=async label=>{
-      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label);
       if(process.env.ZATO_SHOTS==='-')console.log('PNG',label,(await page.screenshot()).toString('base64'));
     };
     const geometry=()=>page.evaluate(()=>Array.from(document.querySelectorAll('.plot,.plot svg,.split'),el=>{
@@ -97,6 +99,17 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.selectOption('#chooseMetric','ttft_ms');
       await page.waitForSelector('#thirdPlot .chart-empty');
       assert.equal(await page.locator('#thirdPlot .chart-scale span').count(),0);
+      assert.match(await page.innerText('#gatewayFirst'),/1[.,]215/);
+      assert.match(await page.innerText('#gatewayRate'),/12[.,]45/);
+      await page.selectOption('#chooseMetric','gateway_ttft_p95_ms');
+      assert.match(await page.innerText('#thirdPlot .ui-chart-caption'),/· 5/);
+      for(const field of ['gateway_ttft_p95_ms','gateway_ttft_p50_ms','gateway_ms_per_1k_events']){
+        await page.selectOption('#chooseMetric',field);
+        assert.equal(await page.locator('#thirdPlot .isolated').count(),1);
+        const info=await page.getAttribute('#thirdPlot g[data-info*="#18"]','data-info');
+        assert.match(info,/5 \/ 7/);
+        if(field==='gateway_ms_per_1k_events')assert.match(info,/12[.,]45.*SSE.*2\D?080/);
+      }
       await page.selectOption('#chooseMetric','gateway_p95_ms');
       assert.equal(await page.locator('.telemetry').count(),2);
       assert.equal(await page.locator('#by-node option[value="b-01"]').count(),1);
@@ -164,6 +177,9 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       assert.equal(await point.locator('title').count(),0);
       for(const width of [1366,1024,390,320]){
         await page.setViewportSize({width,height:840});
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        await page.locator('.reportStats').evaluate(el=>el.scrollIntoView({block:'start'}));
+        await shot(lang+'-summary-'+width);
         await page.locator('#requestsPlot').evaluate(el=>el.scrollIntoView({block:'center'}));
         await page.mouse.move(1,1);
         await page.evaluate(()=>document.activeElement.blur());

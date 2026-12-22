@@ -34,6 +34,8 @@ const serviceMetrics={
 const metricNames={
   ...Object.fromEntries(Object.entries(serviceMetrics).map(([k,v])=>['service.'+k,v])),
   ms:msg("Общее время, мс"),gateway_ms:msg("Обработка в ZATO, мс"),upstream_ms:msg("Ожидание узла с сетью, мс"),
+  gateway_ttft_ms:msg("ZATO до первого токена")+', '+msg("мс"),
+  gateway_stream_ms:msg("ZATO при передаче SSE")+', '+msg("мс"),sse_events:msg("События SSE"),
   headers_ms:msg("До заголовков, мс"),ttfb_ms:msg("До первого байта, мс"),
   ttft_ms:msg("До первого токена SSE, мс"),input_bytes:msg("Вход, байт"),output_bytes:msg("Выход, байт"),
   attempts:msg("Попытки"),prompt_tokens:msg("Токены на входе"),completion_tokens:msg("Токены на выходе"),
@@ -123,7 +125,10 @@ const charts={
   cache_coverage:[msg("Запросы с данными о кеше"),pct],
   hit_rate:[msg("Попадания в кеш"),pct],p95_ms:[msg("Время ответа · p95"),elapsed],
   p50_ms:[msg("Время ответа · p50"),elapsed],
-  gateway_p95_ms:['ZATO · p95',ms],gateway_p50_ms:['ZATO · p50',ms],
+  gateway_p95_ms:[msg("ZATO за запрос")+' · p95',ms],gateway_p50_ms:[msg("ZATO за запрос")+' · p50',ms],
+  gateway_ttft_p95_ms:[msg("ZATO до первого токена")+' · p95',ms],
+  gateway_ttft_p50_ms:[msg("ZATO до первого токена")+' · p50',ms],
+  gateway_ms_per_1k_events:[msg("ZATO на 1000 событий"),ms],
   upstream_p95_ms:[msg("Ожидание узла · p95"),ms],upstream_p50_ms:[msg("Ожидание узла · p50"),ms],
   ttfb_ms:[msg("Первый байт · p50"),ms],
   ttft_p95_ms:[msg("Первый токен SSE · p95"),ms],
@@ -181,14 +186,16 @@ function chart(report,field) {
     ['requests','errors','attempts','model_calls','generations','input','output','cached'].includes(field)?'bars':'line';
   const peak=Math.max(...values.filter(Number.isFinite),0);
   const x=i=>stamp(report.start+i*report.step,report.step);
-  const info=i=>{
-    const n=values[i];
-    const row=report.series[i];
-    const count=field==='input'?row.metrics?.prompt_tokens?.[1]:field==='output'?row.metrics?.completion_tokens?.[1]:
+  const samples=row=>field==='input'?row.metrics?.prompt_tokens?.[1]:field==='output'?row.metrics?.completion_tokens?.[1]:
       field==='ttfb_ms'?row.ttfb_samples:['p50_ms','p95_ms'].includes(field)?row.duration_samples:
       averages[field]?row.metrics?.[field]?.[1]:field==='model_success'?row.model_calls:field.startsWith('ttft')?row.ttft_samples:
       ['hit_rate','cached'].includes(field)?row.cache_samples:
+      field.startsWith('gateway_ttft_')?row.gateway_ttft_samples:field==='gateway_ms_per_1k_events'?row.gateway_stream_samples:
       field.startsWith('gateway')?row.gateway_samples:field.startsWith('upstream')?row.upstream_samples:row.requests;
+  const info=i=>{
+    const n=values[i];
+    const row=report.series[i];
+    const count=samples(row);
     const q=row.quality;
     const quality=(q?.current?msg(" · текущий"):'')+
       (q?.lost?' · '+msg("Потери за период")+' '+number(q.lost):
@@ -198,13 +205,17 @@ function chart(report,field) {
     const note=changes.length?' · '+changes.slice(0,2).join(' · ')+(changes.length>2?' +'+(changes.length-2):''):'';
     const value=n==null?msg('Нет замеров'):field==='requests'?title+' · '+format(n):format(n);
     return x(i)+' – '+x(i+1)+' · '+value+
-      (field!=='requests'&&row.requests?' · '+msg('Замеры')+' '+(n==null?0:count??0)+' / '+row.requests:'')+quality+note;
+      (field!=='requests'&&row.requests?' · '+msg('Замеры')+' '+(n==null?0:count??0)+' / '+row.requests:'')+
+      (field==='gateway_ms_per_1k_events'&&row.sse_events?' · '+msg("События SSE")+' '+number(row.sse_events):'')+quality+note;
   };
   const measured=values.some(Number.isFinite);
   const frame=seriesChart({label:title,kind,values,date:x,info,markers,quality:report.series.map(row=>row.quality?.state)});
+  const peakRow=report.series[values.indexOf(peak)];
+  const peakSamples=peakRow && field.includes('p95')?samples(peakRow):0;
   const body=frame+'<div class="ui-chart-caption"><span class="interval">'+
     msg("Интервал ·")+' '+interval(report.step)+
-    '</span><p class="ui-chart-tip" role="status"></p></div>';
+    '</span>'+(peakSamples?'<span>'+msg("Замеров на пике")+' · '+number(peakSamples)+'</span>':'')+
+    '<p class="ui-chart-tip" role="status"></p></div>';
   return {body,peak:measured?msg("Пик")+' '+format(peak):'—'};
 }
 function plotPanel(id,heading){
@@ -386,14 +397,19 @@ function drawReport(data) {
     (data.filters_truncated?"<p class=\"warn\">"+msg("В списках доступно до 1 000 последних значений.")+"</p>":'');
   const timing=(label,p95,p50,count,id)=>stat(label,ms(p95),count?
     msg("Медиана ·")+" "+ms(p50)+" "+msg("· замеров")+" "+number(count):msg("Нет замеров"),id);
-  const summary='<section class="stats">'+stat(msg("Запросы"),number(t.requests),msg("Сбои и обрывы ·")+" "+number(t.errors),'requestCount')+
+  const summary='<section class="stats reportStats">'+stat(msg("Запросы"),number(t.requests),msg("Сбои и обрывы ·")+" "+number(t.errors),'requestCount')+
     stat(msg('Доля попаданий в кеш'),pct(t.hit_rate),cached+(t.requests?' · '+msg('Замеры')+' '+pct(t.cache_coverage):''),'hitRate')+
     stat(msg("Первый байт"),ms(t.ttfb_ms),msg("Токен SSE · p50 ·")+" "+ms(t.ttft_ms))+
-    stat(msg("Ответ · p95"),elapsed(t.p95_ms),msg("Медиана ·")+" "+elapsed(t.p50_ms))+
-    timing('ZATO · p95',t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
-    timing(msg("Узел · p95"),t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+'</section>'+workSummary(t);
+    stat(msg("Ответ · p95"),elapsed(t.p95_ms),msg("Медиана ·")+" "+elapsed(t.p50_ms)+" "+msg("· замеров")+" "+number(t.duration_samples))+
+    timing(msg("Узел · p95"),t.upstream_p95_ms,t.upstream_p50_ms,t.upstream_samples,'upstreamTime')+
+    timing(charts.gateway_p95_ms[0],t.gateway_p95_ms,t.gateway_p50_ms,t.gateway_samples,'gatewayTime')+
+    timing(charts.gateway_ttft_p95_ms[0],t.gateway_ttft_p95_ms,t.gateway_ttft_p50_ms,t.gateway_ttft_samples,'gatewayFirst')+
+    stat(charts.gateway_ms_per_1k_events[0],ms(t.gateway_ms_per_1k_events),t.sse_events?
+      msg("События SSE")+' · '+number(t.sse_events)+' '+msg("· замеров")+' '+number(t.gateway_stream_samples):msg("Нет замеров"),'gatewayRate')+
+    '</section>'+workSummary(t);
   const notes='<p class="help">'+msg("Повторы отправки считаются попытками. Опрос статуса и скачивание не запускают модель. Генерации учитывают готовые ответы, аудио, изображения и впервые завершённые музыкальные задания.")+'</p>'+
     "<p class=\"help\">"+msg("ZATO учитывает обработку и проксирование без ожидания клиента и узла.")+" "+
+    msg("Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.")+" "+
     msg("Ожидание узла включает сеть и все попытки. Для WebSocket измерено только подключение.")+" "+
     msg("Процентили рассчитаны отдельно, складывать их нельзя.")+"</p>"+
     "<p class=\"help\">"+msg("Кеш — доля входных токенов из кеша. Счётчик получен для")+" "+t.cache_samples+
@@ -574,8 +590,8 @@ function insights(data){
     (t.ttft_samples?'<p>TTFT · p95 · '+ms(t.ttft_p95_ms)+'</p>':'');
   const labels=[
     ['requests',msg('Запросы'),number],['p95_ms',msg('Ответ · p95'),elapsed],
-    ['gateway_p50_ms','ZATO · p50',ms],['upstream_p50_ms',msg('Узел · p50'),ms],
-    ['upstream_p95_ms',msg('Узел · p95'),ms],['gateway_p95_ms','ZATO · p95',ms],
+    ['gateway_p50_ms',charts.gateway_p50_ms[0],ms],['upstream_p50_ms',msg('Узел · p50'),ms],
+    ['upstream_p95_ms',msg('Узел · p95'),ms],['gateway_p95_ms',charts.gateway_p95_ms[0],ms],
     ['ttft_p95_ms','TTFT · p95',ms],['queue',msg("Среднее в очереди"),ms],
     ['tokens',msg("Средний вход в токенах"),number],
     ['long',msg("Вход от 4096 токенов"),pct],

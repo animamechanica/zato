@@ -212,6 +212,8 @@ async function run(page) {
   assert.equal(await page.innerText('#requestCount'),'0');
   assert.equal(await page.innerText('#hitRate'),'—');
   assert.equal(await page.innerText('#gatewayTime'),'—');
+  assert.equal(await page.innerText('#gatewayFirst'),'—');
+  assert.equal(await page.innerText('#gatewayRate'),'—');
   assert.equal(await page.innerText('#upstreamTime'),'—');
   await click('logging');
   await shown('#logLocal');

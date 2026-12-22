@@ -1040,5 +1040,12 @@
   "Не удалось прочитать файл.": "Impossible de lire le fichier.",
   "Выберите непустой файл поддерживаемого формата.": "Choisissez un fichier non vide dans un format pris en charge.",
   "Нет узла, который принимает все эти вложения.": "Aucun nœud ne prend en charge toutes ces pièces jointes.",
-  "Запрос, вложения и IP клиента могут получить": "La demande, les pièces jointes et l’IP du client peuvent être envoyées à"
+  "Запрос, вложения и IP клиента могут получить": "La demande, les pièces jointes et l’IP du client peuvent être envoyées à",
+  "ZATO до первого токена": "ZATO avant le premier token",
+  "ZATO при передаче SSE": "Temps de relais SSE de ZATO",
+  "События SSE": "Événements SSE",
+  "ZATO за запрос": "ZATO par requête",
+  "ZATO на 1000 событий": "ZATO pour 1 000 événements",
+  "Замеров на пике": "Mesures au pic",
+  "Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.": "Le temps total de ZATO inclut le traitement jusqu’au premier token. Le temps pour 1 000 événements SSE couvre uniquement la transmission du flux."
 }
