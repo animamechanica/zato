@@ -52,7 +52,27 @@ pub async fn report(State(s): State<Shared>, req: Request) -> Result<Json<Value>
             .unwrap_or_default()
             .as_millis() as i64;
         let node = q.filters.get("node").cloned();
+        let selected_key = q.filters.get("key_id").cloned();
+        let by_key = q.group == "key_id";
         let mut report = aggregate(&history, q, now).map_err(|_| UNAVAILABLE)?;
+        // A selected key or a top group may fall outside the 1000 filter choices.
+        let mut ids: Vec<_> = report["filters"]["key_id"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        ids.extend(selected_key.as_deref());
+        if by_key {
+            ids.extend(
+                report["groups"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row["label"].as_str()),
+            );
+        }
+        report["key_names"] = json!(s.store.analytics_key_names(&ids).map_err(|_| UNAVAILABLE)?);
         // Service readings are not attributable to a client, model or key.
         let registry = &s.bundle.registry;
         let scopes = registry

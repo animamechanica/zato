@@ -1182,6 +1182,12 @@ components:
           type: integer
           minimum: 0
           description: Number of matching groups before the 200-row limit.
+        key_names:
+          type: object
+          description: |
+            Display names by key ID, including retired keys. Multiple keys
+            for one client are numbered in issue order. Use IDs for filters.
+          additionalProperties: {type: string}
         filters:
           type: object
           description: Distinct choices in the window before filtering.

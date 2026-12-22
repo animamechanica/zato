@@ -159,6 +159,7 @@ def reports(admin, op, ids, rows):
                   outcome={row["outcome"]: 20 if row["outcome"] == "ok" else 1 for row in rows})
     for field, counts in groups.items():
         result = report(field)
+        assert result["key_names"] == dict(zip(ids, ["alpha · 1", "alpha · 2", "beta"]))
         assert result["total"] == total and result["group_count"] == len(counts)
         assert {g["label"]: g["stats"]["requests"] for g in result["groups"]} == counts
         assert result["filters"][field] == sorted(counts)
@@ -231,6 +232,8 @@ def test(root, a, b):
         for field in ("total", "groups", "metrics", "filters"):
             assert restored[field] == result[field]
         assert ids[0] in restored["filters"]["key_id"]
+        assert restored["key_names"][ids[0]] == "alpha · 1"
+        assert restored["key_names"][ids[1]] == "alpha · 2"
         # The default never writes a stream of diagnostic events to stderr.
         assert not call(admin, CONSOLE, op)["logging"]["stderr"]
 

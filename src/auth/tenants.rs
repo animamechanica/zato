@@ -2,6 +2,34 @@
 use super::*;
 
 impl Store {
+    /// Operator reports include retired keys. Number siblings in issue order
+    /// across all periods so filtering a report never renumbers a key.
+    pub fn analytics_key_names(&self, ids: &[&str]) -> Result<BTreeMap<String, String>> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let db = self.open(false)?;
+        let mut stmt = db.prepare(
+            "WITH wanted AS (SELECT value FROM json_each(?1)),
+             numbered AS (
+               SELECT key_id, tenant_id,
+                      row_number() OVER (PARTITION BY tenant_id ORDER BY created_at, rowid) AS num,
+                      count(*) OVER (PARTITION BY tenant_id) AS siblings
+               FROM api_keys
+               WHERE tenant_id IN (SELECT tenant_id FROM api_keys WHERE key_id IN wanted)
+             )
+             SELECT key_id, tenant_id, num, siblings FROM numbered WHERE key_id IN wanted",
+        )?;
+        let rows = stmt.query_map([json!(ids).to_string()], |row| {
+            let mut name: String = row.get(1)?;
+            if row.get::<_, i64>(3)? > 1 {
+                name.push_str(&format!(" · {}", row.get::<_, i64>(2)?));
+            }
+            Ok((row.get(0)?, name))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub async fn directory(&self, operator: String, search: String, offset: u32) -> Result<Value> {
         if search.len() > 128 {
             return Err(Error::Invalid);

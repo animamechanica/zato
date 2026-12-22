@@ -11,7 +11,11 @@ const ms=n=>Number.isFinite(n)?timeFmt.format(n)+" "+msg("мс"):'—';
 // End-to-end timings are truncated to whole milliseconds by the gateway.
 const elapsed=n=>n===0?"<"+msg("1 мс"):ms(n);
 const pct=n=>Number.isFinite(n)?number(n*100)+'%':'—';
-const labelFor=(field,value)=>!value?msg("Без привязки"):field==='key_id'?short(value):field==='node'?nodeLabel(value):value;
+function labelFor(report,field,value){
+  if(!value)return msg("Без привязки");
+  if(field==='key_id')return report.key_names?.[value]||snapshot.keys.find(k=>k.id===value)?.tenant||msg("Без привязки");
+  return field==='node'?nodeLabel(value):value;
+}
 const serviceMetrics={
   questions:msg("Вопросы"),options:msg("Варианты ответа"),state_tokens:msg("Токены контекста"),
   units_charged:msg("Единицы Decisions"),state_truncated:msg("Контекст усечён"),
@@ -210,11 +214,13 @@ function plotPanel(id,heading){
 }
 function breakdown(data) {
   const field=statsQuery.group;
-  const rows=data.groups.map(({label,stats:s})=>
-    '<tr><td>'+(label?'<button class="drill" data-label="'+esc(label)+'" title="'+esc(label)+'">'+esc(labelFor(field,label))+icon('next')+'</button>':msg("Без привязки"))+
+  const rows=data.groups.map(({label,stats:s})=>{
+    const name=esc(labelFor(data,field,label));
+    return '<tr><td>'+(label?'<button class="drill" data-label="'+esc(label)+'" title="'+name+'">'+name+icon('next')+'</button>':name)+
     '</td><td>'+number(s.requests)+'</td><td class="wide">'+number(s.errors)+'</td><td class="wide">'+number(s.input)+'</td>'+
     '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+esc(elapsed(s.p95_ms))+
-    '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>').join('');
+    '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>';
+  }).join('');
   return (rows?'<table><thead><tr><th>'+dimensions[field]+"</th><th>"+msg("Вызовы")+"</th><th class=\"wide\">"+msg("Сбои")+"</th>"+
     "<th class=\"wide\">"+msg("Вход")+"</th><th class=\"wide\">"+msg("Выход")+"</th><th>"+msg("Кеш")+"</th><th>"+msg("Ответ p95")+"</th><th class=\"wide\">ZATO p95</th></tr></thead><tbody>"+rows+'</tbody></table>':
     "<p>"+msg("По выбранным условиям запросов пока нет.")+"</p>")+
@@ -357,7 +363,8 @@ function filterBar(report) {
         for(const node of snapshot.nodes)if(node.telemetry||Object.hasOwn(report.node_history||{},node.id))ids.add(node.id);
       }
       if(selected)ids.add(selected);
-      const entries=Array.from(ids,id=>[id,labelFor(field,id)]);
+      const entries=Array.from(ids,id=>[id,labelFor(report,field,id)]);
+      if(field==='key_id')entries.sort((a,b)=>a[1].localeCompare(b[1],uiLocale,{numeric:true}));
       return box(title,'by-'+field,[['',msg("Все")],...entries],selected);
     });
   const extra=Object.keys(dimensions).slice(4).some(k=>statsQuery.filters[k]);

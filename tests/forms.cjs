@@ -667,8 +667,12 @@ async function run(page) {
   assert.equal(await page.evaluate(()=>scrollY),top);
   await page.locator('#extra').evaluate(el=>el.open=false);
   await shown('[data-group="key_id"][aria-pressed=true]');
+  assert.equal(await page.innerText('.drill'),'browser-client');
+  assert.equal(await page.getAttribute('.drill','title'),'browser-client');
+  assert(!await page.locator('#by-key_id').evaluate(el=>el.textContent.includes('zk_')));
   await page.click('.drill');
   await page.waitForFunction(()=>document.getElementById('by-key_id').value.startsWith('zk_'));
+  assert.equal(await page.innerText('#by-key_id option:checked'),'browser-client');
   await page.selectOption('#period','1');
   await shown('#report:not([aria-busy])');
   for(const field of ['gateway_p50_ms','gateway_p95_ms','upstream_p50_ms','upstream_p95_ms']){
@@ -681,6 +685,7 @@ async function run(page) {
   await shot('analytics-1024');
   await page.setViewportSize({width:390,height:844});
   await page.locator('.split').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await shot('analytics-key-390');
   const mobileTop=await page.evaluate(()=>scrollY);
   await page.click('[data-group=model]');
   await shown('#report:not([aria-busy])');
