@@ -203,6 +203,14 @@ impl Store {
             "INSERT OR IGNORE INTO gateway_identity VALUES(1,?1)",
             [uuid::Uuid::new_v4().to_string()],
         )?;
+        Self::read_gateway_id(&db)
+    }
+
+    pub fn existing_gateway_id(&self) -> Result<uuid::Uuid> {
+        Self::read_gateway_id(&self.open(false)?)
+    }
+
+    fn read_gateway_id(db: &Connection) -> Result<uuid::Uuid> {
         let id: String = db.query_row(
             "SELECT id FROM gateway_identity WHERE singleton=1",
             [],
@@ -220,6 +228,10 @@ impl Store {
             )?)
         })
         .await
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     pub fn history_path(&self) -> PathBuf {
@@ -249,8 +261,7 @@ impl Store {
     // another process acquire a new lock under the same name.
     pub fn lock_server(&self) -> std::result::Result<File, Box<dyn std::error::Error>> {
         #[cfg(unix)]
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-
+        use std::os::unix::fs::OpenOptionsExt;
         self.check_control_path()?;
         let path = self.path.with_added_extension("serve.lock");
         let mut options = OpenOptions::new();
@@ -267,6 +278,14 @@ impl Store {
             }
             Err(e) => return Err(e.into()),
         };
+        self.verify_lock(file)
+    }
+
+    pub fn verify_lock(&self, file: File) -> std::result::Result<File, Box<dyn std::error::Error>> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        self.check_control_path()?;
+        let path = self.path.with_added_extension("serve.lock");
         match file.try_lock() {
             Ok(()) => (),
             Err(TryLockError::WouldBlock) => {

@@ -16,7 +16,11 @@ use std::{
     sync::{Arc, Mutex, RwLock, Weak},
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::net::TcpListener;
+mod overlap;
+#[cfg(unix)]
+pub(crate) mod upgrade;
+use overlap::{Counts, Overlap, count, merge};
 use zato::{
     auth::{Activation, Identity, Mutation, NodeSettings, Store},
     registry::Bundle,
@@ -30,7 +34,7 @@ pub type Shared = Arc<Server>;
 pub struct Runtime {
     pub(crate) current: Arc<RwLock<Shared>>,
     pub root: Arc<PathBuf>,
-    writer: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) writer: Arc<tokio::sync::Mutex<()>>,
     base_rules: Arc<crate::sharing::Sharing>,
 }
 
@@ -156,7 +160,6 @@ pub struct Server {
     pub revision: i64,
     pub recent: Recent,
     pub upstreams: Arc<HashMap<String, Upstream>>,
-    pub global: Arc<Semaphore>,
     pub activation: Activation,
     pub data_port: u16,
     pub discovery: Arc<crate::discovery::Cache>,
@@ -165,19 +168,18 @@ pub struct Server {
 
 #[derive(Default)]
 struct Live {
+    counts: Counts,
+    pair: Option<Overlap>,
+    background: bool,
+    retired: bool,
     revision: i64,
-    tenants: HashMap<String, usize>,
     streams: HashMap<uuid::Uuid, (String, tokio::sync::watch::Sender<bool>)>,
-    keys: HashMap<String, usize>,
-    offers: HashMap<String, usize>,
-    nodes: HashMap<String, usize>,
-    groups: HashMap<String, usize>,
-    owners: HashMap<String, usize>,
     probes: HashMap<String, Probe>,
     telemetry: HashMap<String, Arc<telemetry::Sample>>,
 }
 
 enum Scope {
+    Global,
     Key(String, String),
     Offer(String, String, String, bool),
 }
@@ -193,25 +195,51 @@ fn release(counts: &mut HashMap<String, usize>, id: &str) {
 impl Drop for Permit {
     fn drop(&mut self) {
         let mut live = self.0.live.lock().unwrap();
-        match &self.1 {
+        self.1.release(&mut live);
+        let _ = live.publish();
+    }
+}
+
+impl Scope {
+    fn release(&self, live: &mut Live) {
+        match self {
+            Scope::Global => live.counts.global -= 1,
             Scope::Key(id, t) => {
-                release(&mut live.keys, id);
-                release(&mut live.tenants, t);
+                release(&mut live.counts.keys, id);
+                release(&mut live.counts.tenants, t);
             }
             Scope::Offer(id, node, group, owner) => {
                 if *owner {
-                    release(&mut live.owners, group);
+                    release(&mut live.counts.owners, group);
                 }
-                release(&mut live.offers, id);
-                release(&mut live.nodes, node);
-                release(&mut live.groups, group);
+                release(&mut live.counts.offers, id);
+                release(&mut live.counts.nodes, node);
+                release(&mut live.counts.groups, group);
             }
         }
     }
 }
 
 impl Server {
-    fn observations(&self, live: &Live) -> Observations {
+    pub fn global_permit(self: &Shared) -> Result<Permit, Fault> {
+        let mut live = self.live.lock().unwrap();
+        let peer = live.acquire()?;
+        if live.counts.global + peer.as_ref().map_or(0, |(_, c)| c.global) >= 64 {
+            return Err(UNAVAILABLE);
+        }
+        live.counts.global += 1;
+        self.permit(&mut live, Scope::Global)
+    }
+
+    fn permit(self: &Shared, live: &mut Live, scope: Scope) -> Result<Permit, Fault> {
+        if let Err(err) = live.publish() {
+            scope.release(live);
+            return Err(err);
+        }
+        Ok(Permit(self.clone(), scope))
+    }
+
+    fn observations(&self, live: &Live, peer: Option<&Counts>) -> Observations {
         let mut states: HashMap<_, _> = live
             .probes
             .iter()
@@ -220,43 +248,58 @@ impl Server {
         for id in &self.activation.drained {
             states.insert(id.clone(), "draining".into());
         }
-        Observations {
+        let mut result = Observations {
             missing: self.discovery.missing(),
             reserved: Default::default(),
-            owner_busy: live.owners.keys().cloned().collect(),
+            owner_busy: live.counts.owners.keys().cloned().collect(),
             states,
-            inflight: live.offers.clone(),
-            nodes: live.nodes.clone(),
+            inflight: live.counts.offers.clone(),
+            nodes: live.counts.nodes.clone(),
             node_limits: self
                 .activation
                 .settings
                 .iter()
                 .map(|(id, settings)| (id.clone(), settings.max_inflight))
                 .collect(),
-            groups: live.groups.clone(),
+            groups: live.counts.groups.clone(),
+        };
+        if let Some(peer) = peer {
+            merge(&mut result.inflight, &peer.offers);
+            merge(&mut result.nodes, &peer.nodes);
+            merge(&mut result.groups, &peer.groups);
+            result.owner_busy.extend(peer.owners.keys().cloned());
         }
+        result
     }
 
     pub fn streams(&self) -> Vec<serde_json::Value> {
-        self.live
-            .lock()
-            .unwrap()
+        let live = self.live.lock().unwrap();
+        let mut rows: Vec<_> = live
             .streams
             .iter()
             .map(|(id, (key, _))| json!({"id":id.to_string(),"key_id":key}))
-            .collect()
+            .collect();
+        if let Some(peer) = live.pair.as_ref().and_then(|p| p.read().ok()) {
+            rows.extend(
+                peer.streams
+                    .into_iter()
+                    .map(|(id, key)| json!({"id":id,"key_id":key})),
+            );
+        }
+        rows
     }
     pub fn stop_streams(&self, key: &str) -> usize {
-        self.live
-            .lock()
-            .unwrap()
-            .streams
+        let live = self.live.lock().unwrap();
+        live.streams
             .values()
             .filter(|(k, tx)| k == key && tx.send(true).is_ok())
             .count()
+            + live.pair.as_ref().map_or(0, |p| p.stop(key))
     }
     pub fn snapshot(&self) -> Observations {
-        self.observations(&self.live.lock().unwrap())
+        let live = self.live.lock().unwrap();
+        let peer = live.pair.as_ref().and_then(|p| p.read().ok());
+        self.observations(&live, peer.as_ref())
     }
 
     pub fn probe(&self, id: &str) -> Option<Probe> {
@@ -307,30 +350,24 @@ impl Server {
 
     pub fn admit(self: &Shared, identity: &Identity) -> Result<Permit, Fault> {
         let mut live = self.live.lock().unwrap();
-        if let Some(max) = self
-            .sharing
-            .tenants
-            .get(&identity.tenant_id)
-            .and_then(|t| t.parallel)
-            && live
-                .tenants
-                .get(&identity.tenant_id)
-                .copied()
-                .unwrap_or_default()
+        let peer = live.acquire()?;
+        let tenant = &identity.tenant_id;
+        let key = &identity.key_id;
+        if let Some(max) = self.sharing.tenants.get(tenant).and_then(|t| t.parallel)
+            && count(&live.counts.tenants, tenant)
+                + peer.as_ref().map_or(0, |(_, c)| count(&c.tenants, tenant))
                 >= max
         {
             return Err(Fault(429, "tenant_limit"));
         }
-        let count = live.keys.entry(identity.key_id.clone()).or_default();
-        if *count >= identity.policy.max_inflight {
+        if count(&live.counts.keys, key) + peer.as_ref().map_or(0, |(_, c)| count(&c.keys, key))
+            >= identity.policy.max_inflight
+        {
             return Err(Fault(429, "key_limit"));
         }
-        *count += 1;
-        *live.tenants.entry(identity.tenant_id.clone()).or_default() += 1;
-        Ok(Permit(
-            self.clone(),
-            Scope::Key(identity.key_id.clone(), identity.tenant_id.clone()),
-        ))
+        *live.counts.keys.entry(key.clone()).or_default() += 1;
+        *live.counts.tenants.entry(tenant.clone()).or_default() += 1;
+        self.permit(&mut live, Scope::Key(key.clone(), tenant.clone()))
     }
 
     pub fn reserve<'a>(
@@ -343,7 +380,8 @@ impl Server {
         if self.revision != live.revision {
             return Err(UNAVAILABLE);
         }
-        let mut obs = self.observations(&live);
+        let peer = live.acquire()?;
+        let mut obs = self.observations(&live, peer.as_ref().map(|(_, c)| c));
         self.sharing
             .apply(&mut obs, &identity.tenant_id, crate::sharing::now());
         let plan = selection::select(&self.bundle.registry, q, &identity.policy, &obs, false)
@@ -384,7 +422,7 @@ impl Server {
             }
             return Err(UNAVAILABLE);
         };
-        let permit = self.claim(&mut live, &target, Some(&identity.tenant_id));
+        let permit = self.claim(&mut live, &target, Some(&identity.tenant_id))?;
         Ok((target, permit))
     }
 
@@ -394,19 +432,24 @@ impl Server {
         let mut live = self.live.lock().unwrap();
         let d = target.deployment;
         let o = target.offer;
+        let peer = live.acquire()?;
+        let peer = peer.as_ref().map(|(_, c)| c);
         let node_full = self.activation.settings.get(&d.id).is_some_and(|settings| {
-            live.nodes.get(&d.id).copied().unwrap_or(0) >= settings.max_inflight
+            count(&live.counts.nodes, &d.id) + peer.map_or(0, |c| count(&c.nodes, &d.id))
+                >= settings.max_inflight
         });
         if self.revision != live.revision
             || node_full
             || live.probes.get(&d.id).is_none_or(|p| p.state() != "ready")
-            || live.offers.get(&o.id).copied().unwrap_or(0) >= o.limits.max_inflight
-            || live.groups.get(&d.capacity_group).copied().unwrap_or(0)
+            || count(&live.counts.offers, &o.id) + peer.map_or(0, |c| count(&c.offers, &o.id))
+                >= o.limits.max_inflight
+            || count(&live.counts.groups, &d.capacity_group)
+                + peer.map_or(0, |c| count(&c.groups, &d.capacity_group))
                 >= self.bundle.registry.capacity_groups[&d.capacity_group]
         {
             return Err(Fault(503, "owner_unavailable"));
         }
-        Ok(self.claim(&mut live, target, None))
+        self.claim(&mut live, target, None)
     }
 
     fn claim(
@@ -414,18 +457,26 @@ impl Server {
         live: &mut Live,
         target: &Candidate<'_>,
         tenant: Option<&String>,
-    ) -> Permit {
+    ) -> Result<Permit, Fault> {
         let id = target.offer.id.clone();
         let node = target.deployment.id.clone();
         let group = target.deployment.capacity_group.clone();
-        *live.offers.entry(id.clone()).or_default() += 1;
-        *live.nodes.entry(node.clone()).or_default() += 1;
-        *live.groups.entry(group.clone()).or_default() += 1;
+        *live.counts.offers.entry(id.clone()).or_default() += 1;
+        *live.counts.nodes.entry(node.clone()).or_default() += 1;
+        *live.counts.groups.entry(group.clone()).or_default() += 1;
         let owner = tenant.is_some_and(|t| self.sharing.reserve_for.get(&group) == Some(t));
         if owner {
-            *live.owners.entry(group.clone()).or_default() += 1;
+            *live.counts.owners.entry(group.clone()).or_default() += 1;
         }
-        Permit(self.clone(), Scope::Offer(id, node, group, owner))
+        self.permit(live, Scope::Offer(id, node, group, owner))
+    }
+
+    pub fn upgrading(&self) -> bool {
+        self.live.lock().unwrap().pair.is_some()
+    }
+
+    pub fn background(&self) -> bool {
+        self.live.lock().unwrap().background
     }
 
     fn monitor(self: &Shared) {
@@ -448,13 +499,21 @@ async fn monitor_telemetry(server: Weak<Server>, index: usize) {
         if s.live.lock().unwrap().revision != s.revision {
             return;
         }
+        if !s.background() {
+            if s.live.lock().unwrap().retired {
+                return;
+            }
+            drop(s);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            continue;
+        }
         let id = &s.bundle.registry.deployments[index].id;
         let at = crate::sharing::now();
         if s.sharing.next(id, at) == Some(at)
             && let Some(sample) = collector.collect(&s.upstreams[id]).await
         {
             let mut live = s.live.lock().unwrap();
-            if live.revision != s.revision {
+            if live.revision != s.revision || !live.background {
                 return;
             }
             let sample = Arc::new(sample);
@@ -471,6 +530,9 @@ async fn monitor_telemetry(server: Weak<Server>, index: usize) {
 
 async fn monitor(server: Weak<Server>, index: usize) {
     while let Some(s) = server.upgrade() {
+        if s.live.lock().unwrap().retired {
+            return;
+        }
         let d = &s.bundle.registry.deployments[index];
         let at = crate::sharing::now();
         if s.sharing.next(&d.id, at) != Some(at) {
@@ -600,6 +662,9 @@ impl Runtime {
         tokio::spawn(async move {
             let _guard = self.writer.lock().await;
             let old = self.current.read().unwrap().clone();
+            if old.upgrading() {
+                return Err(Fault(409, "upgrade_in_progress"));
+            }
             if old.revision != expected {
                 return Err(Fault(412, "revision_conflict"));
             }
@@ -755,7 +820,6 @@ impl Runtime {
                 },
                 activation,
                 data_port: old.data_port,
-                global: old.global.clone(),
             });
             {
                 let mut holder = self.current.write().unwrap();
@@ -827,6 +891,15 @@ async fn listener(ip: Ipv4Addr, port: u16) -> std::io::Result<TcpListener> {
     ))
 }
 
+fn announce(data: &TcpListener, admin: &TcpListener, revision: i64) -> std::io::Result<()> {
+    println!(
+        "{}",
+        json!({"data":format!("http://{}",data.local_addr()?),
+        "admin":format!("http://{}",admin.local_addr()?),"revision":revision})
+    );
+    Ok(())
+}
+
 pub type Shutdown = (std::fs::File, Option<zato::history::History>);
 
 pub async fn serve(
@@ -836,7 +909,35 @@ pub async fn serve(
     admin_port: u16,
     shutdown: &mut Option<Shutdown>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let serve_lock = store.lock_server()?;
+    let ip = match std::env::var("ZATO_TAILNET_IP") {
+        Ok(value) => value.parse::<Ipv4Addr>()?,
+        Err(std::env::VarError::NotPresent) => Ipv4Addr::LOCALHOST,
+        Err(e) => return Err(e.into()),
+    };
+    #[cfg(unix)]
+    let (serve_lock, data, admin, mut worker, handoff) = match std::env::args().nth(1).as_deref() {
+        Some("supervise") => return upgrade::supervise(store, ip, data_port, admin_port).await,
+        Some("__worker") => {
+            let w = upgrade::inherit(&store).await?;
+            (w.lock, w.data, w.admin, Some(w.channel), w.handoff)
+        }
+        _ => (
+            store.lock_server()?,
+            listener(ip, data_port).await?,
+            listener(ip, admin_port).await?,
+            None,
+            None,
+        ),
+    };
+    #[cfg(unix)]
+    let replacing = handoff.is_some();
+    #[cfg(not(unix))]
+    let (serve_lock, data, admin, replacing) = (
+        store.lock_server()?,
+        listener(ip, data_port).await?,
+        listener(ip, admin_port).await?,
+        false,
+    );
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let proxies = crate::forwarded::TrustedProxies::load()?;
@@ -855,15 +956,12 @@ pub async fn serve(
         committed.as_ref().map(|(digest, ..)| digest.as_str()),
     )?;
 
-    let ip = match std::env::var("ZATO_TAILNET_IP") {
-        Ok(value) => value.parse::<Ipv4Addr>()?,
-        Err(std::env::VarError::NotPresent) => Ipv4Addr::LOCALHOST,
-        Err(e) => return Err(e.into()),
-    };
-    let data = listener(ip, data_port).await?;
-    let admin = listener(ip, admin_port).await?;
     let data_addr = data.local_addr()?;
-    let revision = store.startup(&prepared.bundle)?;
+    let revision = if replacing {
+        committed.as_ref().ok_or("missing active revision")?.1
+    } else {
+        store.startup(&prepared.bundle)?
+    };
     let activation = match committed {
         Some((_, rev, state)) => {
             if rev != revision
@@ -879,23 +977,29 @@ pub async fn serve(
         None => Activation::default(),
     };
     let server = Arc::new(Server {
-        gateway_id: store.gateway_id()?,
+        gateway_id: if replacing {
+            store.check_spaces(prepared.bundle.clone()).await?;
+            store.existing_gateway_id()?
+        } else {
+            store.gateway_id()?
+        },
         sharing: effective(&prepared.rules, &activation),
         rules: prepared.rules,
         revision,
-        recent: Recent::with_history(zato::history::History::open(
+        recent: Recent::with_history(zato::history::History::start(
             store.history_path(),
             zato::otel::Exporter::from_env()?,
+            !replacing,
         )),
         store,
         bundle: prepared.bundle,
         upstreams: prepared.upstreams,
-        global: Arc::new(Semaphore::new(64)),
         activation,
         discovery: Arc::default(),
         data_port: data.local_addr()?.port(),
         live: Arc::new(Mutex::new(Live {
             revision,
+            background: !replacing,
             ..Default::default()
         })),
     });
@@ -904,16 +1008,10 @@ pub async fn serve(
     server.monitor();
     let runtime = Runtime {
         base_rules,
-        current: Arc::new(RwLock::new(server)),
+        current: Arc::new(RwLock::new(server.clone())),
         root: Arc::new(root.into()),
         writer: Arc::new(tokio::sync::Mutex::new(())),
     };
-    tokio::spawn(crate::discovery::poll(runtime.clone()));
-    println!(
-        "{}",
-        json!({"data":format!("http://{}",data.local_addr()?),
-        "admin":format!("http://{}",admin.local_addr()?),"revision":revision})
-    );
     let origin = format!("http://{}", admin.local_addr()?);
     let (stop, mut data_stop) = tokio::sync::watch::channel(());
     let mut admin_stop = data_stop.clone();
@@ -921,7 +1019,17 @@ pub async fn serve(
         http::router(runtime.clone(), origin).layer(axum::Extension(proxies)),
         "ZATO_DATA_IPS",
     )?;
-    let control = crate::forwarded::direct(admin::router(runtime, data_addr), "ZATO_ADMIN_IPS")?;
+    let control =
+        crate::forwarded::direct(admin::router(runtime.clone(), data_addr), "ZATO_ADMIN_IPS")?;
+    #[cfg(unix)]
+    if let Some(ch) = &mut worker {
+        ch.ready(&server, handoff.as_ref()).await?;
+    } else {
+        announce(&data, &admin, revision)?;
+    }
+    #[cfg(not(unix))]
+    announce(&data, &admin, revision)?;
+    tokio::spawn(crate::discovery::poll(runtime.clone()));
     let serving = async move {
         tokio::try_join!(
             axum::serve(
@@ -950,9 +1058,40 @@ pub async fn serve(
         #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
     };
-    tokio::select! {
+    let control = async {
+        #[cfg(unix)]
+        if let Some(mut channel) = worker {
+            return channel.control(runtime).await;
+        }
+        std::future::pending::<Result<(), Box<dyn std::error::Error>>>().await
+    };
+    tokio::pin!(signal);
+    let draining = tokio::select! {
+        biased;
         result=&mut serving=>{result?;return Ok(());}
-        _=signal=>{let _=stop.send(());}
+        _=&mut signal=>false,
+        result=control=>result.is_ok(),
+    };
+    let _ = stop.send(());
+    if draining {
+        let finish = async {
+            (&mut serving).await?;
+            loop {
+                {
+                    let state = live.lock().unwrap();
+                    if state.counts.global == 0 && state.streams.is_empty() {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Ok::<_, std::io::Error>(())
+        };
+        tokio::select! {
+            result=finish=>{ result?; }
+            _=signal=>{}
+        }
+        return Ok(());
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     if let Ok(result) = tokio::time::timeout_at(deadline, serving).await {
@@ -972,18 +1111,23 @@ impl Permit {
             unreachable!()
         };
         let (tx, rx) = tokio::sync::watch::channel(false);
-        self.0
-            .live
-            .lock()
-            .unwrap()
-            .streams
-            .insert(id, (key.clone(), tx));
+        let mut live = self.0.live.lock().unwrap();
+        live.streams.insert(id, (key.clone(), tx));
+        if live.pair.is_some() {
+            live.counts.streams.insert(id.to_string(), key.clone());
+            let _ = live.publish();
+        }
         StreamStop(self.0.clone(), id, rx)
     }
 }
 impl Drop for StreamStop {
     fn drop(&mut self) {
-        self.0.live.lock().unwrap().streams.remove(&self.1);
+        let mut live = self.0.live.lock().unwrap();
+        live.streams.remove(&self.1);
+        if live.pair.is_some() {
+            live.counts.streams.remove(&self.1.to_string());
+            let _ = live.publish();
+        }
     }
 }
 

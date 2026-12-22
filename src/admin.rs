@@ -169,18 +169,24 @@ struct Logging {
 }
 
 async fn logging(
-    State(s): State<Shared>,
+    State(app): State<Runtime>,
     h: HeaderMap,
     req: Request,
 ) -> Result<Json<Value>, Fault> {
     let revision = expected(&h)?;
     let (choice, _) = read_json::<Logging>(req, 512).await?;
     let unavailable = Fault(503, "analytics_unavailable");
+    let guard = app.writer.clone().lock_owned().await;
+    let s = app.current.read().unwrap().clone();
+    if s.upgrading() {
+        return Err(Fault(409, "upgrade_in_progress"));
+    }
     let history = s.recent.history.clone().ok_or(unavailable)?;
     if choice.otel && history.status()["destination"].is_null() {
         return Err(INVALID);
     }
     tokio::task::spawn_blocking(move || {
+        let _guard = guard;
         if !history
             .configure_history(revision, choice.local, choice.otel, choice.node_history)
             .map_err(|_| unavailable)?
@@ -836,11 +842,7 @@ async fn check_model(
         policy,
         expires_at: None,
     };
-    let _global = s
-        .global
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| crate::http::UNAVAILABLE)?;
+    let _global = s.global_permit()?;
     let mut q = selection::Request {
         operation: CHAT.into(),
         profile: CHAT_PROFILE.into(),

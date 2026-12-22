@@ -262,12 +262,7 @@ pub async fn connect(
         if !s.ready(node) {
             return Err(UNAVAILABLE);
         }
-        _slot = Some(
-            s.global
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| UNAVAILABLE)?,
-        );
+        _slot = Some(s.global_permit()?);
         _permit = Some(s.owner_permit(&zato::selection::Candidate {
             deployment: d,
             offer: d.offerings.iter().find(|o| o.approved).ok_or(INVALID)?,

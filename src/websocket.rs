@@ -17,7 +17,6 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 use tokio::{
     io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::OwnedSemaphorePermit,
     time::timeout,
 };
 use tokio_tungstenite::{
@@ -158,7 +157,7 @@ type Client = WebSocketStream<TokioIo<Upgraded>>;
 type App = WebSocketStream<reqwest::Upgraded>;
 
 impl Upgrade {
-    pub fn launch(self, mut trace: Trace, global: OwnedSemaphorePermit, key: Permit) -> Response {
+    pub fn launch(self, mut trace: Trace, global: Permit, key: Permit) -> Response {
         trace.status = Some(101);
         // A duplex session has no unique request/response boundary. Measure
         // gateway and upstream latency only for the HTTP upgrade handshake.

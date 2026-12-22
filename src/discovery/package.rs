@@ -7,11 +7,7 @@ async fn probe(s: &Shared, d: &Deployment, o: &Offer, id: &str) -> Result<(), Fa
     if !s.ready(&d.id) {
         return Err(UNAVAILABLE);
     }
-    let _slot = s
-        .global
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| UNAVAILABLE)?;
+    let _slot = s.global_permit()?;
     let _permit = s.owner_permit(&Candidate {
         deployment: d,
         offer: o,
@@ -81,11 +77,7 @@ async fn probe_vectors(
     if !s.ready(&d.id) {
         return Err(UNAVAILABLE);
     }
-    let _slot = s
-        .global
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| UNAVAILABLE)?;
+    let _slot = s.global_permit()?;
     let _permit = s.owner_permit(&Candidate {
         deployment: d,
         offer: o,

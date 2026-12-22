@@ -483,6 +483,9 @@ pub async fn poll(app: Runtime) {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let s = app.current.read().unwrap().clone();
         for d in &s.bundle.registry.deployments {
+            if !s.background() || s.upgrading() {
+                break;
+            }
             let mode = mode(&s, &d.id);
             if mode == Mode::Manual
                 || !s.upstreams.contains_key(&d.id)

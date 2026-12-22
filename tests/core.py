@@ -105,7 +105,7 @@ def check_publication(root, servers):
 
 
 @contextmanager
-def gateway(root, servers, *, extra=None, stderr_logs=True, otlp_port=None, **options):
+def gateway(root, servers, *, extra=None, stderr_logs=True, otlp_port=None, supervised=False, **options):
     digest = bundle(root, servers, extra=extra)
     env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32), ZATO_STDERR_LOGS="1" if stderr_logs else "0")
     env.pop("ZATO_OTLP_LOGS_ENDPOINT", None)
@@ -116,7 +116,8 @@ def gateway(root, servers, *, extra=None, stderr_logs=True, otlp_port=None, **op
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
     path = root / "events.log"
     with path.open("w") as log:
-        proc = subprocess.Popen([BIN, "serve", root, db, "0", "0"], env=env,
+        cmd = [BIN, "supervise"] if supervised else [BIN]
+        proc = subprocess.Popen([*cmd, "serve", root, db, "0", "0"], env=env,
                                 stdout=subprocess.PIPE, stderr=log, **options)
         try:
             line = proc.stdout.readline()

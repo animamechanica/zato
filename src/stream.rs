@@ -8,7 +8,6 @@ use axum::{
 use futures_util::stream::unfold;
 use serde_json::Value;
 use std::io;
-use tokio::sync::OwnedSemaphorePermit;
 use zato::usage::{Trace, Usage};
 
 pub enum Kind {
@@ -181,7 +180,7 @@ pub fn check_chat(bytes: &[u8], expected: &str, usage: &mut Usage) -> Result<(),
 pub fn relay(
     upstream: reqwest::Response,
     mut trace: Trace,
-    permits: (OwnedSemaphorePermit, Permit, Permit),
+    permits: (Permit, Permit, Permit),
     kind: Kind,
 ) -> Response {
     trace.status = Some(200);

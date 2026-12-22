@@ -461,6 +461,24 @@ impl Recent {
         }
     }
 
+    /// Incorporate requests completed by a draining worker without losing
+    /// local requests that have not yet reached the history writer.
+    pub fn catch_up(&self) {
+        if let Some(history) = &self.history
+            && let Ok(saved) = history.restore()
+        {
+            let mut rows = self.rows.lock().unwrap();
+            for row in saved {
+                if !rows.iter().any(|r| r["id"] == row["id"]) {
+                    rows.push_back(row);
+                }
+            }
+            rows.make_contiguous()
+                .sort_by_key(|r| std::cmp::Reverse(r["at"].as_i64()));
+            rows.truncate(50);
+        }
+    }
+
     fn record(&self, event: &Value) {
         let row = json!({
             "id":event["request_id"], "at":event["timestamp_ms"],

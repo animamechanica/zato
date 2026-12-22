@@ -97,6 +97,23 @@ fn init(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 async fn run(shutdown: &mut Option<server::Shutdown>) -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
     #[cfg(unix)]
+    let args = match args.as_slice() {
+        [cmd, db, binary] if cmd == "upgrade" => {
+            return server::upgrade::client(db, Some(binary)).await;
+        }
+        [cmd, db] if cmd == "status" => return server::upgrade::client(db, None).await,
+        [mode, cmd, ..]
+            if matches!(mode.as_str(), "supervise" | "__worker")
+                && matches!(cmd.as_str(), "start" | "serve") =>
+        {
+            args[1..].to_vec()
+        }
+        [cmd, ..] if cmd == "supervise" => {
+            return Err("expected supervise start or supervise serve".into());
+        }
+        _ => args,
+    };
+    #[cfg(unix)]
     if let [cmd, root] = args.as_slice()
         && cmd == "init"
     {

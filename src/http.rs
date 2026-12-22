@@ -619,11 +619,7 @@ async fn inference(
     let id = Uuid::new_v4();
     let mut trace = Trace::start(id, s.revision, s.recent.clone(), route);
     let result = async {
-        let global = s
-            .global
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| UNAVAILABLE)?;
+        let global = s.global_permit()?;
         let token = bearer(req.headers())?;
         let identity = s.store.authenticate(token.clone()).await?;
         trace.identify(&identity.tenant_id, &identity.key_id);

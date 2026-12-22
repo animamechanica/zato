@@ -17,7 +17,7 @@ from websockets.sync.server import serve
 
 from core import CONSOLE, call, chat, gateway, issue, request, wait_until
 import media
-from mock_chat import App, ROUTE as CHAT, backend
+from mock_chat import App, BIN, ROUTE as CHAT, backend
 
 ROUTE = "/v1/realtime?model=live"
 OP = "audio.realtime"
@@ -42,6 +42,8 @@ def upstream():
         if req.path == "/health":
             assert "X-Forwarded-For" not in req.headers
             return ws.respond(200, "ok")
+        if req.path in ("/metrics", "/v1/status", "/v1/models"):
+            return ws.respond(404, "not available")
         assert req.path == "/engine/live?model=live-internal"
         assert not any(h in req.headers for h in
                        ("Authorization", "Cookie", "X-Zato-Deployment"))
@@ -273,10 +275,33 @@ def peer(root, down, admin, op):
         print("ok  gateway-to-gateway WebSocket, scoped import and duplex")
 
 
+def live_upgrade():
+    with tempfile.TemporaryDirectory() as temp, upstream() as server:
+        root = Path(temp)
+        with gateway(root, {"a": server}, extra=realtime, supervised=True) as (data, admin, op, _):
+            key = issue(admin, op, providers=["a"], operations=[OP], models=["demo/live@r1"])["secret"]
+            with open_session(data, key) as ws:
+                assert ws.recv(3) == "ready"
+                state = json.loads(subprocess.check_output([BIN, "upgrade", root, BIN], timeout=20))
+                assert state["draining"] and state["pid"] != state["draining"]
+                rejected(data, key, 429)
+                time.sleep(3.2)
+                ws.send("still here")
+                assert ws.recv(3) == "still here"
+                assert len(server.sessions) == 1
+            wait_until(lambda: not call(admin, CONSOLE, op)["streams"])
+            with open_session(data, key) as ws:
+                assert ws.recv(3) == "ready"
+            print("ok  WebSocket survived upgrade without reconnect or extra permit")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ingress", action="store_true")
+    parser.add_argument("--upgrade", action="store_true")
     args = parser.parse_args()
+    if args.upgrade:
+        return live_upgrade()
     os.environ["ZATO_TRUSTED_PROXIES"] = "127.0.0.1/32" if args.ingress else ""
     with tempfile.TemporaryDirectory() as temp, upstream() as server, upstream() as spare:
         root = Path(temp)

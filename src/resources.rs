@@ -402,11 +402,7 @@ pub async fn resource(
         path,
     );
     let result = async {
-        let global = s
-            .global
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| UNAVAILABLE)?;
+        let global = s.global_permit()?;
         let token = bearer(req.headers())?;
         let identity = s.store.authenticate(token.clone()).await?;
         trace.identify(&identity.tenant_id, &identity.key_id);

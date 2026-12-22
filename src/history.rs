@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     thread,
@@ -90,6 +90,7 @@ impl Losses {
 pub struct History {
     path: Arc<Path>,
     queue: SyncSender<Message>,
+    active: Arc<AtomicBool>,
     dropped: Arc<Losses>,
     node_dropped: Arc<AtomicU64>,
     settings: Arc<RwLock<Settings>>,
@@ -113,6 +114,14 @@ fn timestamp(row: &Value) -> Option<i64> {
 
 impl History {
     pub fn open(path: PathBuf, exporter: Option<Exporter>) -> Self {
+        Self::start(path, exporter, true)
+    }
+
+    pub fn set_active(&self, active: bool) {
+        self.active.store(active, Relaxed);
+    }
+
+    pub fn start(path: PathBuf, exporter: Option<Exporter>, active: bool) -> Self {
         // SQLite NOFOLLOW checks ancestors too. Resolve aliases such as
         // macOS /var but never follow a link at the database name itself.
         let path = path
@@ -124,6 +133,7 @@ impl History {
         let (queue, rx) = sync_channel(1024);
         let history = Self {
             path: path.into(),
+            active: Arc::new(AtomicBool::new(active)),
             queue,
             exporter,
             settings: Arc::default(),
@@ -135,12 +145,17 @@ impl History {
 
         if let Ok(mut db) = history.connect(true) {
             let target = history.exporter.as_ref().map(Exporter::destination);
-            if let Ok((revision, local, otel, node_history)) = storage::initialize(&mut db, target)
-            {
+            let initialized = if active {
+                storage::initialize(&mut db, target)
+            } else {
+                storage::existing(&db, target)
+            };
+            if let Ok((revision, local, otel, node_history)) = initialized {
                 let settings = history.settings.clone();
                 let dropped = history.dropped.clone();
                 let node_dropped = history.node_dropped.clone();
                 let exporter = history.exporter.clone();
+                let leader = history.active.clone();
                 *settings.write().unwrap() = Settings {
                     revision,
                     local,
@@ -159,6 +174,7 @@ impl History {
                             &dropped,
                             &node_dropped,
                             exporter.as_ref(),
+                            &leader,
                         )
                     })
                     .is_err()
@@ -346,6 +362,7 @@ fn worker(
     dropped: &Losses,
     node_dropped: &AtomicU64,
     exporter: Option<&Exporter>,
+    active: &AtomicBool,
 ) {
     let mut hour = now() / HOUR;
     let mut first = now();
@@ -372,9 +389,10 @@ fn worker(
             }
         }
         let clock = now();
-        let maintenance = clock / HOUR != hour;
+        let leader = active.load(Relaxed);
+        let maintenance = leader && clock / HOUR != hour;
         let node_only = matches!(change, Some(Message::Node(_)));
-        if !batch.is_empty() || maintenance || !node_only {
+        if !batch.is_empty() || maintenance || (leader && !node_only) {
             let config = *settings.read().unwrap();
             if storage::write(&mut db, &batch, config.local, clock, maintenance).is_err() {
                 for (at, _) in &batch {
@@ -390,7 +408,7 @@ fn worker(
             first = clock;
             lost = losses;
         }
-        if clock - last >= 20_000 || (change.is_some() && !node_only) || interrupted {
+        if leader && (clock - last >= 20_000 || (change.is_some() && !node_only) || interrupted) {
             dropped.persist(&mut db);
             if db
                 .execute(

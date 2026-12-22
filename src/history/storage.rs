@@ -85,6 +85,16 @@ fn compact(db: &Connection, now: i64) -> Result<()> {
     super::nodes::compact(db, now)
 }
 
+pub(super) fn existing(db: &Connection, target: Option<&str>) -> Result<(i64, bool, bool, bool)> {
+    let target = target.map(|url| crate::hex(&hmac_sha256::Hash::hash(url.as_bytes())));
+    db.query_row(
+        "SELECT revision,local,otel,node_history FROM logging
+         WHERE id=1 AND target IS ?1 AND (SELECT user_version FROM pragma_user_version)=1",
+        [target],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
+}
+
 pub(super) fn initialize(
     db: &mut Connection,
     target: Option<&str>,
@@ -216,7 +226,7 @@ pub(super) fn write(
     clock: i64,
     maintenance: bool,
 ) -> Result<()> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut batch = Batch::new();
     for (at, row) in rows {
         add(&mut batch, *at, row);
