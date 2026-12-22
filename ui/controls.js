@@ -151,8 +151,34 @@ function bindChartHints(root){
   });
 }
 
+// Draw a separate path per run. A rate describes a whole interval (step
+// area), while an observation sits at its midpoint (line and points).
+function trendPath(ys,step,baseline=null){
+  const area=baseline!==null;
+  let html='',d='',start=0;
+  ys.forEach((y,i)=>{
+    if(!Number.isFinite(y))return;
+    if(!d)start=i*step;
+    if(area){
+      d+=(d?'V':'M'+i*step+' ')+y+'H'+(i+1)*step;
+    }else{
+      d+=(d?'L':'M')+(i+.5)*step+' '+y;
+    }
+    if(Number.isFinite(ys[i+1]))return;
+    if(area)html+='<path class="trendFill" d="'+d+'V'+baseline+'H'+start+'Z"/>';
+    html+='<path class="trendLine" d="'+d+'"/>';
+    d='';
+  });
+  return html;
+}
+
+// A round stroke stays round even in a stretched SVG view box.
+function trendPoint(x,y,kind){
+  return '<path class="trendPoint '+kind+'" d="M'+x+' '+y+'h0"/>';
+}
+
 // Points are [mean, maximum, sample count] or null for a gap.
-function historyBars(points,label,format,date,ratio=false){
+function historyChart(points,label,format,date,ratio=false){
   const samples=points.filter(Boolean);
   if(!samples.length)return '<p>'+msg("Нет замеров за период")+'</p>';
   const n=samples.reduce((sum,p)=>sum+p[2],0);
@@ -162,19 +188,21 @@ function historyBars(points,label,format,date,ratio=false){
   const high=Math.max(ratio?1:0,peak);
   const y=v=>86-82*(v-low)/(high-low||1);
   const w=600/points.length;
-  const bars=points.map((p,i)=>{
+  const line=trendPath(points.map(p=>p?y(p[0]):null),w);
+  const marks=points.map((p,i)=>{
     const text=date(i)+' – '+date(i+1)+' · '+(p?
       msg("Среднее")+' '+format(p[0])+' · '+msg("Пик")+' '+format(p[1])+' · '+msg("Замеры")+' '+p[2]:msg("Нет замеров"));
-    const x=(i+.12)*w;
+    const x=(i+.5)*w;
     return '<g tabindex="'+(i===points.length-1?0:-1)+'" data-info="'+esc(text)+'" aria-label="'+esc(text)+'">'+
       '<rect class="zone" x="'+i*w+'" width="'+w+'" height="90"/>'+
-      (p?'<rect class="mean" x="'+x+'" y="'+Math.min(y(0),y(p[0]))+'" width="'+w*.76+'" height="'+
-        Math.max(1,Math.abs(y(p[0])-y(0)))+'"/><rect class="peak" x="'+x+'" y="'+(y(p[1])-1)+'" width="'+w*.76+'" height="2"/>':'')+'</g>';
+      (p?'<path class="range" d="M'+x+' '+y(p[0])+'V'+y(p[1])+'"/>'+
+        '<path class="peak" d="M'+(x-w*.25)+' '+y(p[1])+'h'+w*.5+'"/>'+
+        trendPoint(x,y(p[0]),'mean'):'')+'</g>';
   });
   return '<div class="ui-history ui-chart"><div class="ui-key"><span>'+msg("Среднее")+' <b>'+esc(format(mean))+
     '</b></span><span>'+msg("Пик")+' <b>'+esc(format(peak))+'</b></span><span>'+msg("Замеры")+' '+n+'</span></div>'+
     '<svg role="group" aria-label="'+esc(label)+'" viewBox="0 0 600 90" preserveAspectRatio="none">'+
-    '<path d="M0 4H600 M0 45H600 M0 86H600"/>'+bars.join('')+'</svg>'+
+    '<path class="guides" d="M0 4H600 M0 '+y(0)+'H600 M0 45H600 M0 86H600"/>'+line+marks.join('')+'</svg>'+
     '<div class="ui-chart-caption"><span>'+esc(date(0))+'</span><span>'+esc(date(points.length))+
     '</span><p class="ui-chart-tip" role="status"></p></div></div>';
 }

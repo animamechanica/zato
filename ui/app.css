@@ -387,17 +387,23 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
   display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;
   font:550 13px/1.5 var(--font-sans);color:var(--muted-foreground)}
 .ui-key b,.ui-ranking b {font:650 13px/1.5 var(--font-mono);color:var(--foreground)}
-.ui-key span::before {content:"";display:inline-block;width:10px;height:10px;
-  border:1px solid var(--foreground);background:var(--accent);margin-right:5px}
-.ui-key span:nth-child(2)::before {height:3px;vertical-align:middle;background:var(--foreground)}
+.ui-key span::before {content:"";display:inline-block;width:9px;height:9px;border-radius:50%;
+  background:var(--foreground);margin-right:5px}
+.ui-key span:nth-child(2)::before {width:12px;height:3px;border-radius:0;vertical-align:middle;background:var(--muted-foreground)}
 .ui-key span:last-child {margin-left:auto}
 .ui-key span:last-child::before {display:none}
-.ui-history svg {display:block;width:100%;height:100px;margin:6px 0;stroke:none}
-.ui-history path {stroke:var(--border-subtle);stroke-width:1;stroke-dasharray:3 3}
-.ui-history .zone {fill:transparent}
-.ui-history .mean {fill:var(--accent);stroke:var(--foreground);stroke-width:1;vector-effect:non-scaling-stroke}
-.ui-history .peak {fill:var(--foreground)}
-.ui-history g:is(:hover,:focus) .zone {fill:var(--surface-3);stroke:var(--focus-ring);stroke-width:1}
+.ui-history svg {display:block;width:100%;height:100px;margin:6px 0;stroke:none;overflow:visible}
+.ui-chart svg path {vector-effect:non-scaling-stroke;pointer-events:none;fill:none}
+.ui-chart .guides {stroke:var(--border-subtle);stroke-width:1;stroke-dasharray:3 3}
+.ui-chart .zone {fill:transparent}
+.ui-chart g:is(:hover,:focus) .zone {fill:var(--foreground);fill-opacity:.09}
+.ui-chart g:focus .zone {stroke:var(--focus-ring);stroke-width:1}
+.ui-chart .trendLine {stroke:var(--foreground);stroke-width:2;stroke-linejoin:round}
+.ui-chart svg .trendFill {fill:var(--accent);fill-opacity:.58;stroke:none}
+.ui-chart .trendPoint {stroke:var(--foreground);stroke-width:5;stroke-linecap:round}
+.ui-chart .isolated,.ui-chart g:is(:hover,:focus) .trendPoint {stroke-width:7}
+.ui-history .range {stroke:var(--muted-foreground);stroke-width:1;stroke-dasharray:2 2}
+.ui-history .peak {stroke:var(--muted-foreground);stroke-width:2}
 .ui-history .ui-chart-caption {justify-content:space-between;font:12px var(--font-mono);min-height:32px}
 .ui-history .ui-chart-tip,.ui-heat .ui-chart-tip {top:auto;bottom:0;text-wrap:balance}
 .ui-hours {display:grid;grid-template-columns:24px repeat(24,minmax(0,1fr));gap:3px;

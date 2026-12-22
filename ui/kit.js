@@ -116,7 +116,7 @@ function plotHours(count){
 }
 bindChartHints($('sampleChart').closest('.ui-chart'));
 plotHours(12);
-$('sampleHistory').innerHTML=historyBars([[.1,.28,10],[.45,.76,12],null,[0,0,9],[.7,1,6],[.26,.34,12]],
+$('sampleHistory').innerHTML=historyChart([[.1,.28,10],[.45,.76,12],null,[0,0,9],[.7,1,6],[.26,.34,12]],
   msg("Загрузка лейнов"),n=>Math.round(n*100)+'%',i=>(9+i)+':00',true);
 $('sampleHours').innerHTML=hourGrid(Array.from({length:168},(_,i)=>
   i%24<7||i%24>20?0:Math.floor((i%24-6)*(7-Math.floor(i/24))/3)));

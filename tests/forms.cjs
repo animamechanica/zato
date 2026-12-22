@@ -240,7 +240,47 @@ async function run(page) {
   await page.check('[name=models]');
   await click('submit');
   await shown('#secret');
-  assert((await page.inputValue('#secret')).startsWith('zk_'));
+  assert.equal(await page.textContent('#secret'),'');
+  assert.equal(await page.locator('#detail .primary').count(),1);
+  assert.equal(await page.locator('#detail .footer').count(),0);
+  await shot('issued-key');
+  await page.setViewportSize({width:390,height:844});
+  await shot('issued-key-390');
+  await page.press('#revealKey','Enter');
+  assert((await page.textContent('#secret')).startsWith('zk_'));
+  await page.press('#revealKey','Space');
+  assert.equal(await page.textContent('#secret'),'');
+  const beforeCopy=await page.locator('#saveKey').boundingBox();
+  await page.evaluate(()=>{
+    // Keep the disposable test key off the system clipboard.
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      async writeText(value){window.testCopy=value.startsWith('zk_')}
+    }});
+  });
+  await click('copyKey');
+  assert(await page.evaluate(()=>window.testCopy));
+  assert.equal(await page.innerText('#copyKey'),'Скопировано');
+  assert.equal(await page.textContent('#secret'),'');
+  assert.deepEqual(await page.locator('#saveKey').boundingBox(),beforeCopy);
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined});
+    document.execCommand=cmd=>cmd==='copy'&&window.getSelection().toString().startsWith('zk_');
+  });
+  await click('copyKey');
+  assert.equal(await page.textContent('#secret'),'');
+  await page.evaluate(()=>{document.execCommand=()=>false});
+  await click('copyKey');
+  assert.equal(await page.innerText('#copyKey'),'Выделено для копирования');
+  assert(await page.evaluate(()=>window.getSelection().toString().startsWith('zk_')));
+  await page.evaluate(()=>{delete navigator.clipboard;delete window.testCopy;delete document.execCommand});
+  await click('revealKey');
+  assert.equal(await page.textContent('#secret'),'');
+  assert.equal(await page.innerText('#copyKey'),'Скопировать ключ');
+  await page.press('#issuedNext summary','Enter');
+  await shown('#entry');
+  await shot('issued-help-390');
+  await page.click('#issuedNext summary');
+  await page.setViewportSize({width:1366,height:800});
   await storage(true);
   const download=page.waitForEvent('download');
   await click('saveKey');
@@ -282,8 +322,10 @@ async function run(page) {
   assert.equal(await page.innerText('#answer'),'ok');
   await page.keyboard.press('Escape');
   await shown('tr[data-section=requests]');
+  assert.match(await page.locator('tr[data-section=requests]').first().innerText(),/zato-console/);
   await page.locator('tr[data-section=requests] .more').first().click();
   await shown('#detail progress.ui-cache');
+  assert.match(await page.innerText('#detail'),/zato-console/);
   await page.getByText(/Состав входа в символах/).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.match(await page.innerText('#detail'),/Узел превысил лимит на 3 ток/);
@@ -301,6 +343,11 @@ async function run(page) {
       return (await response.json()).logging.sent===1;
     });
     await nav('requests');
+    await page.fill('#search','zato-console');
+    await shown('#results tr[data-section=requests]');
+    await page.fill('#search','unknown-app-test');
+    await shown('#results .empty');
+    await page.fill('#search','');
     await click('logging');
     await shown('#logOtel');
     assert(await page.isChecked('#logOtel'));
@@ -673,6 +720,18 @@ async function run(page) {
   await page.click('.drill');
   await page.waitForFunction(()=>document.getElementById('by-key_id').value.startsWith('zk_'));
   assert.equal(await page.innerText('#by-key_id option:checked'),'browser-client');
+  await page.click('[data-group=app]');
+  await shown('#report:not([aria-busy])');
+  assert.equal(await page.innerText('.drill'),'zato-console');
+  await page.click('.drill');
+  await page.waitForFunction(()=>document.getElementById('by-app').value==='zato-console');
+  await shown('#report:not([aria-busy])');
+  assert.equal(await page.innerText('#requestCount'),'1');
+  await shot('analytics-app');
+  await page.selectOption('#by-app','');
+  await shown('#report:not([aria-busy])');
+  await page.click('[data-group=key_id]');
+  await shown('#report:not([aria-busy])');
   await page.selectOption('#period','1');
   await shown('#report:not([aria-busy])');
   for(const field of ['gateway_p50_ms','gateway_p95_ms','upstream_p50_ms','upstream_p95_ms']){

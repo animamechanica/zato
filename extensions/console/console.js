@@ -238,6 +238,7 @@ const columns={
   requests:[msg("Время"),msg("Модель"),msg("Узел"),msg("Задержка"),msg("Токены"),msg("Статус")]
 };
 const narrow={nodes:[0,2,4],models:[0,1,3],keys:[0,1,2,3,4],requests:[0,1,5]};
+const appLabel=value=>!value||value==='unknown'?msg("Неизвестно"):value;
 function keyExpiry(expires){
   if(!expires)return msg("Бессрочно");
   const date=new Date(expires*1000);
@@ -256,7 +257,7 @@ function cells(section,item) {
       item.policy.providers.length>2?listPreview(item.policy.providers):item.policy.providers.map(code).join(', '),
       '<span class="wide">'+listPreview(item.policy.models)+'</span><span class="modelCount">'+item.policy.models.length+'</span>',
       item.policy.max_inflight,keyExpiry(item.expires)];
-    case 'requests': return [code(time(item.at)),code(item.model),code(item.node),
+    case 'requests': return [code(time(item.at)),code(item.model)+'<small>'+esc(appLabel(item.app))+'</small>',code(item.node),
       code(elapsed(item.ms))+(Number.isFinite(item.gateway_ms)?'<small>ZATO · '+ms(item.gateway_ms)+'</small>':''),
       code(total(item.usage)),outcome(item)];
   }
@@ -302,7 +303,7 @@ function table(section,limit) {
   let records=snapshot[section].map((item,i)=>({item,i}));
   if(section==='requests' && page==='requests'){
     records=records.filter(({item:r})=>(!filter||r.node===filter) &&
-      [r.id,r.model,r.resolved,r.node,r.code,r.outcome,r.key_id,r.tenant].join(' ').toLowerCase().includes(query.toLowerCase()));
+      [r.id,r.model,r.resolved,r.node,r.code,r.outcome,r.key_id,r.tenant,appLabel(r.app)].join(' ').toLowerCase().includes(query.toLowerCase()));
   }
   if(!records.length) {
     const text=section==='requests' ? (snapshot.requests.length?msg("Совпадений нет"):
@@ -362,7 +363,7 @@ function render() {
   } else if(page==='requests'){
     if(!$('search')){
       $('view').innerHTML='<section class="registry"><div class="filter"><label>'+icon('find')+
-        "<input class=\"ui-control\" type=\"search\" id=\"search\" aria-label=\""+msg("Поиск по запросам")+"\" placeholder=\""+msg("Клиент, ключ, модель, ID или статус")+"\"></label>"+
+        "<input class=\"ui-control\" type=\"search\" id=\"search\" aria-label=\""+msg("Поиск по запросам")+"\" placeholder=\""+msg("Клиент, ключ, приложение, модель, ID или статус")+"\"></label>"+
         "<select class=\"ui-control\" id=\"filter\" aria-label=\""+msg("Фильтр по узлу")+"\"></select></div><div id=\"results\"></div></section>";
       $('search').value=query;
       $('search').oninput=e=>{query=e.target.value.trim();render()};
@@ -464,7 +465,8 @@ function inspect(section,v) {
       [msg("Резервный узел"),p.allow_fallbacks?msg("Разрешён"):msg("Запрещён")]]);
   }else{
     const handshake=v.code===101?" "+msg("· подключение"):'';
-    details(msg("Запрос ·")+" "+time(v.at),[['ID',v.id],[msg("Клиент"),v.tenant],[msg("ID ключа"),v.key_id],[msg("Операция"),v.operation],[msg("Модель"),v.model],[msg("Версия"),v.resolved],
+    details(msg("Запрос ·")+" "+time(v.at),[['ID',v.id],[msg("Клиент"),v.tenant],[msg("Приложение"),appLabel(v.app)],
+      [msg("ID ключа"),v.key_id],[msg("Операция"),v.operation],[msg("Модель"),v.model],[msg("Версия"),v.resolved],
       [msg("Узел"),v.node],['HTTP',v.code],[msg("Результат"),v.outcome],[msg("Попыток"),v.attempts],
       [msg("Общее время"),elapsed(v.ms)],[msg("Обработка в ZATO")+handshake,ms(v.gateway_ms)],
       [msg("Ожидание узла с сетью")+handshake,ms(v.upstream_ms)],

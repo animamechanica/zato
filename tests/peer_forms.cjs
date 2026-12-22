@@ -76,7 +76,7 @@ const {op,admin,digest:remote,browser:engine}=JSON.parse(readFileSync(0,'utf-8')
     await page.locator('#secret').waitFor();
     assert(await page.isHidden('#tryKey'));
     assert.match(await page.innerText('#detail .inset'),/http:\/\/127\.0\.0\.1:/);
-    await page.click('#finish');
+    await page.click('#dismiss');
     await close();
     assert(await page.evaluate(secrets=>secrets.every(value=>![sessionStorage,localStorage].some(s=>JSON.stringify(s).includes(value))),[remote.key,remote.replacement]));
     assert.deepEqual(errors,[]);

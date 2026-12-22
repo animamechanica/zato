@@ -414,7 +414,7 @@ function issueKey(existing='') {
       selectedKey=key.key_id;
       savedKey(tenant,key,!policy.gateway&&chosen.find(m=>m.offers.some(o=>(isText(o)||isApp(o))&&eligible(o)))?.id,ops,allowed);
       if(policy.gateway){
-        $('secret').closest('label').insertAdjacentHTML('beforebegin','<div class="inset"><strong>'+msg("Для другого ZATO")+
+        $('secret').parentElement.insertAdjacentHTML('beforebegin','<div class="inset"><strong>'+msg("Для другого ZATO")+
           '</strong><small>'+msg("Адрес API")+'</small>'+code(dataOrigin())+'</div>');
       }else connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
       refresh(true);
@@ -484,21 +484,43 @@ function issueKey(existing='') {
 }
 function savedKey(tenant,key,model,ops,providers) {
   show(msg("Ключ выдан"),"<p>"+msg("Сохраните ключ для")+" "+code(tenant)+msg(". Ключ показывается только один раз.")+"</p>"+
-    "<label>"+msg("Ключ доступа")+"<textarea id=\"secret\" readonly spellcheck=\"false\"></textarea></label>"+
-    '<div class="detailAction"><button class="secondary" id="copyKey">'+icon('copy')+msg("Скопировать")+"</button>"+
-    '<button class="secondary" id="saveKey">'+icon('file')+msg("Скачать .key")+"</button></div>"+
-    "<div class=\"footer\"><button id=\"finish\" class=\"secondary\">"+msg("Готово")+"</button>"+
-    '<button class="primary" id="tryKey">'+icon('chat')+msg("Открыть чат")+"</button></div>",'check');
-  $('secret').value=key.secret;
-  const copy=$('copyKey');
+    '<div class="issuedSecret">'+icon('key')+'<code id="secret" aria-label="'+msg("Ключ доступа")+'"></code>'+
+    '<button class="square" id="revealKey" aria-controls="secret">'+icon('eye')+'</button></div>'+
+    '<div class="issuedActions"><button class="primary" id="copyKey" aria-live="polite">'+icon('copy')+msg("Скопировать ключ")+'</button>'+
+    '<button class="ui-button ghost" id="saveKey">'+icon('download')+msg("Скачать .key")+'</button></div>'+
+    '<div id="issuedNext"><button class="ui-button ghost" id="tryKey">'+icon('chat')+msg("Открыть чат")+'</button></div>','check');
+  const copy=$('copyKey'),secret=$('secret'),reveal=$('revealKey');
+  function display(visible){
+    secret.textContent=visible?key.secret:'';
+    reveal.title=visible?msg("Скрыть ключ"):msg("Показать ключ");
+    reveal.setAttribute('aria-label',reveal.title);
+    reveal.setAttribute('aria-pressed',String(visible));
+  }
+  display(false);
+  reveal.onclick=()=>{
+    display(!secret.textContent);
+    if(!secret.textContent&&copy.textContent===msg("Выделено для копирования")){
+      copy.innerHTML=icon('copy')+msg("Скопировать ключ");
+    }
+  };
   copy.onclick=async()=>{
     try {
       await navigator.clipboard.writeText(key.secret);
-      copy.innerHTML=icon('check')+msg("Скопировано");
     }catch{
-      $('secret')?.select();
-      copy.textContent=msg("Выделено для копирования");
+      if(!secret.isConnected)return;
+      // Plain HTTP on a private network may not expose the Clipboard API.
+      const visible=!!secret.textContent;
+      display(true);
+      window.getSelection().selectAllChildren(secret);
+      let copied=false;
+      try{copied=document.execCommand('copy')}catch{}
+      if(!copied){
+        copy.textContent=msg("Выделено для копирования");
+        return;
+      }
+      display(visible);
     }
+    copy.innerHTML=icon('check')+msg("Скопировано");
   };
   $('saveKey').onclick=()=>{
     const link=document.createElement('a');
@@ -507,7 +529,6 @@ function savedKey(tenant,key,model,ops,providers) {
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };
-  $('finish').onclick=()=>closePanel();
   $('tryKey').hidden=!model;
   if(model&&!ops.includes('llm.chat'))$('tryKey').innerHTML=icon('chat')+msg("Проверить ключ");
   $('tryKey').onclick=()=>{
@@ -844,7 +865,7 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       if(!/^zk_[0-9a-f]{32}\.[0-9a-f]{64}$/.test(bearer))return feedback(msg("Укажите ключ клиента с префиксом zk_."),$('dataKey'));
       if(expectedKey&&bearer.split('.')[0]!==expectedKey)return feedback(msg("Для проверки выбран другой ключ."),$('dataKey'));
       if(!$('prompt').value.trim()&&!attachments.length)return feedback(msg("Введите сообщение."),$('prompt'));
-      const headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
+      const headers={'X-Zato-App':'zato-console',Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
       if($('sendOutside').required&&!$('sendOutside').checked)return feedback(msg("Подтвердите отправку внешнему провайдеру."));
       if(!$('sendOutside').checked)headers['X-Zato-Policy']='private-only';
       if($('deployment').value)headers['X-Zato-Deployment']=$('deployment').value;
@@ -1029,10 +1050,18 @@ function copyText(label,text,parent=$('detail')) {
   parent.append(button);
 }
 function connectionCard(item,inline=false){
-  const button=document.createElement('button');
-  button.className='ui-button secondary';
-  button.textContent=msg("Как подключиться");
-  button.onclick=()=>{
+  const button=document.createElement(inline?'details':'button');
+  if(inline){
+    button.innerHTML='<summary>'+msg("Как подключиться")+'</summary>';
+    $('issuedNext').append(button);
+    button.ontoggle=()=>{if(button.open&&!button.querySelector('input'))build()};
+  }else{
+    button.className='ui-button secondary';
+    button.textContent=msg("Как подключиться");
+    button.onclick=build;
+    $('detail').append(button);
+  }
+  function build(){
     const policy=item.policy;
     const rows=snapshot.models.filter(m=>policy.models.includes(m.id)).flatMap(m=>
       m.offers.filter(o=>policy.operations.includes(o.operation)&&policy.providers.includes(o.provider)&&
@@ -1049,9 +1078,9 @@ function connectionCard(item,inline=false){
       msg("Перед подключением проверьте фактические лимиты в /api/v1/catalog.")].join('\n');
     const card=document.createElement('div');
     card.className='formGroup';
-    card.innerHTML="<label>"+msg("Адрес входа для клиента")+"<input id=\"entry\" type=\"url\" placeholder=\"HTTPS\"></label>"+
+    card.innerHTML="<label>"+msg("Адрес входа для клиента")+"<input class=\"ui-control\" id=\"entry\" type=\"url\" placeholder=\"HTTPS\"></label>"+
       "<p>"+msg("Ключ передайте отдельно.")+"</p><pre class=\"reply\">"+esc(text)+'</pre><p role="alert" id="entryError"></p>';
-    if(inline)button.replaceWith(card);
+    if(inline)button.append(card);
     else {show(msg("Как подключиться"),'');$('detail').append(card)}
     const input=$('entry');
     input.oninput=()=>{
@@ -1067,8 +1096,7 @@ function connectionCard(item,inline=false){
       input.value=snapshot.guest_origin;
       input.oninput();
     }else input.focus();
-  };
-  $('detail').append(button);
+  }
 }
 function requestTools(r) {
   const u=r.usage;

@@ -328,7 +328,7 @@ function openAppForm(model,operation,key=''){
       return feedback(charsHint(offer().max_input_chars),$('prompt'));
     if(!lookup&&offer().external&&!outside.checked)
       return feedback(msg("Подтвердите внешнюю обработку."),outside);
-    const headers={Authorization:'Bearer '+token};
+    const headers={'X-Zato-App':'zato-console',Authorization:'Bearer '+token};
     const diarized=transcribe&&$('diarize').checked;
     if(!outside.checked||speaker||diarized)headers['X-Zato-Policy']='private-only';
     let body,path;

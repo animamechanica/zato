@@ -344,7 +344,23 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #toast {position:fixed;bottom:20px;right:20px;width:min(384px,100vw - 40px);padding:14px 16px;font-weight:720;
   background:var(--surface-1);border:2px solid var(--border-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-1)}
 #secret,#digest {word-break:break-all;font:14px/1.6 var(--font-mono)}
-#secret {min-height:112px;resize:none}
+.issuedSecret {display:flex;gap:12px;align-items:center;padding:4px 5px 4px 14px;
+  background:var(--surface-2);border:1px solid var(--border-subtle);border-radius:var(--radius-sm)}
+#secret {flex:1;min-width:0;user-select:all;padding-block:6px}
+#secret:empty::before {content:"•••• •••• ••••";letter-spacing:1px;user-select:none}
+.issuedActions {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#copyKey {min-width:13.5em}
+#issuedNext {padding-top:12px;border-top:1px solid var(--border-subtle)}
+#issuedNext:has(#tryKey[hidden]):not(:has(details)) {display:none}
+#issuedNext summary {cursor:pointer;font:800 16px/22px var(--font-display);padding-block:10px}
+#issuedNext .formGroup {clear:both;padding-top:10px}
+#tryKey {float:right}
+@media(max-width:520px){
+  .issuedActions {display:grid;grid-template-columns:minmax(0,1fr)}
+  .issuedActions>* {padding-inline:8px;font-size:15px}
+  #tryKey {float:none;padding-left:0}
+  #issuedNext summary {font-size:15px}
+}
 #digest {min-height:74px}
 #usage {white-space:pre-line;font-variant-numeric:tabular-nums}
 .reply {white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
@@ -482,7 +498,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #report {grid-template-columns:minmax(0,1fr)}
 @media(min-width:801px){#report .stats:not(.telemetry .stats) {grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:1460px){#report .stats:not(.telemetry .stats) {grid-template-columns:repeat(6,minmax(0,1fr))}}
-#reportFilters {grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:20px}
+#reportFilters {grid-template-columns:repeat(6,minmax(0,1fr));margin-bottom:20px}
 #reportFilters label {font-size:14px}
 #reportFilters select,#chooseMetric {width:100%;text-overflow:ellipsis;font-size:14px;min-height:40px;padding-block:6px}
 #report .stat strong {font-size:clamp(23px,2.1vw,32px);overflow-wrap:anywhere}
@@ -492,16 +508,15 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .plot {display:flex;flex-direction:column;padding:14px;min-width:0}
 .plot .detailAction {flex-wrap:nowrap;font:12px var(--font-mono);color:var(--muted-foreground)}
 .plot h3 {font:800 16px/1.3 var(--font-display);color:var(--foreground)}
-.plot svg {display:block;width:100%;height:108px;stroke:none;margin:14px 0 6px}
-.plot path {stroke:var(--border-subtle);stroke-width:1;stroke-dasharray:3 3}
-.plot .zone {fill:transparent}
+.plot svg {display:block;width:100%;height:108px;stroke:none;margin:14px 0 6px;overflow:visible}
 .plot .bar {fill:var(--accent);stroke:var(--foreground);stroke-width:1}
 .plot .zero {fill:var(--muted-foreground)}
-.plot g:hover .zone {fill:var(--surface-3)}
-.plot g:hover .bar {fill:var(--foreground)}
-.plot .interval {display:block;font:12px/1.5 var(--font-mono);margin-top:12px;color:var(--muted-foreground)}
+.plot g:is(:hover,:focus) .bar {fill:var(--foreground)}
+.plot .interval {display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;font:12px/1.5 var(--font-mono);
+  margin-top:12px;color:var(--muted-foreground)}
 .plotBody {margin-top:auto}
 .plot .ui-chart-caption {min-height:60px}
+.plot .ui-chart-tip {top:auto;bottom:0}
 .telemetry dt,.telemetry h2 {overflow-wrap:anywhere}
 .telemetry .stats:empty {display:none}
 .plot .plotHead {min-height:32px;gap:8px}
@@ -536,6 +551,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   .drill {gap:4px;font-size:13px}
 }
 @media(max-width:1150px){
+  #reportFilters {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   .plots {gap:8px}
   .plot {padding:10px}
   .plot .detailAction {font-size:11px}
@@ -544,13 +560,11 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   #report .stat {padding:10px}
 }
 @media(max-width:860px){
-  #reportFilters {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   .plots {grid-template-columns:repeat(2,minmax(0,1fr))}
   .plots .plot:last-child {grid-column:1/-1}
 }
 @media(max-width:590px){
   #reportFilters {grid-template-columns:repeat(2,minmax(0,1fr))}
-  #reportFilters>label:first-child {grid-column:1/-1}
   .plots {grid-template-columns:minmax(0,1fr)}
   .plot svg {height:88px}
   #report {gap:10px}
@@ -595,7 +609,6 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 .insights p {overflow-wrap:anywhere}
 .insights .warn {color:var(--danger);font-weight:750}
 .insights dl>div {grid-template-columns:1fr 1.2fr}
-.plot g:focus .zone {stroke:var(--focus-ring);stroke-width:1}
 .plot g {touch-action:pan-y}
 .modelTools {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .modelTools output {font:650 13px var(--font-mono);white-space:nowrap}
@@ -609,12 +622,16 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 #moreFilters>div {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:8px}
 .workCounts {display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:14px;font-size:14px}
 .workCounts span {white-space:nowrap}
-.plot .marker {fill:var(--foreground);stroke:var(--surface-1);stroke-width:1}
-.configurationKey::before {content:'●';margin-right:6px;color:var(--foreground)}
-#report .split vetka-segments {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:20px}
+.plot svg .marker {fill:var(--foreground);stroke:none}
+.configurationKey::before {content:'▼';margin-right:6px;color:var(--foreground)}
+#report .split vetka-segments {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-radius:20px}
 #report .split vetka-segments button {padding-inline:6px;font-size:14px}
+@container(min-width:990px){
+  #report .split vetka-segments {display:flex}
+}
 @container(max-width:485px){
-  #report .split vetka-segments {grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  #report .split vetka-segments {width:100%}
+  #report .split vetka-segments button {font-size:clamp(11px,3.8cqw,14px);padding-inline:1px;overflow-wrap:anywhere}
 }
 @media(max-width:740px){
   #moreFilters>div {grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -21,9 +21,16 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       const data=await (await route.fetch()).json();
       const metrics={gateway_ms:[40.32,7],upstream_ms:[5678,7],'service.diarization_ms':[360,2],'gufo.queue_ms':[0,1],
         'gufo.completion_tokens_per_second':[117,2],'service.audio_seconds':[50,2]};
-      const values={requests:7,errors:1,gateway_samples:7,gateway_p95_ms:6.816,metrics};
+      const values={requests:7,errors:1,gateway_samples:7,gateway_p95_ms:6.816,metrics,
+        cache_samples:7,hit_rate:.85};
       Object.assign(data.total,values);
       data.metrics=metrics;
+      // Disjoint runs, a measured zero and a single observation.
+      [4,5,3,6,8,2,null,4,5,6,4,8,7,5,2,4,8,5,null,3,null,6,3,8,4,7,8,6,3,5].forEach((n,i)=>{
+        if(n===null)return;
+        Object.assign(data.series.at(i-30),{requests:n,cache_samples:n,hit_rate:i===19?0:n/10,
+          gateway_samples:n,gateway_p95_ms:i===19?0:n/2});
+      });
       Object.assign(data.series.at(-5),values);
       data.events=[{at:data.end-5*data.step,action:'config.activate',revision:18},
         {at:data.end-3*data.step,action:'deployment.settings',revision:42,
@@ -66,7 +73,24 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
         await page.click('#theme');
       }
       await page.waitForSelector('.telemetry');
+      await page.waitForSelector('#report:not([aria-busy])');
       await page.evaluate(()=>document.fonts.ready);
+      await page.selectOption('#chooseMetric','gateway_p95_ms');
+      assert.equal(await page.locator('#requestsPlot .bar').count(),27);
+      assert.equal(await page.locator('#cachePlot .trendFill').count(),4);
+      assert.equal(await page.locator('#thirdPlot .trendLine').count(),4);
+      assert.equal(await page.locator('#thirdPlot .isolated').count(),1);
+      assert.equal(await page.locator('#thirdPlot .trendPoint').count(),27);
+      assert.equal(await page.locator('#cachePlot .isolated').count(),1);
+      assert.match(await page.locator('.plot:has(#cachePlot) .plotHead span').innerText(),/85/);
+      await page.locator('#cachePlot .isolated').evaluate(p=>p.parentNode.focus());
+      assert.match(await page.innerText('#cachePlot .ui-chart-tip'),/0\s*%/);
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await page.locator('#cachePlot g:focus .trendPoint').count(),0);
+      await page.keyboard.press('Escape');
+      await page.selectOption('#chooseMetric','errors');
+      assert.equal(await page.getAttribute('#thirdPlot svg','data-chart'),'bars');
+      await page.selectOption('#chooseMetric','gateway_p95_ms');
       assert.equal(await page.locator('.telemetry').count(),2);
       assert.equal(await page.locator('#by-node option[value="b-01"]').count(),1);
       const chart=page.locator('.telemetry[data-node="a-01"] .nodeHistory');
@@ -143,6 +167,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
         await point.hover();
         await tip.waitFor();
         assert.match(await tip.innerText(),/7.*#18/);
+        assert(await tip.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest('.plot').getBoundingClientRect().bottom));
         assert.deepEqual(await geometry(),initial);
         await shot(lang+'-hover-'+width);
         await page.locator('#requestsPlot g[data-info*="#42"]').hover();

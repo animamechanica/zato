@@ -1,6 +1,6 @@
 'use strict';
 
-const dimensions={tenant:msg("Клиент"),key_id:msg("Ключ"),node:msg("Узел"),model:msg("Модель"),
+const dimensions={tenant:msg("Клиент"),key_id:msg("Ключ"),app:msg("Приложение"),node:msg("Узел"),model:msg("Модель"),
   operation:msg("Операция"),resolved:msg("Назначение"),model_revision:msg("Версия"),outcome:msg("Итог")};
 const periods=[['1',msg("За час")],['6',msg("За 6 часов")],['24',msg("За сутки")],['168',msg("За 7 дней")],['720',msg("За 30 дней")],
   ['2160',msg("За 90 дней")],['8760',msg("За год")],['17520',msg("За 2 года")]];
@@ -12,6 +12,7 @@ const ms=n=>Number.isFinite(n)?timeFmt.format(n)+" "+msg("мс"):'—';
 const elapsed=n=>n===0?"<"+msg("1 мс"):ms(n);
 const pct=n=>Number.isFinite(n)?number(n*100)+'%':'—';
 function labelFor(report,field,value){
+  if(field==='app')return appLabel(value);
   if(!value)return msg("Без привязки");
   if(field==='key_id')return report.key_names?.[value]||snapshot.keys.find(k=>k.id===value)?.tenant||msg("Без привязки");
   return field==='node'?nodeLabel(value):value;
@@ -175,11 +176,16 @@ function chart(report,field) {
     }
     return field==='cached'&&!row.cache_samples?null:row[field];
   });
-  const max=format===pct?1:Math.max(...values.filter(Number.isFinite),0);
+  const kind=format===pct?'area':
+    ['requests','errors','attempts','model_calls','generations','input','output','cached'].includes(field)?'bars':'line';
+  const peak=Math.max(...values.filter(Number.isFinite),0);
+  const max=kind==='area'?1:peak||1;
   const x=i=>stamp(report.start+i*report.step,report.step);
   const width=300/values.length;
-  const bars=values.map((n,i)=>{
-    const y=n==null?0:Math.min(96,Math.max(2,96*n/(max||1)));
+  const ys=values.map(n=>Number.isFinite(n)?94-80*n/max:null);
+  const trend=kind==='bars'?'':trendPath(ys,width,kind==='area'?94:null);
+  const marks=values.map((n,i)=>{
+    const y=ys[i],cx=(i+.5)*width;
     const row=report.series[i];
     const count=field==='input'?row.metrics?.prompt_tokens?.[1]:field==='output'?row.metrics?.completion_tokens?.[1]:
       field==='ttfb_ms'?row.ttfb_samples:['p50_ms','p95_ms'].includes(field)?row.duration_samples:
@@ -196,17 +202,29 @@ function chart(report,field) {
     const value=n==null?msg('Нет замеров'):field==='requests'?title+' · '+format(n):format(n);
     const text=x(i)+' – '+x(i+1)+' · '+value+
       (field!=='requests'&&row.requests?' · '+msg('Замеры')+' '+(n==null?0:count??0)+' / '+row.requests:'')+quality+note;
+    let mark='';
+    if(y!==null){
+      if(kind==='bars'){
+        const height=Math.max(2,94-y);
+        mark='<rect x="'+(i*width+width*.1)+'" y="'+(94-height)+'" width="'+(width*.8)+'" height="'+height+'" rx="1" class="'+(n?'bar':'zero')+'"/>';
+      }else{
+        const isolated=ys[i-1]==null&&ys[i+1]==null;
+        mark=trendPoint(cx,y,isolated?'isolated':'sample');
+      }
+    }
     return '<g data-quality="'+(q?.state||'')+'" tabindex="'+(i===values.length-1?0:-1)+'" aria-label="'+esc(text)+'" data-info="'+esc(text)+'">'+
       '<rect class="zone" x="'+i*width+'" width="'+width+'" height="100"/>'+
-      (y?'<rect x="'+(i*width+width*.1)+'" y="'+(98-y)+'" width="'+(width*.8)+'" height="'+y+'" rx="1" class="'+(n?'bar':'zero')+'"/>':'')+
-      (changes.length?'<circle class="marker" cx="'+(i+.5)*width+'" cy="5" r="3"/>':'')+'</g>';
+      mark+(changes.length?'<path class="marker" d="M'+cx+' 9l-4-7h8Z"/>':'')+'</g>';
   }).join('');
-  const body='<svg role="group" aria-label="'+title+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
-    '<path d="M0 2H300 M0 50H300 M0 98H300"/>'+bars+'</svg>'+
+  const measured=values.some(Number.isFinite);
+  const caption=measured?msg("Интервал ·")+' '+interval(report.step)+
+    (kind==='area'?'<span>0–100%</span>':''):msg("Нет замеров за период");
+  const body='<svg role="group" data-chart="'+kind+'" aria-label="'+esc(title)+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
+    '<path class="guides" d="M0 14H300 M0 54H300 M0 94H300"/>'+trend+marks+'</svg>'+
     '<div class="ui-chart-caption"><div class="detailAction tick"><span>'+x(0)+'</span><span>'+x(values.length)+'</span></div>'+
-    '<span class="interval">'+(values.some(Number.isFinite)?msg("Интервал ·")+" "+interval(report.step):msg("Нет замеров за период"))+'</span>'+
+    '<span class="interval">'+caption+'</span>'+
     '<p class="ui-chart-tip" role="status"></p></div>';
-  return {body,peak:values.some(Number.isFinite)?format(max):'—'};
+  return {body,peak:measured?msg("Пик")+' '+format(peak):'—'};
 }
 function plotPanel(id,heading){
   return '<div class="sheet plot ui-chart"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
@@ -348,7 +366,7 @@ function nodeHistory(card,report,history,update){
     const date=i=>stamp(report.start+i*report.step,report.step);
     select.title=key?title(key):'';
     const html=!key&&snapshot.logging?.node_history===false?'<p>'+msg("История отключена в настройках журнала.")+'</p>':
-      key?historyBars(metrics[key],title(key),format,date,format===pct):'<p>'+msg("Нет замеров за период")+'</p>';
+      key?historyChart(metrics[key],title(key),format,date,format===pct):'<p>'+msg("Нет замеров за период")+'</p>';
     update(section.querySelector('.nodePlot'),html);
   };
   select.onchange();
@@ -367,10 +385,10 @@ function filterBar(report) {
       if(field==='key_id')entries.sort((a,b)=>a[1].localeCompare(b[1],uiLocale,{numeric:true}));
       return box(title,'by-'+field,[['',msg("Все")],...entries],selected);
     });
-  const extra=Object.keys(dimensions).slice(4).some(k=>statsQuery.filters[k]);
-  return box(msg("Период"),'period',periods,String(statsQuery.hours))+fields.slice(0,4).join('')+
+  const extra=Object.keys(dimensions).slice(5).some(k=>statsQuery.filters[k]);
+  return box(msg("Период"),'period',periods,String(statsQuery.hours))+fields.slice(0,5).join('')+
     '<details id="moreFilters"'+(extra?' open':'')+'><summary>'+msg("Операция, назначение, версия и итог")+'</summary>'+
-    '<div>'+fields.slice(4).join('')+'</div></details>';
+    '<div>'+fields.slice(5).join('')+'</div></details>';
 }
 function workSummary(t){
   const values=[[msg('Вызовы модели'),number(t.model_calls)],[msg('Попытки'),number(t.attempts)],
@@ -442,7 +460,7 @@ function drawReport(data) {
       }
     }
   };
-  const marks=data.events?.length?'<p class="help configurationKey">'+msg("Точки на графиках отмечают изменения конфигурации.")+
+  const marks=data.events?.length?'<p class="help configurationKey">'+msg("Треугольники отмечают изменения конфигурации.")+
     (data.events_truncated?' '+msg("Показаны последние 200 изменений."):'')+'</p>':'';
   const unavailable=data.node_history===null?'<p class="warn">'+msg("История узлов временно недоступна.")+'</p>':'';
   const missing=data.node_dropped?'<p class="warn">'+msg("Пропущено замеров узлов")+' · '+number(data.node_dropped)+'</p>':'';
