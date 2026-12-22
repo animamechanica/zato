@@ -66,7 +66,7 @@ def operations(registry, routes, bindings):
     text(registry, routes, bindings)
 
 
-def run_browser(args, admin, data, op, digest, source=None):
+def run_browser(args, admin, data, op, digest, source=None, *, timeout=100):
     source = source or Path(__file__).with_suffix(".cjs")
     command = ["node", source]
     shots = os.environ.get("ZATO_SHOTS")
@@ -104,7 +104,7 @@ def run_browser(args, admin, data, op, digest, source=None):
     output = subprocess.check_output(
         command, input=json.dumps({"op": op, "admin": admin, "data": data,
                                    "digest": digest, "browser": args.browser}),
-        text=True, timeout=100)
+        text=True, timeout=timeout)
     for line in output.splitlines():
         if line.startswith("PNG ") and shots:
             _, name, payload = line.split()
@@ -183,7 +183,7 @@ def main():
         if args.review:
             from core import issue
             from mock_chat import MODEL
-            public = "sample-cloud/qwen3.6-unlim-noreason"
+            public = "neuraldeep/qwen3.6-unlim-noreason"
             long_id = "pyannote/wespeaker-voxceleb-resnet34-LM"
             servers = {"a": a, "b": b}
 
