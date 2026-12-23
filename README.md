@@ -1,55 +1,45 @@
-# ZATO
+<h1 align="center"><img src="docs/assets/zato.png" alt="" width="50" height="50" align="absmiddle"> ZATO</h1>
 
-Частный шлюз для тех, кто запускает модели на своём железе. Можно собрать
-свои серверы за одним API или объединиться с друзьями. Каждый оставляет
-у себя управление моделями, ключами и лимитами.
+<p align="center"><strong>English</strong> · <a href="docs/readme/README.ru.md">Русский</a> · <a href="docs/readme/README.de.md">Deutsch</a> · <a href="docs/readme/README.es.md">Español</a> · <a href="docs/readme/README.fr.md">Français</a> · <a href="docs/readme/README.pt-BR.md">Português (Brasil)</a> · <a href="docs/readme/README.ja.md">日本語</a> · <a href="docs/readme/README.zh-CN.md">简体中文</a></p>
 
-- Один адрес для клиентов. Псевдоним модели сохраняется при смене сервера.
-- Отдельный ключ для каждого приложения или соседнего ZATO. Доступ можно
-  ограничить по модели, операции, сроку и числу одновременных запросов.
-- Встроенная консоль показывает нагрузку, ошибки, задержки и статистику
-  токенов, когда узел передаёт эти данные.
+**ZATO is a self-hosted AI gateway for you and your friends.** Your desktop can run a chat model while a friend’s mini PC turns the reply into speech. Your bot needs one OpenAI-compatible API address and one client key. Each of you decides which models to share.
 
-## Для LLM и агентов
+![ZATO console showing five connected nodes and recent requests with sample data](docs/assets/overview-en.webp)
 
-Инструкции для агентов написаны на английском. Выберите задачу
-в [llms.txt](llms.txt).
+- **Keep one address.** Move a model between servers or change what `chat/default` points to without reconfiguring your apps.
+- **Share on your terms.** Give each app or gateway a key. Choose which models and operations it can use, when it expires and how many requests it can run at once.
+- **See where time goes.** The built-in console separates gateway overhead from total latency and shows load, errors and token usage when available. Analytics exclude prompts and responses.
 
-- [Вызвать модель с клиентским ключом](docs/AGENT_API.md#client)
-- [Настроить узел, выдать ключ и проверить маршрут](docs/AGENT_SETUP.md)
-- [Настроить службу, обновить и откатить](docs/AGENT_OPS.md)
+## Run from source
 
-Для чата без доступа к репозиторию соберите инструкции в один файл
-командой `sh scripts/package-agent-docs.sh` и приложите `target/llms-full.txt`.
-В архиве Linux уже есть llms-full.txt, отдельные руководства и OpenAPI.
+You need Rust, Cargo and a running model server. From the repository root, run as a regular user.
 
-## Запуск из исходников
+```sh
+cargo build --release --locked
+./target/release/zato init state
+./target/release/zato start state
+```
 
-Понадобятся Rust с Cargo и отдельно запущенный сервер модели.
-В корне репозитория выполните команды под обычным пользователем.
+1. Open [the console](http://127.0.0.1:9091) and sign in with the key in `state/operator.key`.
+2. Under **Nodes**, connect a model server, select a model, run the check and apply the configuration.
+3. Under **Access keys**, issue a client key for that model. Configure your app with the key, the model name and `http://127.0.0.1:8080/v1`.
 
-    cargo build --release --locked
-    ./target/release/zato init state
-    ./target/release/zato start state
+On subsequent starts, run only the last command. Keep the `state` directory private.
 
-Откройте http://127.0.0.1:9091 и войдите с ключом из state/operator.key.
-Добавьте узел, проверьте модель и выдайте клиенту отдельный ключ.
-Базовый адрес для OpenAI-совместимого клиента — http://127.0.0.1:8080/v1.
-При следующем запуске нужна только последняя команда.
+[First run on Linux](docs/QUICKSTART.md) · [Upgrade while requests finish](docs/QUICKSTART.md#upgrades)
 
-Для обновлений без обрыва генераций используйте
-[встроенный supervisor](docs/QUICKSTART.md#upgrades).
+## Connect a friend’s ZATO
 
-## Доступ для друзей
+Both ports listen on loopback by default. Share only the data port over a private network and keep the console local. To share models, issue a key marked **For another ZATO** and select the models it can access. The other person adds a ZATO node and imports those models from its catalog.
 
-Оба порта по умолчанию слушают только локальные соединения. Обеспечьте
-доступ к порту данных через защищённую сеть. Оставьте управление локальным.
-Для связи двух ZATO выпустите отдельный ключ шлюза. На второй стороне
-добавьте узел типа ZATO и импортируйте согласованные модели. Переданные
-запросы обрабатывает владелец выбранного узла. Доступ напрямую к серверам
-моделей регулируется отдельно.
+The host processes requests routed to their models. Direct access to the underlying model servers is configured separately. [Federation guide](docs/AGENT_API.md#peer)
 
-## Подробнее
+## For AI agents
 
-- [Первый запуск и подключение модели](docs/QUICKSTART.md)
-- [Подключение другого ZATO](docs/AGENT_API.md#peer)
+Start with [llms.txt](llms.txt) or choose a guide.
+
+- [Connect a model, issue a key and test the route](docs/AGENT_SETUP.md)
+- [Call a model with a client key](docs/AGENT_API.md#client)
+- [Run, upgrade or roll back the gateway](docs/AGENT_OPS.md)
+
+If your agent cannot read the repository, run `sh scripts/package-agent-docs.sh` and attach `target/llms-full.txt` to the chat. The Linux archive includes `llms-full.txt`, individual guides and OpenAPI specifications.
