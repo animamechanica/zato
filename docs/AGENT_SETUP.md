@@ -1,47 +1,48 @@
-# Настройка ZATO агентом
+# Set up ZATO as an agent
 
-Цель примера — подключить один частный Chat к пустому шлюзу, выдать
-клиенту доступ на час и проверить маршрут без рабочих данных. Подходит
-для Linux и macOS. Нужны бинарник ZATO и Python 3 со стандартной библиотекой.
-Для самой службы Python не нужен.
+This walkthrough connects a private Chat model to an empty gateway, grants
+one client access for an hour and tests the route with synthetic data. Use
+Linux or macOS with the ZATO binary and Python 3. The examples use only the
+standard library. The service itself runs without Python.
 
-Если уже есть ключ приложения, переходи к [вызову](AGENT_API.md#client).
-Для действующего шлюза начни с шага 2. Сверь ID существующих узлов
-и [добавляй модель к нужному узлу](AGENT_API.md#connect). Для другого
-ZATO используй [импорт](AGENT_API.md#peer).
+If you have an application key, go to [your first call](AGENT_API.md#client).
+For a running gateway, start at step 2. Check existing node IDs and
+[add the model to the right node](AGENT_API.md#connect). To connect a
+second ZATO, use [catalog import](AGENT_API.md#peer).
 
-## 1. Запуск новой установки
+## 1. Start a new instance
 
-Пример предполагает локальный OpenAI-совместимый сервер с моделью
-`tiny` по адресу `http://127.0.0.1:8081/v1`. ZATO не устанавливает
-и не загружает модель. Адрес должен быть доступен с машины шлюза.
+This example assumes a local OpenAI-compatible server running model
+`tiny` at `http://127.0.0.1:8081/v1`. The gateway must be able to reach it.
+ZATO leaves model installation and loading to the server.
 
-Выполни из каталога с бинарником. `init` создаёт новый закрытый каталог,
-БД, ключ оператора и мастер-ключ. Повторный запуск требует только второй
-команды. Не запускай второй экземпляр для той же БД.
+Run these commands from the binary directory. `init` creates a private
+directory, database, operator key and master key. On restart, run only
+the second command. Never start a second instance on the same database.
 
 ```sh
 ./zato init state
 ./zato supervise start state
 ```
 
-Оставь процесс запущенным. Во втором терминале проверь доступность.
+Leave the process running and check readiness in a second terminal.
 
 ```sh
 ./zato status state
 curl --fail --silent --show-error http://127.0.0.1:9091/readyz
 ```
 
-Жди `ok`. Это проверка БД шлюза. Доступность модели проверим отдельно.
-Для запуска обычным процессом и настройки через консоль см.
-[первый запуск](QUICKSTART.md). Для службы см. [эксплуатацию](AGENT_OPS.md).
+Wait for `ok`. This checks the gateway database. We will verify the model
+separately. For a plain process and console setup, see the
+[quickstart](QUICKSTART.md). For service setup, see
+[operations](AGENT_OPS.md).
 
-## 2. Прочитать состояние
+## 2. Read the current state
 
-Блоки Python ниже выполняй по одному в одном процессе из того же каталога.
-Первые два блока только читают данные. Для удалённой системы запускай
-пример на хосте шлюза с проверенными адресами. Здесь HTTP ограничен
-loopback. Не отправляй рабочие ключи на адрес из карточки провайдера.
+Run the Python blocks in order in one interpreter, from the same directory.
+The first two blocks are read-only. For a remote gateway, run the example
+on its host with verified addresses. HTTP here is limited to loopback.
+Never send live keys to an address suggested by a provider card.
 
 ```python
 import http.client
@@ -103,37 +104,37 @@ print(rev, before["digest"])
 print([(n["id"], n["state"], n["inflight"]) for n in nodes])
 ```
 
-Запиши исходные `revision` и `digest`. Узел — один адрес исполнения.
-Провайдер — граница прав клиента. У созданного здесь узла оба ID равны
-`local`. В существующей конфигурации они могут различаться. `tiny` —
-имя у провайдера, `home/chat` — имя в ZATO, видимое приложению.
+Record the initial `revision` and `digest`. A node is one inference endpoint.
+A provider defines the scope of client permissions. The example uses
+`local` for both IDs. They may differ in an existing deployment. The
+upstream model is `tiny`. Applications see it as `home/chat` in ZATO.
 
-## 3. Сверить каталог и подготовить пакет
+## 3. Check the catalog and stage a bundle
 
-Проверь владельца и адрес. `external=False` означает, что вся обработка
-останется частной. Для платного или внешнего сервиса сначала выясни,
-разрешена ли передача данных. Нельзя объявить внешний узел частным,
-даже если его адрес локальный.
+Verify the owner and address. Set `external=False` only if all processing
+stays private. For a paid or external service, confirm permission to send
+data first. A local address can still forward requests to an external
+provider.
 
-Этот пример рассчитан на новый узел без ключа. Если провайдер требует
-Bearer, добавь `card["key"]` из защищённого файла до первого `connect`.
-Не включай секрет в карточку на диске или в отчёт.
+This example creates a node that needs no API key. If the provider requires
+a Bearer token, read it from a protected file into `card["key"]` before
+the first `connect` request. Keep it out of saved cards and reports.
 
 ```python
 if nodes:
-    raise RuntimeError("Пример рассчитан на пустой шлюз")
+    raise RuntimeError("This example needs an empty gateway")
 card = dict(kind="openai", node=node, origin=origin,
             external=False, slots=1)
 inventory = admin("connect", card, rev)["models"]
 print([(m["id"], m["profiles"]) for m in inventory])
 if not any(m["id"] == upstream and "llm.chat" in m["profiles"]
            for m in inventory):
-    raise RuntimeError("Нет предложения Chat для выбранной модели")
+    raise RuntimeError("No Chat offer for the selected model")
 ```
 
-Следующий вызов отправит провайдеру синтетические запросы JSON и SSE.
-Если потоковый режим не нужен, укажи `stream=False`. Черновик сохраняется
-на диске. Рабочий маршрут пока не меняется.
+The next call sends synthetic JSON and SSE requests to the provider.
+Set `stream=False` if you do not need streaming. ZATO saves the draft to
+disk and leaves the active route unchanged.
 
 ```python
 trial = dict(card, model=upstream, public=public, operation="llm.chat",
@@ -146,57 +147,58 @@ if not validation["valid"]:
 review = admin("console/inspect", candidate)
 impact = review["impact"]
 if admin("config") != before or impact["revision"] != rev:
-    raise RuntimeError("Состояние изменилось. Повтори проверку")
+    raise RuntimeError("State changed. Repeat the check")
 print(candidate["digest"], review["model_changes"], review["alias_changes"])
 print([(n["id"], n["external"], n["changed_models"], n["removed_models"])
        for n in review["nodes"]])
 print({k: impact[k] for k in ("required", "changes", "resets", "jobs")})
 ```
 
-При поручении «только проверить» остановись здесь. На пустом шлюзе ожидай
-один частный узел, одну модель и отсутствие потерь прав, настроек и заданий.
-На рабочем шлюзе сравни также старый перечень узлов с `review["nodes"]`.
-Удалённый целиком узел может отсутствовать в новом списке.
+Stop here for a check-only task. On an empty gateway, expect one private
+node, one model and no loss of permissions, settings or jobs. On an existing
+gateway, also compare the previous nodes with `review["nodes"]`. A node
+removed entirely may be missing from the new list.
 
-## 4. Опубликовать проверенный пакет
+## 4. Publish the reviewed bundle
 
-Выполняй только в рамках поручения на применение. Публикуется весь пакет.
-`impact.required` сообщает, что сервер требует подтверждение последствий.
-При неожиданном расширении доступа, сбросе настроек или потере заданий
-остановись и покажи владельцу последствия. Значение `confirmation`
-связывает публикацию с конкретным просмотром. Не выводи его в отчёт.
+Proceed only if authorized to apply changes. Publication affects the whole
+bundle. If `impact.required` is true, the server requires acknowledgment.
+Stop and show the owner any unexpected expansion of access, settings reset
+or job loss. The `confirmation` value ties publication to this review.
+Omit it from reports.
 
 ```python
 if admin("config") != before:
-    raise RuntimeError("Нужен новый просмотр изменений")
+    raise RuntimeError("Review the changes again")
 if admin("console/inspect", candidate)["impact"] != impact:
-    raise RuntimeError("Изменились права или задания")
+    raise RuntimeError("Permissions or jobs changed")
 activation = dict(candidate)
 if impact["required"]:
     activation["confirmation"] = impact["confirmation"]
 active = admin("config/activate", activation, rev)
 if active["digest"] != candidate["digest"] or admin("config") != active:
-    raise RuntimeError("Сверь активный пакет")
+    raise RuntimeError("Check the active bundle")
 for _ in range(60):
     deployed = next(n for n in admin("deployments") if n["id"] == node)
     if deployed["state"] == "ready":
         break
     time.sleep(0.5)
 else:
-    raise RuntimeError("Пакет применён, узел пока не готов")
+    raise RuntimeError("Bundle applied, node still pending")
 print(active["revision"], deployed["id"], deployed["state"])
 ```
 
-При HTTP 412 вернись к чтению состояния. Не меняй только заголовок
-`If-Match`. Если потерялся ответ активации, сравни текущий digest
-с проверенным. Если они совпали, проверь маршрут без повторного POST.
+On HTTP 412, read the current state and repeat the review before updating
+`If-Match`. If the activation response was lost, compare the current digest
+with the reviewed digest. If they match, test the route without repeating
+the POST.
 
-## 5. Выдать ограниченный доступ
+## 5. Grant limited access
 
-Пример создаёт нового клиента с одним ключом. Имя модели в политике —
-канонический ID в ZATO. Псевдоним или имя у провайдера здесь не подходят.
-`new_tenant=True` защищает от случайного добавления ключа одноимённому
-клиенту. Выдача для существующего клиента требует `False`.
+Create a client with one key. Use the canonical ZATO model ID in the
+policy. Aliases and upstream IDs are invalid here. `new_tenant=True`
+prevents adding a key to an existing client with the same name. To grant
+a key to an existing client, set it to `False`.
 
 ```python
 policy = dict(operations=["llm.chat"], models=[public],
@@ -212,16 +214,17 @@ with os.fdopen(fd, "w") as out:
 print(key_id, tenant, grant["expires_at"])
 ```
 
-Секрет возвращается один раз. Файл принадлежит оператору на тестовом
-хосте. Рабочему приложению передай только его ключ через хранилище
-секретов. Не передавай каталог `state`. Если файл пуст после ошибки,
-сначала проверь `POST tenants/search` по имени клиента. Если ключ выдан,
-но секрет потерян, согласуй отзыв этого ID перед новой выдачей.
+The API returns the secret once. This test file belongs to the operator.
+Give a production application only its own key through a secret store.
+Keep the `state` directory private. If the file is empty after an error,
+first look up the client by name with `POST tenants/search`. If the server
+issued a key and the secret was lost, agree on revoking that ID before
+issuing a replacement.
 
-## 6. Проверить права и маршрут
+## 6. Check permissions and routing
 
-Сначала клиент читает каталог. Оператор проверяет решение маршрутизатора
-по ID ключа. `route-preview` не запускает модель и не занимает слот.
+The client reads the catalog. The operator previews routing by key ID.
+`route-preview` runs without invoking a model or occupying a slot.
 
 ```python
 catalog, _ = data("/api/v1/catalog")
@@ -239,25 +242,25 @@ if not preview["selected"]:
 print(preview["revision"], preview["selected"])
 ```
 
-Последний вызов расходует ресурсы. Используй его, когда разрешена проба.
-Сохраняй ID запроса. Для диагностики не нужен текст ответа.
+The next call consumes resources. Run it only when a probe is authorized.
+Save the request ID. Diagnostics do not need the response text.
 
 ```python
 response, rid = data("/v1/chat/completions", body)
 choice = response["choices"][0]
 if not choice["message"].get("content") or choice["finish_reason"] != "stop":
-    raise RuntimeError("Проверь завершение ответа", rid)
+    raise RuntimeError("Check response completion", rid)
 print(rid, choice["finish_reason"])
 ```
 
-Готово, если пакет активен, узел готов, клиент видит только разрешённые
-предложения и выполняет запрос. Для SSE дополнительно проверь `[DONE]`.
-Если приходит 429, 503 или другой отказ, см. [ошибки](AGENT_API.md#errors).
+Verify that the bundle is active, the node is ready, the client sees only
+permitted offers and the request succeeds. For SSE, also check for `[DONE]`.
+For 429, 503 or other failures, see [errors](AGENT_API.md#errors).
 
-## 7. Убрать тестовый доступ
+## 7. Revoke test access
 
-Только для выданного в шаге 5 временного ключа. Отзыв необратим.
-`stop_streams=True` также остановит его текущие потоки.
+Run this only for the temporary key from step 5. Revocation is irreversible.
+`stop_streams=True` also terminates streams using that key.
 
 ```python
 admin("keys/" + key_id + "/revoke",
@@ -269,8 +272,8 @@ except RuntimeError as err:
         raise
     print(key_id, "revoked")
 else:
-    raise RuntimeError("Ключ всё ещё работает")
+    raise RuntimeError("The key still works")
 ```
 
-Отзыв сохраняет клиента, подключённый узел и модель. Вернуть предыдущую
-конфигурацию можно [отдельной публикацией](AGENT_OPS.md#rollback).
+Revocation leaves the client, node and model in place. Restoring the previous
+configuration requires [a separate publication](AGENT_OPS.md#rollback).

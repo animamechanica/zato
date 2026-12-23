@@ -1,76 +1,80 @@
-# Первый запуск ZATO на Linux x86_64
+# Start ZATO on Linux x86_64
 
-Нужны бинарник zato, его контрольная сумма и работающий сервер модели.
-Для самого ZATO не нужны Python, Cargo или демо-пакет.
-Запускайте под обычным пользователем на машине с сервером модели.
+You need the zato binary, its checksum and a running model server. The
+prebuilt binary runs without Python, Cargo or a demo bundle. Run these
+commands as a regular user on the machine hosting the model server.
 
     sha256sum -c zato.sha256
     chmod +x zato
     ./zato init state
     ./zato start state
 
-Откройте http://127.0.0.1:9091 и введите содержимое state/operator.key.
-Файл state/master.key нужен только службе. Храните весь state вместе,
-не отправляйте его содержимое клиентам. По умолчанию оба порта локальные.
-Для других портов используйте ./zato start state 18080 19091.
+Open http://127.0.0.1:9091 and sign in with the contents of
+`state/operator.key`. Only the service needs `state/master.key`. Keep the
+whole state directory together and private. Both ports default to loopback.
+To change them, run `./zato start state 18080 19091`.
 
-1. В «Узлах» добавьте OpenAI Compatible. Укажите адрес своего сервера,
-   например http://127.0.0.1:11434, и его ключ, если нужен.
-2. Получите список моделей. Выберите модель и Chat. Для потоковых ответов
-   оставьте SSE включённым. Укажите свободное имя, например local-chat.
-   Сервер должен возвращать ID выбранной модели. Для audio.speak укажите
-   ID голоса, который поддерживает сервер.
-3. Нажмите «Проверить». Сервер получит тестовый запрос. Проверьте отчёт,
-   имя и политику, затем примените пакет. Дождитесь статуса «Готов».
-4. В «Ключах» создайте клиента с доступом к одной модели. Сохраните
-   выданный ключ отдельно. Отправьте пробный запрос через «Попробовать»
-   или укажите в клиенте http://127.0.0.1:8080/v1 и имя local-chat.
-5. Для отзыва откройте ключ в консоли. После отзыва новый запрос с этим
-   ключом должен получить 401. Для перезапуска повторите только start.
+1. Under **Nodes**, add an OpenAI Compatible node. Enter the server URL,
+   such as http://127.0.0.1:11434, and its API key if required.
+2. Fetch the model list. Select a model and Chat. Leave SSE enabled for
+   streaming. Choose an unused name such as `local-chat`. The server must
+   return the selected model ID. For `audio.speak`, supply a voice ID
+   that the server supports.
+3. Click **Check** to send a test request to the server. Review the report,
+   name and policy, apply the bundle and wait for **Ready**.
+4. Under **Access keys**, create a client with access to one model. Save
+   the issued key separately. Try a request in the console or configure
+   a client with http://127.0.0.1:8080/v1 and model `local-chat`.
+5. To revoke access, open the key in the console and revoke it. A new
+   request with that key should return 401. On restart, run only the
+   start command.
 
-Черновик не открывает маршруты. Не правьте файлы staged вручную.
-При смене модели или контракта повторите проверку и публикацию.
+A draft does not enable routes. Leave staged files untouched. If the
+model or its contract changes, check and publish the bundle again.
 
-## Настройка через агента
+## Set up ZATO with an agent
 
-Если агент видит файлы, начните с llms.txt. Для чата без доступа к файлам
-проекта приложите llms-full.txt из архива Linux. Руководство AGENT_SETUP.md
-показывает подключение узла через API от имени оператора. Приложениям
-с готовым клиентским ключом достаточно AGENT_API.md. Для обновлений
-и восстановления используйте AGENT_OPS.md. Все три файла лежат в docs.
+Start with `llms.txt` if the agent can read files. Otherwise attach
+`llms-full.txt` from the Linux archive. The docs directory includes
+`AGENT_SETUP.md` for connecting a node via the operator API,
+`AGENT_API.md` for applications with a client key and `AGENT_OPS.md`
+for upgrades and recovery.
 
-## Обновление без обрыва запросов
+<a id="upgrades"></a>
 
-На Linux и macOS можно запустить ZATO под встроенным supervisor. При первом
-переходе с обычного `start` дождитесь завершения запросов и остановите его.
-Запустите службу из каталога, где находятся бинарник и каталог состояния.
+## Upgrade without interrupting requests
+
+On Linux and macOS, use the built-in supervisor. When switching from
+plain `start` for the first time, wait for active requests to finish
+and stop the process. From the directory containing the binary and
+state directory, run
 
     ./zato supervise start state
 
-Для варианта с отдельным пакетом и БД добавьте `supervise` перед `serve`.
-В systemd используйте `KillMode=mixed`. Оставьте TLS на обратном прокси,
-адреса портов при обновлении сохранятся.
+For a separate bundle and database, insert `supervise` before `serve`.
+Use `KillMode=mixed` with systemd. Terminate TLS at the reverse proxy.
+The listening addresses stay the same during upgrades.
 
-Сохраните новую сборку отдельно под именем `zato.next`. Оставьте старый
-файл на месте. В другом терминале от того же пользователя выполните
+Save the new binary as `zato.next`. Keep the old binary in place.
+In another terminal under the same user account, run
 
     ./zato status state
     ./zato upgrade state ./zato.next
     ./zato status state
 
-Вместо `state` можно передать путь к файлу БД. Команда доступна только
-локально. `pid` указывает на процесс, принимающий новые подключения.
-`draining` показывает PID предыдущего процесса, пока он завершает запросы.
-Срок жизни SSE и WebSocket по-прежнему определяется правилами сервиса.
-Когда `draining` станет `null`, можно обновляться снова.
+You can pass the database file path instead of `state`. These commands
+run locally. The process with ID `pid` accepts new connections. The
+`draining` field holds the previous PID until active requests finish.
+The service still enforces its SSE and WebSocket time limits. Wait
+until `draining` is `null` before upgrading again.
 
-Пока работают обе версии, лимиты остаются общими. Публикация конфигурации
-и смена настроек журналирования временно возвращают HTTP 409. Отзыв ключей
-доступен. Если проверка сборки, БД или доступных узлов не прошла, прежняя
-версия продолжит работу. Изменения несовместимой схемы, самого supervisor
-или переменных окружения требуют отдельного перезапуска службы.
+Both versions share limits. Publishing a configuration or changing
+logging settings temporarily returns HTTP 409. You can still revoke keys.
+If the new build fails its binary, database or node readiness checks,
+the old version keeps serving. Restart the service separately for
+incompatible schema changes, supervisor updates or environment changes.
 
-Проверьте `/readyz` на порту управления и доступ к API через ваш прокси.
-После проверки укажите новый бинарник для следующего запуска службы.
-Для возврата к предыдущей версии дождитесь конца активных запросов старого
-процесса и выполните `./zato upgrade state ./zato` из исходного каталога.
+Check `/readyz` on the admin port and test the API through your proxy.
+Then configure the new binary for the next service start. To roll back,
+wait for the old process to drain and run `./zato upgrade state ./zato`
+from the original directory.

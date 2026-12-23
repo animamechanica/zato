@@ -1,76 +1,79 @@
-# Проверка ответов Decisions
+# Validate Decisions responses
 
-Операция `decision.evaluate` принимает JSON по трём отдельным маршрутам.
+The `decision.evaluate` operation accepts JSON at three endpoints.
 
-| POST                | Профиль                 | Особенность ответа       |
-|---------------------|-------------------------|--------------------------|
-| /v1/systemone       | typesafe.evaluate.v1    | Без provenance           |
-| /api/v1/decisions   | zato.decisions.v1       | Обязателен provenance    |
-| /v1/decisions       | neuraldeep.decisions.v1 | Оценка провайдера        |
+| POST              | Profile                 | Response rule           |
+|-------------------|-------------------------|-------------------------|
+| /v1/systemone     | typesafe.evaluate.v1    | No provenance           |
+| /api/v1/decisions | zato.decisions.v1       | Provenance required     |
+| /v1/decisions     | neuraldeep.decisions.v1 | Provider scoring        |
 
-## Выбор контракта
+## Choose a contract
 
-Путь однозначно задаёт профиль. Во всех трёх случаях запрос содержит
-model, state и questions. Столбец ошибок описывает примеры отказов.
+The path selects the profile. All requests include `model`, `state` and
+`questions`. The last column gives sample request and response errors.
 
-| Профиль    | Вход    | Уверенность choice/score | 400 / 502               |
-|------------|---------|--------------------------|-------------------------|
-| TypeSafe   | 8 МиБ   | Сверка по формулам       | profile / provenance    |
-| ZATO       | 8 МиБ   | Сверка по формулам       | images / нет provenance |
-| NeuralDeep | 256 КиБ | Значение от модели       | provenance / вне [0,1]  |
+| Profile    | Body    | choice/score confidence | 400 / 502               |
+|------------|---------|-------------------------|-------------------------|
+| TypeSafe   | 8 MiB   | Formula check           | profile / provenance    |
+| ZATO       | 8 MiB   | Formula check           | images / no provenance  |
+| NeuralDeep | 256 KiB | Model value             | provenance / bad range  |
 
-400 означает ошибку запроса до отправки, 413 — превышение лимита тела,
-502 — неверный ответ узла. Никакой перекалибровки. Для несовместимого
-формата заведите отдельные путь и профиль, преобразование оставьте
-адаптеру. Опубликуйте оба профиля, проверьте ответы на тех же примерах,
-переведите клиентов явным выбором пути. Снимайте прежний маршрут только
-после согласованной миграции. Не определяйте профиль по полям JSON.
+HTTP 400 means the gateway rejected the request before forwarding it.
+413 means the body exceeded the size limit. 502 means the node sent an
+invalid response. ZATO preserves the original calibration.
 
-## Запрос
+For an incompatible format, create a distinct path and profile. Translate
+formats in an adapter. Publish both profiles and compare their responses
+on the same examples. Migrate clients by explicitly changing the path.
+Retire the old route only after the agreed migration. Never infer the
+profile from JSON fields.
 
-Пример с [одним вопросом][example]. Нужны `model`, `state` и `questions`.
-Допустимы непустые строка, объект или массив в `state` и `instructions`.
-Лимит тела для NeuralDeep составляет 256 КиБ, для остальных профилей 8 МиБ.
-Узел может ограничить размер сильнее. От 1 до 32 вопросов с различными
-непустыми именами. У каждого вопроса свои `instructions`.
+## Request
 
-- `choice` — `criteria` содержит от 2 до 52 меток. Значения — непустые строки
-  или null. Порядок вариантов и вопросов при передаче сохраняется.
-- `noul` — без `criteria` или со словарём описаний `true` и `false`.
-- `score` — `criteria` содержит от 2 до 10 упорядоченных непустых строк.
+Start with the [single-question example][example]. Supply `model`, `state`
+and `questions`. Both `state` and each question's `instructions` accept a
+nonempty string, object or array. A node may enforce a smaller body limit
+than the profile. Supply 1–32 questions with distinct nonempty names and
+separate instructions.
 
-Временные тестовые узлы публикуют параметры `state` и `questions`. Селекция
-проверяет поддержку каждого запрошенного типа в `features`. Для native нужен
-ещё `native_scores`. Стандартное поле `provider` управляет выбором маршрута
-и не отправляется в приложение. Стриминг, изображения отдельным полем и
-запрос калиброванных оценок пока не поддерживаются.
+- `choice` accepts 2–52 labels in `criteria`. Each value is a nonempty
+  string or null. Forwarding preserves question and option order.
+- `noul` accepts either no `criteria` or a map describing `true` and `false`.
+- `score` requires 2–10 ordered nonempty strings in `criteria`.
 
-## Ответ
+Temporary test nodes advertise `state` and `questions` as parameters. Routing
+checks `features` for each requested type. The native ZATO profile also
+requires `native_scores`. ZATO uses `provider` for routing and removes it
+before forwarding. Streaming, a separate image field and requests for
+calibrated scores are unsupported.
 
-Обязательны `model` с идентификатором приложения, `answers` с теми же именами
-вопросов и типами ответов и объект `usage`. Счётчики целые, неотрицательные.
-У каждого ответа допускается числовой `x_label_mass` от 0 до 1.
+## Response
 
-### TypeSafe и native
+Require `model` with the upstream application ID, `answers` with matching
+question names and types, and a `usage` object. Counters are nonnegative
+integers. Each answer may include a numeric `x_label_mass` in [0, 1].
 
-Обязательны `usage.input_tokens` и `usage.output_tokens`. Если есть
-`total_tokens`, сверяется сумма.
+### TypeSafe and native ZATO
 
-В [описании TypeSafe][confidence] приведены разные правила для confidence.
-ZATO проверяет числа с абсолютным допуском 0.000001 для вычислений. Границы
-проверяются строго. Вероятности шлюз не корректирует.
+Require `usage.input_tokens` and `usage.output_tokens`. If `total_tokens`
+is present, verify their sum.
 
-- Для `choice` ключи `probabilities` совпадают с метками, сумма равна 1.
-  В `choice` должна быть метка с максимальной вероятностью p. Для n вариантов
-  требуется `confidence = (n × p − 1) / (n − 1)`.
-- Для `noul` нужен `noul` в интервале [0, 1]. Отдельного confidence нет.
-- Для `score` ключи `legend` и `probabilities` — строки от 0 до n − 1. Легенда
-  повторяет подписи шкалы, сумма вероятностей равна 1. Поле `score` содержит
-  среднее индексов с весами pᵢ. Пусть m — первый индекс максимума,
-  D = Σ pᵢ × |i − m|, U = Σ |i − (n − 1) / 2| / n. Тогда
-  `confidence = max(0, 1 − D / U)`.
+The [TypeSafe reference][confidence] gives several rules for confidence.
+ZATO uses an absolute tolerance of 0.000001 for calculations and checks
+bounds strictly. It leaves probabilities unchanged.
 
-В native дополнительно обязателен следующий объект. Это пример из тестов.
+- For `choice`, the keys of `probabilities` must match the labels. Values
+  must sum to 1. The selected label must have maximum probability p.
+  For n options, require `confidence = (n × p − 1) / (n − 1)`.
+- For `noul`, require `noul` in [0, 1] without a separate confidence field.
+- For `score`, both `legend` and `probabilities` use string keys from 0
+  through n − 1. The legend reproduces the scale labels. Probabilities
+  must sum to 1. The `score` is the mean of the indices weighted by pᵢ.
+  Let m be the first index with maximum probability, D = Σ pᵢ × |i − m|
+  and U = Σ |i − (n − 1) / 2| / n. Require `confidence = max(0, 1 − D / U)`.
+
+Native ZATO also requires provenance. This example uses test values.
 
 ```json
 {
@@ -84,34 +87,33 @@ ZATO проверяет числа с абсолютным допуском 0.00
 
 ### NeuralDeep
 
-Примеры моделей — `frida-decisions` и `clef-flash`. Максимум 512 вариантов
-на запрос. Для `choice` и `score` учитывается длина `criteria`, для `noul`
-всегда два варианта. Профиль не принимает `provenance`.
+Example models include `frida-decisions` and `clef-flash`. Allow up to 512
+options per request. Count the length of `criteria` for `choice` and
+`score`, and two options per `noul`. This profile rejects `provenance`.
 
-Для `choice` и `score` проверяется диапазон `confidence` от 0 до 1. Формулу
-определяет провайдер. У `choice` должна победить метка с максимальной
-вероятностью. У `score` сверяются легенда и средний балл. При проверке суммы
-вероятностей и среднего учтено округление каждого числа до четырёх знаков
-после запятой. Клиент получает исходные значения. Для `noul` возвращается
-вероятность от 0 до 1.
+For `choice` and `score`, the provider defines the confidence formula.
+ZATO checks that `confidence` is in [0, 1]. The winning `choice` label must
+have maximum probability. For `score`, ZATO checks the legend and the mean.
+The probability sum and mean checks allow rounding each number to four
+decimal places. The client receives the original values. A `noul` answer
+returns a probability in [0, 1].
 
-Счётчики `usage.questions` и `usage.options` должны совпадать с запросом.
-Нужны также `units_charged`, логический флаг `state_truncated` и счётчик
-`state_tokens`, для которого допускается null. При наличии `input_tokens`
-консоль показывает его как число входных токенов. Токены состояния не
-включают вопросы. Без данных о выходных токенах учёт остаётся неполным.
+`usage.questions` and `usage.options` must match the request. Also require
+`units_charged`, a boolean `state_truncated` and a nullable `state_tokens`
+counter. The console displays `input_tokens` when supplied. State tokens
+exclude questions. Accounting stays incomplete without output token data.
 
-### Контроль профиля
+### Verify the profile
 
-У модели и предложения обязателен один и тот же `output_fingerprint` для
-конкретных весов, обработки, шкалы и калибровки. Заголовок ответа
-`X-Zato-Output-Fingerprint` берётся из реестра. Если клиент указал ожидаемый
-отпечаток, он сверяется до отправки. Если приложение вернуло этот заголовок,
-он также сверяется.
+The model and offer must share an `output_fingerprint` for the exact
+weights, processing, scale and calibration. The response header
+`X-Zato-Output-Fingerprint` comes from the registry. ZATO checks any
+client-supplied expected fingerprint before dispatch and checks the
+upstream header if present.
 
-Иной режим оценки, неизвестное поле ответа, расхождение чисел, версии или
-профиля дают HTTP 502. Автоматического преобразования ответов между
-профилями нет. Ни один профиль не переключается на генерацию JSON через Chat.
+An unexpected scoring mode, unknown response field or mismatch in numbers,
+version or profile yields HTTP 502. ZATO never converts between profiles or
+falls back to generating JSON through Chat.
 
 [example]: ZATO/examples/api/decisions-request.json
 [confidence]: https://docs.typesafe.ai/confidence#how-confidence-is-calculated

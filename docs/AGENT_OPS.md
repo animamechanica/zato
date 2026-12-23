@@ -1,23 +1,24 @@
-# Эксплуатация ZATO для агента
+# Operate a ZATO gateway
 
-Сначала определи, чем управляет задача. Для вызова модели достаточно
-[ключа приложения](AGENT_API.md#client). Для подключения узла нужен
-[оператор](AGENT_SETUP.md). Команды ниже выполняет владелец службы
-на хосте ZATO. Имена каталогов и порты взяты из локального примера.
+Identify the scope of the task first. Calling a model requires only an
+[application key](AGENT_API.md#client). Connecting a node requires
+[operator access](AGENT_SETUP.md). Run the commands below as the service
+owner on the ZATO host. Paths and ports refer to the local example.
 
-| Задача                    | Где менять                               |
-|---------------------------|------------------------------------------|
-| Модели, узлы, права       | HTTP API оператора                       |
-| Лимит узла и его ключ     | HTTP API оператора                       |
-| Интерфейс, общий лимит    | Окружение службы и файлы политик         |
-| Сертификат для гостей     | Обратный прокси                          |
-| Код обработчика запросов  | Новый бинарник через supervisor          |
-| Сам supervisor, новая БД  | Плановое обслуживание службы             |
+| Task                         | Where to make the change                |
+|------------------------------|-----------------------------------------|
+| Models, nodes, permissions   | Operator HTTP API                       |
+| Node capacity or API key     | Operator HTTP API                       |
+| Network binding, global cap  | Service environment and policy files    |
+| Guest certificate            | Reverse proxy                           |
+| Request handler code         | New binary via the supervisor           |
+| Supervisor or new database   | Scheduled service maintenance           |
 
-## Проверить состояние без изменений
+## Check status without changing anything
 
-Уточни каталог, команду запуска и пользователя службы. В примере бинарник
-лежит в текущем каталоге, состояние создано через `./zato init state`.
+Confirm the working directory, start command and service account. This
+example assumes the binary is in the current directory and the owner
+initialized the state with `./zato init state`.
 
 ```sh
 ./zato status state
@@ -27,30 +28,30 @@ curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
   http://127.0.0.1:8080/v1/models
 ```
 
-- `status` работает только в режиме `supervise`. Вместо каталога можно
-  передать точный путь к БД. Если сокета нет, сверь путь, пользователя
-  и команду запуска. Не удаляй `.serve.lock` или `.sock`.
-- `/healthz` отвечает `ok`, когда работает HTTP. `/readyz` дополнительно
-  проверяет активную конфигурацию в БД. Ответ 401 без ключа на порту
-  данных ожидаем. При ограничении прямого доступа возможен 403.
-- Для проверки модели нужны `GET /api/v1/catalog` с ключом клиента и,
-  если разрешено, пробный запрос. Для узла сверь `state`, `inflight`,
-  `next_open`, `check` и `last_error` в `GET /admin/v1/console`.
-- Для проверки релиза запиши `binary`, `pid` и `draining`. Для проверки
-  пакета запиши `revision` и `digest` из `GET /admin/v1/config`. У настроек
-  журналирования есть собственная `logging.revision`.
+- `status` works only under `supervise`. You can pass the exact database
+  path instead of a directory. If the socket is missing, verify the path,
+  user and start command. Leave `.serve.lock` and `.sock` in place.
+- `/healthz` returns `ok` when HTTP is up. `/readyz` also checks the active
+  configuration in the database. Expect 401 on the data port without a
+  key, or 403 if direct access is restricted.
+- To check a model, call `GET /api/v1/catalog` with a client key and send
+  a probe if authorized. For a node, inspect `state`, `inflight`,
+  `next_open`, `check` and `last_error` in `GET /admin/v1/console`.
+- Record `binary`, `pid` and `draining` for the running release. Record
+  `revision` and `digest` from `GET /admin/v1/config` for the bundle.
+  Logging settings have their own `logging.revision`.
 
-## Выбрать режим запуска
+## Choose a startup mode
 
-- `./zato start state` читает `state/master.key` и `state/control.db`.
-  Он подходит для обычной установки. `./zato supervise start state`
-  добавляет управление поколениями процесса. Порты можно задать двумя
-  последними аргументами в порядке «данные, управление».
-- `serve` применяют для уже подготовленного пакета и отдельного пути
-  к БД. Нужен `ZATO_MASTER_KEY` исходной установки. Пакеты ищутся
-  относительно первого аргумента, привязки узлов — рядом с БД.
-  Следующий пример показывает запуск существующей установки с каталогом
-  `bundle`. Не запускай его параллельно с `start` для той же БД.
+- `./zato start state` reads `state/master.key` and `state/control.db`.
+  Use it for a basic installation. `./zato supervise start state` adds
+  process handover. Optionally append the data port and admin port,
+  in that order.
+- Use `serve` with a prepared bundle and an explicit database path. Set
+  `ZATO_MASTER_KEY` to the original installation's key. ZATO looks up
+  bundles relative to the first argument and node bindings next to the
+  database. This example starts an existing installation with a `bundle`
+  directory. Never run it alongside `start` on the same database.
 
 ```sh
 set -eu
@@ -61,68 +62,68 @@ export ZATO_MASTER_KEY
 exec ./zato supervise serve bundle state/control.db 8080 9091
 ```
 
-Сохраняй исходный рабочий каталог. Мастер-ключ требуется процессу службы.
-Никогда не используй его как Bearer. `bootstrap` предназначен для создания
-новой управляющей БД. `rotate-operator` меняет доступ оператора. Команды
-возвращают секрет. Не используй их для диагностики ошибки 401.
+Preserve the original working directory. The service needs the master key.
+Never use it as a Bearer token. `bootstrap` creates a new control database.
+`rotate-operator` changes operator access. Both return secrets. Avoid these
+commands when diagnosing a 401.
 
-## Окружение и сеть
+## Environment and networking
 
-Окружение наследуется от supervisor. Изменение переменной в терминале,
-где запущен `upgrade`, не обновляет уже работающую службу. Изменения
-окружения применяй при плановом перезапуске. Для unit systemd задай
-`KillMode=mixed`. Отправляй сигналы основному процессу службы.
+Workers inherit the supervisor's environment. Changing a variable in the
+shell running `upgrade` has no effect on a running service. Apply changes
+during a scheduled restart. For systemd, set `KillMode=mixed` and send
+signals to the main service process.
 
-| Переменная              | Назначение                                  |
-|-------------------------|---------------------------------------------|
-| ZATO_TAILNET_IP         | Оба порта, IPv4 на tailscale0 в Linux       |
-| ZATO_DATA_IPS           | Разрешённые прямые адреса порта данных      |
-| ZATO_ADMIN_IPS          | Разрешённые прямые адреса управления        |
-| ZATO_GUEST_IPS          | Запрет прямого доступа к обоим портам       |
-| ZATO_TRUSTED_PROXIES    | IP или CIDR доверенных прокси для XFF       |
-| ZATO_GUEST_ORIGIN       | Базовый HTTPS-адрес для гостей в консоли    |
-| ZATO_ORIGINS            | Абсолютный путь к JSON привязок транспорта  |
-| ZATO_SHARING_FILE       | Путь к JSON с лимитами и расписанием        |
-| ZATO_SCRATCH_DIR        | Каталог временных файлов загрузок           |
-| ZATO_STDERR_LOGS        | 1 включает сводки запросов в stderr         |
-| ZATO_OTLP_LOGS_ENDPOINT | Адрес приёмника OTLP/HTTP JSON              |
-| ZATO_OTLP_BEARER_FILE   | Файл авторизации экспорта OTLP              |
+| Variable                | Purpose                                       |
+|-------------------------|-----------------------------------------------|
+| ZATO_TAILNET_IP         | Bind both ports to a Linux tailscale0 IPv4    |
+| ZATO_DATA_IPS           | Allowed direct peers on the data port         |
+| ZATO_ADMIN_IPS          | Allowed direct peers on the admin port        |
+| ZATO_GUEST_IPS          | Peers denied direct access to both ports      |
+| ZATO_TRUSTED_PROXIES    | Trusted proxy IPs or CIDRs for forwarded IPs  |
+| ZATO_GUEST_ORIGIN       | Guest HTTPS origin shown in the console       |
+| ZATO_ORIGINS            | Absolute path to transport bindings JSON      |
+| ZATO_SHARING_FILE       | Path to quota and schedule JSON               |
+| ZATO_SCRATCH_DIR        | Temporary upload directory                    |
+| ZATO_STDERR_LOGS        | Set to 1 for request summaries on stderr      |
+| ZATO_OTLP_LOGS_ENDPOINT | OTLP/HTTP JSON receiver URL                   |
+| ZATO_OTLP_BEARER_FILE   | Authorization file for OTLP export            |
 
-По умолчанию оба порта слушают `127.0.0.1`. Списки IP разделяй запятыми.
-Фильтры прямого доступа видят TCP-соседа до разбора `X-Forwarded-For`.
-Включи в разрешённые адреса сам прокси, если применяешь фильтр к порту
-данных. В `ZATO_TRUSTED_PROXIES` добавляй только реальные адреса прокси.
-Не доверяй целой клиентской сети. `ZATO_GUEST_ORIGIN` принимает HTTPS
-без пути. Сам по себе он не создаёт маршрут и не выпускает сертификат.
+Both ports default to `127.0.0.1`. Separate IPs with commas. Direct access
+filters evaluate the TCP peer before parsing `X-Forwarded-For`. Include the
+proxy itself in the data port allowlist if you use one. Limit
+`ZATO_TRUSTED_PROXIES` to actual proxy addresses. Never trust a whole
+client network. Set `ZATO_GUEST_ORIGIN` to an HTTPS origin without a
+path. Configure the route and certificate separately.
 
-Для гостевого входа Traefik завершает TLS. Направь `/v1/` и `/api/v1/`
-на порт данных. Сохрани заголовки Authorization, X-Zato-Path,
-X-Zato-Target и Idempotency-Key. Пропускай WebSocket и потоковые ответы
-без накопления всего тела. Оставь консоль, `/admin/v1/` и проверки
-здоровья в сети управления. Проверь через HTTPS три случая — запрос
-без ключа отклонён, с ключом каталог доступен, маршрут управления закрыт.
-Для частного сертификата используй доверенный CA. Не отключай проверку TLS.
+For guest access, terminate TLS at Traefik. Route `/v1/` and `/api/v1/`
+to the data port. Preserve Authorization, X-Zato-Path, X-Zato-Target and
+Idempotency-Key. Pass WebSockets and streaming responses through without
+buffering entire bodies. Keep the console, `/admin/v1/` and health checks
+on the management network. Test over HTTPS that requests without a key
+fail, a valid key can read the catalog and admin routes are inaccessible.
+For a private certificate, trust the issuing CA and keep TLS verification
+enabled.
 
-Если служба публикует консоль на отдельном закрытом домене с HTTPS,
-браузер вызывает API на том же домене. Направляй с него `/v1/` и `/api/v1/`
-на порт данных, остальные пути на управление. Проверь `/readyz` и оба API
-по этому имени с проверкой TLS. Запросы к `/admin/v1/config` и `/v1/models`
-без ключа должны получить 401 при разрешённом сетевом доступе. Не переноси
-правило для консоли на гостевой вход.
+If you serve the console on a separate private HTTPS domain, its browser
+API calls use that same domain. Route `/v1/` and `/api/v1/` to the data
+port and everything else to the admin port. Check `/readyz` and both APIs
+using that hostname with TLS verification. From an allowed network,
+unauthenticated requests to `/admin/v1/config` and `/v1/models` should
+return 401. Keep this routing rule exclusive to the private console.
 
-Файл `ZATO_ORIGINS` нужен для заранее заданных привязок. Это массив
-объектов с `deployment`, `origin` и `ip`, при необходимости с `ca_file`
-и `bearer_file`. Адрес должен совпасть с адресом узла в пакете. Для
-подключения через `POST connect` ZATO сохраняет привязку сам. Не создавай
-для того же узла вторую запись в файле. Для включения экспорта OTLP
-после настройки получателя требуется отдельное решение оператора
-в [настройках журналирования](AGENT_API.md#stats).
+Use `ZATO_ORIGINS` for predefined bindings. Supply a JSON array of objects
+with `deployment`, `origin` and `ip`, optionally `ca_file` and `bearer_file`.
+The address must match the node in the bundle. `POST connect` saves the
+binding automatically. Avoid a duplicate entry for that node in the file.
+After configuring an OTLP receiver, an operator must separately enable
+export in [logging settings](AGENT_API.md#stats).
 
-## Лимиты и расписание
+## Quotas and schedules
 
-Пример `sharing.json` для уже существующего узла `local`. Владелец
-ограничивает общей квотой все ключи клиента `demo-agent`. Окно действует
-на весь узел с понедельника по пятницу с 08 до 18 часов UTC.
+This `sharing.json` gives all keys of client `demo-agent` a shared quota.
+The window applies to the entire existing node `local`, Monday through
+Friday from 08:00 to 18:00 UTC.
 
 ```json
 {
@@ -135,34 +136,34 @@ X-Zato-Target и Idempotency-Key. Пропускай WebSocket и потоков
 }
 ```
 
-Перед запуском укажи `ZATO_SHARING_FILE` с путём к этому файлу. Не задавай
-окно одновременно в файле и при подключении того же узла. `parallel`
-и `output` положительны. `output` ограничивает число выходных токенов
-Chat и Responses. `until` в окне — необязательный срок в секундах Unix.
-Конец окна не включён. Лимиты не дают прав на модели. Проверь
-`tenant_parallel`, `output_limit` и `offers[].next_open` в каталоге.
+Set `ZATO_SHARING_FILE` to the file path before starting. Configure a given
+node's window either here or when connecting the node. Use positive values
+for `parallel` and `output`. The latter caps output tokens for Chat and
+Responses. A window may include `until`, an expiry time in Unix seconds.
+The end of the window is exclusive. Quotas grant no model permissions.
+Check `tenant_parallel`, `output_limit` and `offers[].next_open` in the catalog.
 
-Для изменения вместимости одного узла без перезапуска используй
-[настройки узла](AGENT_API.md#node-settings). Чтобы прекратить новые
-назначения на узел, включи `draining` и дождись `inflight=0`. Поле
-`draining` команды `zato status` относится к процессу всего шлюза.
+To adjust node capacity without restarting, use
+[node settings](AGENT_API.md#node-settings). To stop assigning new requests
+to a node, enable `draining` and wait for `inflight=0`. In `zato status`,
+`draining` refers to a whole gateway process.
 
 <a id="upgrade"></a>
 
-## Выпустить новую сборку
+## Deploy a release
 
-Если развёртыванием управляет CI, проверь результат задания и активный
-бинарник. Не запускай второй деплой вручную во время первого. В этом
-репозитории задание Forgejo для `master` включается при `ZATO_DEPLOY=true`
-в переменных репозитория. Оно требует настроенного локального обработчика
-выпусков на машине runner. Для обычной установки достаточно CLI.
+If CI handles deployments, check the job result and active binary. Avoid
+overlapping a CI deployment with a manual one. This repository enables
+the Forgejo job on `master` when the repository variable `ZATO_DEPLOY=true`.
+The runner host needs a local deployment handler. The CLI is sufficient
+for a standalone installation.
 
-1. Сверь изменения, активный процесс, ревизию и наличие резервной копии.
-   Путь `binary` должен вести к сохранённому выпуску. Убедись, что
-   `draining` равен `null`. Старую сборку оставь доступной.
-2. Собери новую версию в отдельном каталоге. В чистом дереве исходников
-   выполни команды ниже. Установи проверенный бинарник под новым именем,
-   например `zato.next`, в каталог службы. Не заменяй файл активной версии.
+1. Review the changes, active process, revision and backup. Confirm that
+   `binary` points to a retained release and `draining` is `null`. Keep the
+   old binary available.
+2. Build in a separate directory. Run these commands in a clean checkout.
+   Install the verified binary under a new name such as `zato.next` in
+   the service directory. Leave the active binary in place.
 
 ```sh
 cargo test --locked
@@ -172,9 +173,9 @@ python3 -B tests/upgrade.py
 cargo build --release --locked
 ```
 
-3. Из каталога службы выполни команды ниже. Не меняй одновременно окружение,
-   пути или структуру БД. Обновляется процесс обработки запросов. Supervisor
-   продолжает держать порты и блокировку БД.
+3. Run the following in the service directory. Keep the environment, paths
+   and database schema unchanged. This replaces the request worker while
+   the supervisor retains the listening sockets and database lock.
 
 ```sh
 ./zato status state
@@ -182,48 +183,47 @@ cargo build --release --locked
 ./zato status state
 ```
 
-4. Сверь новый `pid` и путь `binary`. Проверь `/readyz`, доступ через прокси
-   и разрешённые клиенту модели. Отдельно проверь длинный SSE до `[DONE]`
-   или WebSocket без переподключения на стенде. Убедись, что запрос
-   не был отправлен дважды. После успеха закрепи новую версию в команде
-   запуска или через ссылку на выпуск. CLI сам не меняет путь в службе.
-5. Если `draining` содержит PID, старый процесс заканчивает запросы.
-   Лимиты общие. Дождись `null` перед следующим выпуском. Публикация
-   конфигурации и изменение журналирования могут вернуть 409
-   `upgrade_in_progress`. Отзыв ключей остаётся доступен.
+4. Check the new `pid` and `binary` path. Verify `/readyz`, proxy access and
+   the client's allowed models. In staging, verify a long SSE request
+   through `[DONE]` or an uninterrupted WebSocket session. Check for
+   duplicate dispatch. After success, update the service start command
+   or release symlink yourself. The CLI leaves this path unchanged.
+5. A PID in `draining` means the old worker is finishing requests. Both
+   workers share limits. Wait for `null` before another upgrade. Bundle
+   publication and logging changes may return 409 `upgrade_in_progress`.
+   Key revocation remains available.
 
-Ошибка предварительной проверки оставляет прежнюю версию. Если новая
-сборка не принимает протокол или схему, не снимай блокировку и не запускай
-миграцию параллельно. Для обновления supervisor, несовместимой схемы
-или окружения запланируй перезапуск после завершения запросов.
-Обычный SIGTERM имеет ограниченное время ожидания. Не используй его
-вместо `upgrade` для длинных потоков.
+If preflight fails, the previous release keeps serving. If the new build
+rejects the protocol or schema, leave the lock in place and avoid running
+a migration concurrently. For supervisor changes, incompatible schemas
+or environment updates, schedule a restart after requests finish. A normal
+SIGTERM has a bounded grace period. Use `upgrade` for long streams.
 
 <a id="rollback"></a>
 
-## Выбрать откат
+## Choose a rollback
 
-- **Код.** Проверь, какая версия реально обслуживает запросы. Если нужна
-  предыдущая, дождись `draining=null` и передай в `upgrade` её сохранённый
-  бинарник. Сверь состояние и путь следующего запуска. При автоматическом
-  выпуске сначала выясни, выполнил ли откат сам обработчик.
-- **Маршруты.** Прочитай `GET /admin/v1/console/packages`. Проверь
-  `previous` и сравни с сохранённым digest. Если он пуст, не выбирай
-  произвольный каталог. Проверь пакет, последствия и активируй его
-  с текущей ревизией по [шагам 3–4](AGENT_SETUP.md). Это новая публикация.
-  Отозванные ключи и права клиентов требуют отдельной проверки.
-- **Настройки узла.** Верни записанные значения через API с новой ревизией.
-  Изменение вместимости может оставить прежний digest. При смене ключа
-  узла для возврата нужен старый секрет из хранилища.
-- **Потеря БД.** Восстановление возвращает прежнее состояние ключей
-  и заданий. Проверь отзывы после даты копии до допуска трафика.
-  Для обычного отката кода или маршрутов восстановление БД не требуется.
+- **Code.** Identify the release serving requests. For an automated
+  deployment, check whether the handler already rolled back. If needed,
+  wait for `draining=null` and pass the retained binary to `upgrade`.
+  Verify current status and the path used on the next service start.
+- **Routes.** Read `GET /admin/v1/console/packages`. Compare `previous`
+  with the saved digest. If empty, stop and locate the intended bundle.
+  Validate the bundle, review its impact and activate it with the current
+  revision following [steps 3 and 4](AGENT_SETUP.md). This creates a new
+  publication. Check revoked keys and client permissions separately.
+- **Node settings.** Restore the recorded values via the API using a fresh
+  revision. A capacity change may preserve the digest. Restoring a node
+  key requires its old secret from the secret store.
+- **Database loss.** Restore only for recovery. A snapshot brings back old
+  key and job state. Recheck revocations since the snapshot before allowing
+  traffic. Code and route rollbacks normally leave the database intact.
 
-## Резервная копия
+## Back up and verify
 
-Пример для `start state` создаёт проверенный снимок управляющей БД.
-Файл назначения должен быть новым. Каталог `snapshots` оставь за пределами
-репозитория и публичных артефактов. Пример выполняй в каталоге установки.
+For `start state`, run this in the installation directory to create and
+verify a control database snapshot. The destination must be a new file.
+Keep `snapshots` outside the repository and public artifacts.
 
 ```sh
 (
@@ -240,11 +240,11 @@ cargo build --release --locked
 )
 ```
 
-Сравни `revision`, `digest` и `revoked` обоих отчётов. `restore` создаёт
-отдельный файл, не заменяя рабочую БД. Сессии консоли в копию не входят.
-Для полного восстановления вместе со снимком сохрани соответствующие
-активный пакет, `staged`, `control.db.nodes`, файлы политик, привязок
-и сертификаты. Мастер-ключ и секреты храни защищённо. История
-`control.db.history.db` копируется отдельно согласованным снимком SQLite.
-Не копируй открытый файл БД без учёта WAL. Восстановленная копия имеет
-тот же UUID шлюза. Проверяй её изолированно до переключения трафика.
+Compare `revision`, `digest` and `revoked` in both reports. `restore` creates
+a separate file and leaves the live database intact. Backups exclude
+console sessions. For full recovery, also retain the matching active
+bundle, `staged`, `control.db.nodes`, policy files, bindings and certificates.
+Protect the master key and secrets. Back up `control.db.history.db` with
+a separate consistent SQLite snapshot. Account for the WAL when copying
+a live database. Restored copies share the original gateway UUID. Test
+in isolation before switching traffic.
