@@ -1,6 +1,6 @@
 <h1 align="center"><img src="../assets/zato.png" alt="" width="50" height="50" align="absmiddle"> ZATO</h1>
 
-<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ja.md">日本語</a> · <strong>简体中文</strong></p>
+<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md" title="Português (Brasil)">Português</a> · <strong>简体中文</strong></p>
 
 **ZATO 是一款可以自己部署、与朋友共享的 AI 网关。** 你可以在家里的电脑上运行聊天模型，让朋友的迷你主机把回复读出来。机器人只需要一个兼容 OpenAI 的 API 地址和一把客户端密钥。每个人都能自己决定共享哪些模型。
 

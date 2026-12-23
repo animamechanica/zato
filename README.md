@@ -1,6 +1,6 @@
 <h1 align="center"><img src="docs/assets/zato.png" alt="" width="50" height="50" align="absmiddle"> ZATO</h1>
 
-<p align="center"><strong>English</strong> · <a href="docs/readme/README.ru.md">Русский</a> · <a href="docs/readme/README.de.md">Deutsch</a> · <a href="docs/readme/README.es.md">Español</a> · <a href="docs/readme/README.fr.md">Français</a> · <a href="docs/readme/README.pt-BR.md">Português (Brasil)</a> · <a href="docs/readme/README.ja.md">日本語</a> · <a href="docs/readme/README.zh-CN.md">简体中文</a></p>
+<p align="center"><strong>English</strong> · <a href="docs/readme/README.ru.md">Русский</a> · <a href="docs/readme/README.de.md">Deutsch</a> · <a href="docs/readme/README.es.md">Español</a> · <a href="docs/readme/README.fr.md">Français</a> · <a href="docs/readme/README.ja.md">日本語</a> · <a href="docs/readme/README.pt-BR.md" title="Português (Brasil)">Português</a> · <a href="docs/readme/README.zh-CN.md">简体中文</a></p>
 
 **ZATO is a self-hosted AI gateway for you and your friends.** Your desktop can run a chat model while a friend’s mini PC turns the reply into speech. Your bot needs one OpenAI-compatible API address and one client key. Each of you decides which models to share.
 

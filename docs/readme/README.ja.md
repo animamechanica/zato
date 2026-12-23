@@ -1,6 +1,6 @@
 <h1 align="center"><img src="../assets/zato.png" alt="" width="50" height="50" align="absmiddle"> ZATO</h1>
 
-<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <strong>日本語</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <strong>日本語</strong> · <a href="README.pt-BR.md" title="Português (Brasil)">Português</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 **ZATO は、自分のマシンで運用し、友人と共有できる AI ゲートウェイです。** 自宅のパソコンでチャットモデルを動かし、友人のミニ PC でその返答を読み上げることができます。ボットに設定するのは、OpenAI 互換 API のアドレスとクライアントキーを一つずつ。どのモデルを共有するかは、それぞれが決められます。
 

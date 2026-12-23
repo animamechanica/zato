@@ -1,6 +1,6 @@
 <h1 align="center"><img src="../assets/zato.png" alt="" width="50" height="50" align="absmiddle"> ZATO</h1>
 
-<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.de.md">Deutsch</a> · <strong>Español</strong> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.de.md">Deutsch</a> · <strong>Español</strong> · <a href="README.fr.md">Français</a> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md" title="Português (Brasil)">Português</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 **ZATO es una pasarela de IA que puedes alojar en tu propio equipo y compartir con amigos.** Tu ordenador ejecuta un modelo de chat y el mini-PC de un amigo lee las respuestas en voz alta. Tu bot solo necesita una dirección de API compatible con OpenAI y una clave de cliente. Cada uno decide qué modelos comparte.
 

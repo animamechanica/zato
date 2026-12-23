@@ -1,6 +1,6 @@
 <h1 align="center"><img src="../assets/zato.png" alt="" width="50" height="50" align="absmiddle"> ZATO</h1>
 
-<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <strong>Deutsch</strong> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><a href="../../README.md">English</a> · <a href="README.ru.md">Русский</a> · <strong>Deutsch</strong> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md" title="Português (Brasil)">Português</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 **ZATO ist ein selbst gehostetes KI-Gateway für dich und deine Freunde.** Auf deinem Rechner läuft ein Chatmodell, der Mini-PC eines Freundes liest die Antworten vor. Dein Bot braucht nur eine Adresse für die OpenAI-kompatible API und einen Clientschlüssel. Ihr entscheidet jeweils selbst, welche Modelle ihr freigebt.
 
