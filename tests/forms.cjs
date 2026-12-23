@@ -33,6 +33,9 @@ async function run(page) {
   };
   const shot=async name=>{
     await page.evaluate(()=>document.fonts.ready);
+    // Measure the settled layout, including after resizing an open panel.
+    await page.evaluate(()=>Promise.all([...document.querySelectorAll('#panel,#detail')]
+      .flatMap(el=>el.getAnimations()).map(animation=>animation.finished)));
     const overflow=await page.evaluate(()=>{
       const modal=document.getElementById('panel');
       return Math.max(document.documentElement.scrollWidth-window.innerWidth,
@@ -53,6 +56,7 @@ async function run(page) {
   page.setDefaultTimeout(10000);
   await page.goto(admin+'/ui');
   await shown('.kit');
+  await page.locator('.brand-mark img').evaluate(img=>img.decode());
   await shot('kit-desktop');
   await page.click('nav a[href="#charts"]');
   await shown('#sampleSeries svg[data-chart=line]');
@@ -114,6 +118,7 @@ async function run(page) {
   await shot('kit-source');
   await page.goto(admin);
   await shown('#login');
+  await page.locator('#login .brand-mark img').evaluate(img=>img.decode());
   await shot('signin-mobile');
   await page.setViewportSize({width:1366,height:800});
   await page.emulateMedia({reducedMotion:'no-preference'});

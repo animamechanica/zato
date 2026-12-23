@@ -73,6 +73,7 @@ pub fn pages() -> Router<Runtime> {
             "/console.css",
             file!("text/css; charset=utf-8", "extensions/console/console.css"),
         )
+        .route("/ui/brand.svg", file!("image/svg+xml", "ui/brand.svg"))
         .route("/ui", file!("text/html; charset=utf-8", "ui/index.html"))
         .route("/ui/", file!("text/html; charset=utf-8", "ui/index.html"))
         .route(
