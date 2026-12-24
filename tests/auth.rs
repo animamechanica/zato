@@ -145,3 +145,55 @@ async fn local_operator_and_scoped_data_keys() {
     drop(store);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn validated_policies_do_not_cache_authorization() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("control.db");
+    let store = Store::new(path.clone(), "12".repeat(32)).unwrap();
+    let op = store.operator_key(false).unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let token = store.issue(op.clone(), grant()).await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other = store.issue(op, grant()).await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = store.authenticate(token.clone()).await.unwrap();
+    let second = store.authenticate(other.clone()).await.unwrap();
+    assert_ne!(first.key_id, second.key_id);
+    assert!(std::sync::Arc::ptr_eq(&first.policy, &second.policy));
+    let db = Connection::open(path).unwrap();
+    let master: Vec<u8> = db
+        .query_row("SELECT master_check FROM operator", [], |row| row.get(0))
+        .unwrap();
+    db.execute("UPDATE operator SET master_check=zeroblob(32)", [])
+        .unwrap();
+    assert!(matches!(
+        store.authenticate(token.clone()).await,
+        Err(Error::Unavailable)
+    ));
+    db.execute("UPDATE operator SET master_check=?1", [master])
+        .unwrap();
+    assert!(store.authenticate(token.clone()).await.unwrap() == first);
+    db.execute(
+        "UPDATE api_keys SET policy_json=json_set(policy_json,'$.max_inflight',0) WHERE key_id=?1",
+        [&first.key_id],
+    )
+    .unwrap();
+    assert!(matches!(
+        store.authenticate(token).await,
+        Err(Error::Unavailable)
+    ));
+    assert!(store.authenticate(other.clone()).await.unwrap() == second);
+    db.execute("UPDATE api_keys SET verifier=zeroblob(32)", [])
+        .unwrap();
+    assert!(matches!(
+        store.authenticate(other).await,
+        Err(Error::Denied)
+    ));
+}

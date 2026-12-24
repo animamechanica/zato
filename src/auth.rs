@@ -9,7 +9,7 @@ pub use publication::Publication;
 mod tenants;
 
 use crate::{hex, registry::Bundle, selection::Policy};
-use hmac_sha256::HMAC;
+use hmac_sha256::{HMAC, Hash};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -67,6 +67,9 @@ impl std::error::Error for Error {}
 pub struct Store {
     path: PathBuf,
     master: Arc<str>,
+    master_check: [u8; 32],
+    // Only immutable policy documents. No tokens, key IDs or authorization decisions.
+    policies: Arc<std::sync::Mutex<Policies>>,
     // Bound SQLite workers even when clients disconnect during a write.
     workers: Arc<Semaphore>,
     // Keep handles, never identities or authorization results. Only reuse a
@@ -77,12 +80,14 @@ pub struct Store {
     file: Arc<std::sync::OnceLock<(u64, u64)>>,
 }
 
+type Policies = BTreeMap<[u8; 32], Arc<Policy>>;
+
 #[derive(PartialEq)]
 pub struct Identity {
     pub expires_at: Option<i64>,
     pub tenant_id: String,
     pub key_id: String,
-    pub policy: Policy,
+    pub policy: Arc<Policy>,
 }
 
 /// Runtime overrides travel with each audit revision, never in the certified bundle.
@@ -333,7 +338,9 @@ impl Store {
         }
         Ok(Self {
             path,
+            master_check: HMAC::mac(b"zato/master/v1", master.as_bytes()),
             master: master.into(),
+            policies: Default::default(),
             workers: Arc::new(Semaphore::new(4)),
             #[cfg(unix)]
             readers: Default::default(),
@@ -347,6 +354,14 @@ impl Store {
     }
 
     fn open(&self, create: bool) -> Result<Connection> {
+        let db = self.connect(create)?;
+        if !create {
+            self.check_master(&db)?;
+        }
+        Ok(db)
+    }
+
+    fn connect(&self, create: bool) -> Result<Connection> {
         #[cfg(unix)]
         if !create {
             self.check_file()?;
@@ -358,9 +373,6 @@ impl Store {
         let db = Connection::open_with_flags(&self.path, flags)?;
         db.busy_timeout(Duration::from_millis(300))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
-        if !create {
-            self.check_master(&db)?;
-        }
         Ok(db)
     }
 
@@ -370,7 +382,11 @@ impl Store {
             [],
             |r| r.get(0),
         )?;
-        if !bool::from(check.ct_eq(&self.mac("zato/master/v1"))) {
+        self.verify_master(&check)
+    }
+
+    fn verify_master(&self, check: &[u8]) -> Result<()> {
+        if !bool::from(check.ct_eq(&self.master_check)) {
             return Err(Error::Unavailable);
         }
         Ok(())
@@ -417,7 +433,7 @@ impl Store {
         tx.execute(
             "INSERT INTO operator(singleton,key_id,verifier,master_check) VALUES(1,?1,?2,?3)
            ON CONFLICT(singleton) DO UPDATE SET key_id=excluded.key_id,verifier=excluded.verifier",
-            params![id, self.mac(&secret), self.mac("zato/master/v1")],
+            params![id, self.mac(&secret), self.master_check],
         )?;
         audit(
             &tx,
@@ -635,6 +651,26 @@ impl Store {
         write: bool,
         action: impl FnOnce(&Connection, &Store) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.worker(write, move |db, store| {
+            let behavior = if write {
+                TransactionBehavior::Immediate
+            } else {
+                TransactionBehavior::Deferred
+            };
+            let tx = db.transaction_with_behavior(behavior)?;
+            store.check_master(&tx)?;
+            let result = action(&tx, store)?;
+            tx.commit()?;
+            Ok(result)
+        })
+        .await
+    }
+
+    async fn worker<T: Send + 'static>(
+        &self,
+        write: bool,
+        action: impl FnOnce(&mut Connection, &Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let store = self.clone();
         let slot = store
             .workers
@@ -646,29 +682,21 @@ impl Store {
             let _slot = slot;
             #[cfg(unix)]
             if !write {
-                store.check_file()?;
                 let cached = store.readers.lock().unwrap().pop();
                 let mut reader = match cached {
-                    Some(db) => db,
-                    None => store.open(false)?,
+                    Some(db) => {
+                        store.check_file()?;
+                        db
+                    }
+                    None => store.connect(false)?,
                 };
-                let tx = reader.transaction()?;
-                store.check_master(&tx)?;
-                let result = action(&tx, &store);
-                tx.commit()?;
-                store.readers.lock().unwrap().push(reader);
+                let result = action(&mut reader, &store);
+                if reader.is_autocommit() && !matches!(result, Err(Error::Unavailable)) {
+                    store.readers.lock().unwrap().push(reader);
+                }
                 return result;
             }
-            let mut db = store.open(false)?;
-            let behavior = if write {
-                TransactionBehavior::Immediate
-            } else {
-                TransactionBehavior::Deferred
-            };
-            let tx = db.transaction_with_behavior(behavior)?;
-            let result = action(&tx, &store)?;
-            tx.commit()?;
-            Ok(result)
+            action(&mut store.connect(false)?, &store)
         })
         .await
         .map_err(|_| Error::Unavailable)?
@@ -857,9 +885,9 @@ impl Store {
                 [],
                 |row| row.get(0),
             )?;
-            let current = lookup(db, &id, None)?;
+            let current = s.lookup(db, &id, None)?;
             if active != revision
-                || current.policy != previous.policy
+                || *current.policy != previous.policy
                 || current.expires_at != previous.expires_at
             {
                 return Err(Error::Conflict);
@@ -923,43 +951,82 @@ impl Store {
 
     fn identity(&self, db: &Connection, token: &str) -> Result<Identity> {
         let (id, _) = token.split_once('.').ok_or(Error::Denied)?;
-        lookup(db, id, Some(self.mac(token)))
+        self.lookup(db, id, Some(self.mac(token)))
     }
 
     pub async fn authenticate(&self, token: String) -> Result<Identity> {
-        self.run(false, move |db, s| s.identity(db, &token)).await
+        // A single statement is its own SQLite snapshot. Repeat it immediately
+        // before dispatch, including on retries and after a slow WS handshake.
+        self.worker(false, move |db, s| s.identity(db, &token))
+            .await
     }
 
     pub async fn preview_as(&self, operator: String, id: String) -> Result<Identity> {
         self.run(false, move |db, s| {
             s.operator(db, &operator)?;
-            lookup(db, &id, None)
+            s.lookup(db, &id, None)
         })
         .await
     }
-}
 
-fn lookup(db: &Connection, id: &str, mac: Option<[u8; 32]>) -> Result<Identity> {
-    let error = if mac.is_some() {
-        Error::Denied
-    } else {
-        Error::UnknownKey
-    };
-    let (tenant_id,stored,policy,expires_at):(String,Vec<u8>,String,Option<i64>)=db.query_row(
-        "SELECT tenant_id,verifier,policy_json,expires_at FROM api_keys JOIN tenants USING(tenant_id)
-         WHERE key_id=?1 AND enabled=1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?2)",
-        params![id,now()?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(error)?;
-    if mac.is_some_and(|x| !bool::from(x.ct_eq(&stored))) {
-        return Err(Error::Denied);
+    fn lookup(&self, db: &Connection, id: &str, mac: Option<[u8; 32]>) -> Result<Identity> {
+        // Keep the operator row even for revoked, expired and unknown keys.
+        // A missing/wrong master is a store failure, never an invalid bearer.
+        // These connections move between workers. Caching this statement
+        // increased concurrent request latency on the loopback benchmark.
+        let mut query = db.prepare(
+            "SELECT o.master_check, t.tenant_id, k.verifier, k.policy_json, k.expires_at
+             FROM operator o
+             LEFT JOIN api_keys k ON k.key_id=?1 AND k.revoked_at IS NULL
+                AND (k.expires_at IS NULL OR k.expires_at>?2)
+             LEFT JOIN tenants t ON t.tenant_id=k.tenant_id AND t.enabled=1
+             WHERE o.singleton=1",
+        )?;
+        let mut rows = query.query(params![id, now()?])?;
+        let row = rows.next()?.ok_or(Error::Unavailable)?;
+        self.verify_master(&row.get::<_, Vec<u8>>(0)?)?;
+        let tenant_id = row.get::<_, Option<String>>(1)?.ok_or(if mac.is_some() {
+            Error::Denied
+        } else {
+            Error::UnknownKey
+        })?;
+        if let Some(expected) = mac
+            && !bool::from(expected.ct_eq(&row.get::<_, Vec<u8>>(2)?))
+        {
+            return Err(Error::Denied);
+        }
+        let raw: String = row.get(3)?;
+        let expires_at = row.get(4)?;
+        drop(rows);
+        Ok(Identity {
+            tenant_id,
+            key_id: id.into(),
+            expires_at,
+            policy: self.validated_policy(&raw)?,
+        })
     }
-    let policy: Policy = serde_json::from_str(&policy).map_err(|_| Error::Unavailable)?;
-    if !policy.valid() {
-        return Err(Error::Unavailable);
+
+    fn validated_policy(&self, raw: &str) -> Result<Arc<Policy>> {
+        // Bound both the entry count and the input size. Large policies stay
+        // valid but bypass the cache. Never hold the lock during validation.
+        let key = (raw.len() <= 65536).then(|| Hash::hash(raw.as_bytes()));
+        if let Some(hash) = key
+            && let Some(policy) = self.policies.lock().unwrap().get(&hash)
+        {
+            return Ok(policy.clone());
+        }
+        let policy: Policy = serde_json::from_str(raw).map_err(|_| Error::Unavailable)?;
+        if !policy.valid() {
+            return Err(Error::Unavailable);
+        }
+        let policy = Arc::new(policy);
+        if let Some(hash) = key {
+            let mut cache = self.policies.lock().unwrap();
+            if cache.len() >= 64 {
+                cache.pop_first();
+            }
+            cache.insert(hash, policy.clone());
+        }
+        Ok(policy)
     }
-    Ok(Identity {
-        expires_at,
-        key_id: id.into(),
-        tenant_id,
-        policy,
-    })
 }

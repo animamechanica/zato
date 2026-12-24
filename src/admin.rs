@@ -889,7 +889,7 @@ async fn check_model(
     let identity = Identity {
         tenant_id: String::new(),
         key_id: String::new(),
-        policy,
+        policy: policy.into(),
         expires_at: None,
     };
     let _global = s.global_permit()?;
