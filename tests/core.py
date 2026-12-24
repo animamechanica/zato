@@ -186,7 +186,13 @@ def static_assets(admin, html):
     css = versioned(link(html, "/ui/app.css")).decode()
     fonts = versioned("/ui/" + link(css, "fonts.css")).decode()
     versioned("/ui/" + link(fonts, "lib/assets/fonts/nunito-latin.woff2"))
-    js = versioned(link(html, "/forms.js"))
+    url = link(html, "/forms.js")
+    js = versioned(url)
+    headers, compressed = get(url, **{"If-None-Match": '"previous-release"'})
+    assert len(compressed) < len(js) and gzip.decompress(compressed) == js
+    cached, empty = get(url, "identity", 304, **{"If-None-Match": headers["ETag"]})
+    assert not empty and cached["Cache-Control"] == headers["Cache-Control"]
+    assert cached["ETag"] == headers["ETag"]
     for path in ("/forms.js", "/forms.js?v=stale"):
         headers, body = get(path, "gzip;q=0, *;q=1")
         assert body == js and not headers.get("Content-Encoding")

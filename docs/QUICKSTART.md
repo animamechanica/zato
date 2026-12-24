@@ -78,3 +78,12 @@ Check `/readyz` on the admin port and test the API through your proxy.
 Then configure the new binary for the next service start. To roll back,
 wait for the old process to drain and run `./zato upgrade state ./zato`
 from the original directory.
+
+## Console behind a reverse proxy
+
+Forward the query string and `Accept-Encoding`. Preserve `Cache-Control`,
+`Vary`, `Content-Encoding` and `ETag` in responses. ZATO serves precompressed
+gzip assets and lets browsers cache versioned files privately for a year.
+The HTML always loads fresh, so reloading after an upgrade picks up changed
+files without clearing the browser cache. Keep shared caching disabled for
+the console and API.
