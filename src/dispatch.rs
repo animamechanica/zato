@@ -33,6 +33,7 @@ pub enum Payload {
 }
 
 pub enum Reply {
+    Rejected(crate::http::provider::Rejection),
     Job(axum::response::Response),
     Switch(Box<crate::websocket::Upgrade>),
     Json {
@@ -160,13 +161,8 @@ pub async fn send(
         let result = trace
             .upstream(timeout(headers.min(budget), request.send()))
             .await;
-        match &result {
-            Ok(Ok(response)) if response.status() == 200 => {}
-            Ok(Ok(response)) => permit.report(
-                Verdict::HttpStatus(response.status().as_u16()),
-                trace.elapsed(),
-            ),
-            _ => permit.report(Verdict::TransportError, trace.elapsed()),
+        if !matches!(&result, Ok(Ok(_))) {
+            permit.report(Verdict::TransportError, trace.elapsed());
         }
         let result = result.map_err(|_| TIMEOUT)?;
         let upstream = match result {
@@ -186,24 +182,11 @@ pub async fn send(
             Err(e) => return Err(transport(e)),
         };
         trace.headers(upstream.status().as_u16());
-        if o.relay.is_some() && upstream.status().as_u16() == 508 {
-            return Err(crate::peer::LOOP);
-        }
-        if matches!(
-            o.profile.as_str(),
-            crate::audio::ANALYSIS | crate::audio::TIMINGS
-        ) || matches!(
-            o.operation.as_str(),
-            crate::audio::VAD | crate::audio::DIARIZE
-        ) {
-            match upstream.status().as_u16() {
-                429 => return Err(Fault(429, "inference_busy")),
-                503 => return Err(Fault(503, "provider_unavailable")),
-                _ => {}
-            }
-        }
         if upstream.status() != 200 {
-            return Err(UPSTREAM);
+            let error =
+                crate::http::provider::Rejection::from_response(&upstream, o.relay.is_some());
+            permit.report(Verdict::HttpStatus(error), trace.elapsed());
+            return Ok(Reply::Rejected(error));
         }
         let reply = match response_kind(payload, o, &upstream, stream, trace) {
             Ok(Some(kind)) => return Ok(Reply::Stream(upstream, permit, kind)),

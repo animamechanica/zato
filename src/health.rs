@@ -26,7 +26,7 @@ impl Check {
 #[derive(Clone, Copy)]
 pub enum Verdict {
     TransportError,
-    HttpStatus(u16),
+    HttpStatus(crate::http::provider::Rejection),
     ContractError,
     StreamContractError,
     StreamIncomplete,
@@ -136,7 +136,18 @@ impl Probe {
             self.contracts[i].at = now;
         }
         let reason = match verdict {
-            Verdict::HttpStatus(status) => return self.response(status),
+            Verdict::HttpStatus(error) => {
+                self.last_error = Some(Check {
+                    at: now,
+                    elapsed,
+                    result: Ok(error.status),
+                });
+                self.response(error.health_status());
+                if let Some(seconds) = error.retry_after {
+                    self.defer(Duration::from_secs(seconds.into()));
+                }
+                return;
+            }
             Verdict::TransportError => {
                 self.response(502);
                 "transport_error"
@@ -184,8 +195,13 @@ impl Probe {
             self.failures = self.failures.saturating_add(1);
         }
         if matches!(status, 401 | 429) || self.failures >= 3 {
-            self.cooldown = Some(Instant::now() + Duration::from_secs(10));
+            self.defer(Duration::from_secs(10));
         }
+    }
+
+    fn defer(&mut self, delay: Duration) {
+        // A later failure must not shorten another request's Retry-After.
+        self.cooldown = self.cooldown.max(Some(Instant::now() + delay));
     }
 
     pub fn age(&self) -> Option<u64> {
@@ -196,6 +212,31 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_shorter_backoff_or_passing_check_cannot_cancel_retry_after() {
+        let mut p = Probe::default();
+        let before = Instant::now();
+        let error = crate::http::provider::Rejection {
+            fault: crate::http::Fault(503, "provider_unavailable"),
+            status: 503,
+            retry_after: Some(60),
+        };
+        p.inference(
+            "a",
+            false,
+            false,
+            Verdict::HttpStatus(error),
+            Duration::ZERO,
+        );
+        assert!(p.cooldown.unwrap() >= before + Duration::from_secs(60));
+        let until = p.cooldown;
+        p.response(429);
+        p.record(Duration::ZERO, Ok(200));
+        assert_eq!(p.cooldown, until);
+        assert_eq!(p.state(), "unavailable");
+        assert_eq!(p.last_error.unwrap().view()["result"], "HTTP 503");
+    }
+
     #[test]
     fn only_a_verified_trial_of_the_same_offer_and_mode_recovers() {
         let mut p = Probe::default();

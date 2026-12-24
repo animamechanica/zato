@@ -1,5 +1,7 @@
 //! One authenticated HTTP/1.1 upgrade, one pinned app, no replay.
 use crate::{
+    dispatch::Reply,
+    health::Verdict,
     http::{Fault, INVALID, TIMEOUT, UNAVAILABLE, UPSTREAM, single},
     server::{Permit, Shared},
 };
@@ -56,7 +58,7 @@ pub async fn open(
     token: &str,
     client_ip: std::net::IpAddr,
     trace: &mut Trace,
-) -> Result<Upgrade, Fault> {
+) -> Result<Reply, Fault> {
     let h = req.headers();
     if req.version() != Version::HTTP_11
         || h.contains_key("transfer-encoding")
@@ -98,14 +100,31 @@ pub async fn open(
     }
     trace.model_revision(s.bundle.registry.model(&o.model));
     trace.attempt(&q.model, &o.model, &d.provider, &d.id, 0);
-    let mut health = 502;
-    let result = timeout(WRITE, connect(request, &key, trace, &mut health))
-        .await
-        .unwrap_or(Err(TIMEOUT));
-    s.response(&d.id, if result.is_ok() { 101 } else { health });
-    if o.relay.is_some() && health == 508 {
-        return Err(crate::peer::LOOP);
+    let start = Instant::now();
+    let result = timeout(WRITE, trace.upstream(request.send())).await;
+    let res = match result {
+        Ok(Ok(response)) => response,
+        _ => {
+            offer.report(Verdict::TransportError, trace.elapsed());
+            return Err(match result {
+                Ok(Err(e)) if !e.is_timeout() => UPSTREAM,
+                _ => TIMEOUT,
+            });
+        }
+    };
+    trace.headers(res.status().as_u16());
+    if res.status().is_client_error() || res.status().is_server_error() {
+        let error = crate::http::provider::Rejection::from_response(&res, o.relay.is_some());
+        offer.report(Verdict::HttpStatus(error), trace.elapsed());
+        return Ok(Reply::Rejected(error));
     }
+    let result = timeout(
+        WRITE.saturating_sub(start.elapsed()),
+        connect(res, &key, trace),
+    )
+    .await
+    .unwrap_or(Err(TIMEOUT));
+    s.response(&d.id, if result.is_ok() { 101 } else { 502 });
     let upstream = result?;
     // Revocation or replacement during a slow upstream handshake must win.
     if s.store.authenticate(token.to_owned()).await? != *identity {
@@ -114,29 +133,20 @@ pub async fn open(
     if !s.ready(&d.id) {
         return Err(UNAVAILABLE);
     }
-    Ok(Upgrade {
+    Ok(Reply::Switch(Box::new(Upgrade {
         response,
         client: hyper::upgrade::on(req),
         upstream,
         offer,
         limit: o.limits.max_input_bytes,
-    })
+    })))
 }
 
 async fn connect(
-    request: reqwest::RequestBuilder,
+    res: reqwest::Response,
     key: &str,
     trace: &mut Trace,
-    health: &mut u16,
 ) -> Result<reqwest::Upgraded, Fault> {
-    let res = trace
-        .upstream(request.send())
-        .await
-        .map_err(|e| if e.is_timeout() { TIMEOUT } else { UPSTREAM })?;
-    trace.headers(res.status().as_u16());
-    if res.status().is_client_error() || res.status().as_u16() == 508 {
-        *health = res.status().as_u16();
-    }
     let h = res.headers();
     let header = |name| single(h, name).ok().flatten().unwrap_or_default();
     if res.status() != 101

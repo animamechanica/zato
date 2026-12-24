@@ -92,7 +92,7 @@ def traffic(data, grants):
         assert response.status == 200 and b"[DONE]" in response.read()
     finally:
         conn.close()
-    call(data, ROUTE, three, chat("failed"), 502, {**pin_b, "X-Zato-App": "my-editor"})
+    call(data, ROUTE, three, chat("failed"), 503, {**pin_b, "X-Zato-App": "my-editor"})
 
 
 def reports(admin, op, ids, rows):

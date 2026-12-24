@@ -51,7 +51,7 @@ def upstream():
         assert req.headers["x-request-id"]
         sessions.append(req.path)
         if failure.is_set():
-            return ws.respond(403, "private-rejection-marker")
+            return ws.respond(server.failure_code, "private-rejection-marker")
         return None
 
     def respond(ws):
@@ -79,6 +79,7 @@ def upstream():
         server.server_port = server.socket.getsockname()[1]
         server.expected_ip = "127.0.0.1"
         server.sessions, server.closed, server.failure = sessions, closed, failure
+        server.failure_code = 400
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -144,6 +145,7 @@ def rejected(url, key, code, path=ROUTE, **headers):
     except InvalidStatus as e:
         assert e.response.status_code == code, (code, e.response.status_code, e.response.body)
         assert b"private-rejection" not in e.response.body
+        return json.loads(e.response.body)["error"]["code"]
 
 
 def expect_close(ws, expected):
@@ -168,7 +170,7 @@ def exercise(url, key, server, admin, op):
     assert len(server.sessions) == before
     server.failure.set()
     for _ in range(3):
-        rejected(url, key, 502)
+        assert rejected(url, key, 502) == "upstream_contract_error"
     server.failure.clear()
     assert len(server.sessions) == before + 3
 
@@ -331,6 +333,12 @@ def main():
             assert {1008, 1009, 4011, 4012}.issubset({e.get("close_code") for e in events})
             print("ok  private event metadata, pinned backend, released slots")
             peer(root / "peer", data, admin, op)
+            server.failure_code = 403
+            server.failure.set()
+            before = len(server.sessions)
+            assert rejected(data, key, 502) == "provider_configuration_error"
+            rejected(data, key, 503)
+            assert len(server.sessions) == before + 1
 
 
 if __name__ == "__main__":

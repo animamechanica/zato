@@ -62,6 +62,22 @@ schedules and capacity still apply. No background generation is sent.
 Only a validated result clears that failure. State is local to the
 running process.
 
+### Provider HTTP failures
+
+For synchronous inference, provider 401, 403 or 429 starts a ten-second
+cooldown. Three server failures also trigger it. A single valid
+`Retry-After` on 429 or 503 extends the cooldown if needed. ZATO accepts
+only 1–3600 whole seconds. A passing health check after the deadline
+restores transport readiness. Inspect `last_error.result` for the HTTP
+status and the request outcome for the sanitized error code.
+
+For `provider_configuration_error`, check the node's bearer key and its
+model permissions. For `upstream_contract_error`, compare the advertised
+offer with the actual backend parameters. These two codes survive HTTP
+502 across updated ZATO peers via `X-Zato-Provider-Error`. ZATO accepts
+only the two known values on a configured relay. An older peer may
+report a generic `upstream_error`.
+
 ## Large payloads
 
 The global limit is 64 concurrent requests. JSON bodies over 1 MiB also

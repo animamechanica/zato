@@ -1,4 +1,5 @@
 //! Public wire contracts and key-scoped model discovery.
+pub(crate) mod provider;
 use crate::{dispatch, forwarded::TrustedProxies, server::Shared};
 use axum::{
     Extension, Json, Router,
@@ -197,7 +198,7 @@ async fn console_origin(
     );
     h.insert(
         "access-control-expose-headers",
-        "X-Request-ID, X-Zato-Output-Fingerprint, Location"
+        "X-Request-ID, X-Zato-Output-Fingerprint, Location, Retry-After, X-Should-Retry"
             .parse()
             .unwrap(),
     );
@@ -224,6 +225,11 @@ impl IntoResponse for Fault {
                 "music_daily_limit"=>"Исчерпаны запуски музыки до 00:00 UTC.",
                 "output_limit"=>"Уменьшите max_tokens или max_output_tokens до предела из /api/v1/catalog.",
                 "buffer_capacity"=>"Занята память для крупных запросов. Повторите позже.",
+                "provider_rate_limited"=>"Провайдер ограничил частоту запросов. Подождите перед новым запросом.",
+                "provider_unavailable"=>"Провайдер временно недоступен.",
+                "provider_configuration_error"=>"Провайдер отклонил доступ узла. Попросите оператора проверить ключ и права узла.",
+                "upstream_contract_error"=>"Провайдер отклонил запрос. Проверьте параметры модели и размер данных.",
+                "upstream_timeout"=>"Истекло время ожидания провайдера. Запрос мог быть выполнен.",
                 "outside_hours"=>"Вне часов доступа. Проверьте расписание в /api/v1/catalog.",
                 "operation_forbidden"=>"Операция недоступна с этим ключом.",
                 "model_not_found"=>"Выберите модель из /api/v1/catalog.",
@@ -594,7 +600,7 @@ async fn inference(
         if route.response == "websocket" {
             let switch =
                 crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
-            return Ok((dispatch::Reply::Switch(Box::new(switch)), global, key));
+            return Ok((switch, global, key));
         }
         let _input = s.input_buffer(route, req.headers())?;
         let req = track_upload(&trace, req);
@@ -636,6 +642,7 @@ async fn inference(
     }
     .await;
     match result {
+        Ok((dispatch::Reply::Rejected(error), _, _)) => buffered(trace, error, error.fault.1),
         Ok((dispatch::Reply::Job(response), _, _)) => {
             let outcome = if response.status() == 202 {
                 "ok"
@@ -677,6 +684,9 @@ async fn inference(
         Err(e) => {
             let e: Fault = e;
             let mut response = buffered(trace, e, e.1);
+            if matches!(e.0, 502 | 504 | 508) {
+                provider::no_replay(&mut response);
+            }
             if e.1 == "music_daily_limit" {
                 let left = 86400 - crate::sharing::now() % 86400;
                 response

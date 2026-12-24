@@ -298,7 +298,9 @@ def failure_paths(data, token, a, b):
     before = len(b.calls)
     for prompt in ("drop", "redirect", "failed", "invalid"):
         n = len(a.calls)
-        call(data, ROUTE, token, chat(prompt, provider=controls), 502)
+        error = call(data, ROUTE, token, chat(prompt, provider=controls),
+                     503 if prompt == "failed" else 502)["error"]
+        assert error["code"] == ("provider_unavailable" if prompt == "failed" else "upstream_error")
         assert len(a.calls) == n + 1 and len(b.calls) == before
     for prompt in ("partial", "cancel"):
         a.release.clear()
@@ -446,7 +448,8 @@ def main():
                 sdk(data, restricted, b)
             revoke(data, admin, op, key)
             before = len(b.calls)
-            call(data, ROUTE, restricted, chat("overload"), 502)
+            error = call(data, ROUTE, restricted, chat("overload"), 429)["error"]
+            assert error["code"] == "provider_rate_limited"
             call(data, ROUTE, restricted, chat(), 503)
             assert len(b.calls) == before + 1
             print("ok  429 opens the circuit without replay")

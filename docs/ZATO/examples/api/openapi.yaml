@@ -551,6 +551,12 @@ components:
       description: Require an exact output fingerprint match
       schema: {type: string, minLength: 1}
   headers:
+    RetryAfter:
+      description: Whole seconds before new work. A daily music limit may return the time to UTC midnight.
+      schema: {type: integer, minimum: 1, maximum: 86400}
+    NoReplay:
+      description: The provider may already have processed the request. Do not retry automatically.
+      schema: {type: string, const: 'false'}
     Fingerprint:
       required: true
       description: Output fingerprint verified against the model and offering
@@ -600,24 +606,38 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     Busy:
-      description: Concurrent request limit reached for this key
+      description: Local limit reached or provider_rate_limited (provider HTTP 429)
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+        X-Should-Retry: {$ref: '#/components/headers/NoReplay'}
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     BadUpstream:
-      description: Upstream transport error or invalid response
+      description: |
+        upstream_contract_error for provider HTTP 400, 413 or 422.
+        provider_configuration_error for provider HTTP 401 or 403.
+        upstream_error for other invalid replies or transport failures.
+      headers:
+        X-Should-Retry: {$ref: '#/components/headers/NoReplay'}
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     Unavailable:
       description: |
-        Service or capacity unavailable. Existing jobs return
+        Service or capacity unavailable. provider_unavailable for HTTP 503
+        during inference. Existing jobs return
         owner_unavailable if their owner is unavailable or changed.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+        X-Should-Retry: {$ref: '#/components/headers/NoReplay'}
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     Timeout:
-      description: Upstream timeout
+      description: upstream_timeout on a deadline or provider HTTP 408 or 504
+      headers:
+        X-Should-Retry: {$ref: '#/components/headers/NoReplay'}
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

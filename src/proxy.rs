@@ -1,6 +1,7 @@
 use crate::{
     Gateway,
     forwarded::{TrustedProxies, XFF},
+    http::{TIMEOUT, UPSTREAM, provider},
     pilot::{Chat, Reject, Target},
 };
 use axum::{
@@ -20,11 +21,10 @@ use uuid::Uuid;
 
 type Error = (StatusCode, &'static str);
 const INVALID: Error = (StatusCode::BAD_REQUEST, "invalid_request");
-const UPSTREAM: Error = (StatusCode::BAD_GATEWAY, "upstream_error");
 
-fn finish(id: Uuid, result: Result<Value, Error>) -> Response {
+fn finish(id: Uuid, result: Result<Response, Error>) -> Response {
     let mut res = match result {
-        Ok(v) => Json(v).into_response(),
+        Ok(response) => response,
         Err((status, code)) => {
             (status, Json(json!({"error":{"code":code,"message":code}}))).into_response()
         }
@@ -62,7 +62,7 @@ pub async fn models(State(g): State<Arc<Gateway>>, headers: HeaderMap) -> Respon
                     data.push(json!({"id":id,"object":"model","created":0,"owned_by":"zato"}));
                 }
             }
-            json!({"object":"list","data":data})
+            Json(json!({"object":"list","data":data})).into_response()
         }),
     )
 }
@@ -78,7 +78,12 @@ pub async fn chat(
     finish(id, dispatch(&g, req, id, ip).await)
 }
 
-async fn dispatch(g: &Gateway, req: Request, id: Uuid, ip: Option<IpAddr>) -> Result<Value, Error> {
+async fn dispatch(
+    g: &Gateway,
+    req: Request,
+    id: Uuid,
+    ip: Option<IpAddr>,
+) -> Result<Response, Error> {
     let (parts, body) = req.into_parts();
     let h = &parts.headers;
     auth(g, h)?;
@@ -131,21 +136,23 @@ async fn dispatch(g: &Gateway, req: Request, id: Uuid, ip: Option<IpAddr>) -> Re
             json!({
                 "event":"attempt_finished","request_id":id.to_string(),"attempt_id":1,
                 "provider":target.provider,"deployment":target.deployment,"model":g.snapshot.model,
-                "http_status":result.as_ref().err().map_or(200,|e|e.0.as_u16()),
+                "http_status":result.as_ref().err().map_or(200,|e|e.status().as_u16()),
                 "usage":{"prompt_tokens":input,"completion_tokens":output},
                 "usage_complete":input.is_some() && output.is_some()
             })
         );
     }
-    result
+    Ok(match result {
+        Ok(value) => Json(value).into_response(),
+        Err(mut response) => {
+            provider::no_replay(&mut response);
+            response
+        }
+    })
 }
 
-fn transport(e: reqwest::Error) -> Error {
-    if e.is_timeout() {
-        (StatusCode::GATEWAY_TIMEOUT, "upstream_timeout")
-    } else {
-        UPSTREAM
-    }
+fn transport(e: reqwest::Error) -> Response {
+    if e.is_timeout() { TIMEOUT } else { UPSTREAM }.into_response()
 }
 
 async fn forward(
@@ -153,7 +160,7 @@ async fn forward(
     target: &Target,
     chat: &Chat,
     ip: IpAddr,
-) -> Result<Value, Error> {
+) -> Result<Value, Response> {
     // The pilot pins a literal socket. Never forward the original headers or URI.
     let url = format!("http://{}/v1/chat/completions", target.address);
     let mut res = client
@@ -164,16 +171,17 @@ async fn forward(
         .await
         .map_err(transport)?;
     if res.status() != StatusCode::OK {
-        return Err(UPSTREAM);
+        return Err(provider::Rejection::from_response(&res, false).into_response());
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(transport)? {
         if bytes.len() + chunk.len() > 1024 * 1024 {
-            return Err(UPSTREAM);
+            return Err(UPSTREAM.into_response());
         }
         bytes.extend_from_slice(&chunk);
     }
-    let v: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;
-    crate::chat::validate_chat_completion(&v, &target.upstream_model).map_err(|_| UPSTREAM)?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM.into_response())?;
+    crate::chat::validate_chat_completion(&v, &target.upstream_model)
+        .map_err(|_| UPSTREAM.into_response())?;
     Ok(v)
 }

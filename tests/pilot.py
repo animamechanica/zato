@@ -31,6 +31,12 @@ def mock(adapter=False):
             if prompt == "drop":
                 self.close_connection = True
                 return
+            if prompt == "busy":
+                self.send_response(429)
+                self.send_header("Retry-After", "7")
+                self.end_headers()
+                self.wfile.write(b"sensitive")
+                return
             if prompt == "redirect":
                 self.send_response(307)
                 self.send_header("Location", "/elsewhere")
@@ -138,8 +144,10 @@ def local():
                 assert not headers.get("Authorization") and "provider" not in body
             for text in ("drop", "redirect", "wrong", "error"):
                 request(host, CHAT | {"messages": [{"role":"user","content":text}]},502)
-            assert len(first) == 5 and len(second) == 1
-        assert len(events) == 6 and len({e["request_id"] for e in events}) == 6
+            error = request(host, CHAT | {"messages": [{"role":"user","content":"busy"}]},429)
+            assert error["error"]["code"] == "provider_rate_limited"
+            assert len(first) == 6 and len(second) == 1
+        assert len(events) == 7 and len({e["request_id"] for e in events}) == 7
         assert events[0]["usage_complete"] and not events[1]["usage_complete"]
         assert events[1]["usage"]["prompt_tokens"] is None
         print("PASS: direct + adapter, 9 pre-dispatch rejections, no replay, safe logs")

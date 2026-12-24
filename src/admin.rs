@@ -937,14 +937,18 @@ async fn check_model(
     use crate::health::Verdict;
     let mut verdict = Verdict::TransportError;
     let result = async {
-        let res = trace
-            .upstream(request.send())
-            .await
-            .map_err(|_| "transport")?;
+        let res = trace.upstream(request.send()).await.map_err(|e| {
+            if e.is_timeout() {
+                crate::http::TIMEOUT.1
+            } else {
+                "transport"
+            }
+        })?;
         trace.headers(res.status().as_u16());
         if res.status() != 200 {
-            verdict = Verdict::HttpStatus(res.status().as_u16());
-            return Err("upstream_error");
+            let error = crate::http::provider::Rejection::from_response(&res, o.relay.is_some());
+            verdict = Verdict::HttpStatus(error);
+            return Err(error.fault.1);
         }
         verdict = Verdict::ContractError;
         if res.headers().contains_key("content-encoding")
@@ -964,7 +968,14 @@ async fn check_model(
         }
         let bytes = crate::dispatch::read_response(res, &mut trace, 131072)
             .await
-            .map_err(|_| "incomplete")?;
+            .map_err(|e| {
+                if e.0 == 504 {
+                    verdict = Verdict::TransportError;
+                    e.1
+                } else {
+                    "incomplete"
+                }
+            })?;
         if check.stream {
             verdict = Verdict::StreamContractError;
             crate::stream::check_chat(&bytes, o.response_model(), &mut trace.usage)
@@ -985,7 +996,13 @@ async fn check_model(
         trace.elapsed(),
     );
     let outcome = result.err().unwrap_or("ok");
-    trace.finish(if outcome == "ok" { 200 } else { 502 }, outcome);
+    let status = match verdict {
+        Verdict::HttpStatus(error) => error.fault.0,
+        _ if outcome == "ok" => 200,
+        _ if outcome == crate::http::TIMEOUT.1 => 504,
+        _ => 502,
+    };
+    trace.finish(status, outcome);
     Ok(Json(
         json!({"outcome":outcome,"id":trace.id.to_string(),"stream":check.stream,"node":d.id,"model":o.model}),
     ))

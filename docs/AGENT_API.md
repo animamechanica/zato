@@ -125,6 +125,8 @@ every choice. Use a provider-qualified model or `X-Zato-Provider` to stay
 with one provider, or `X-Zato-Deployment` for one deployment. A
 `provider.order` list gives preference to the named providers. Unlisted
 providers stay eligible after them. Use `provider.only` for an allowlist.
+If a key permits both private and external processing, either can be
+selected. Set `X-Zato-Policy: private-only` for private workloads.
 
 Among equally preferred candidates, ZATO minimizes the busiest fraction
 of the offer, node and shared group limits. If the group is the bottleneck,
@@ -400,6 +402,25 @@ For `key_limit`, free a slot on the key. For
 `next_open`. For `upgrade_in_progress`, wait for handover and recheck the
 revision. For 508 `routing_loop`, inspect the path between gateways.
 Preserve routing headers when investigating a rejection.
+
+For synchronous inference and the Realtime handshake, ZATO replaces
+provider errors with local messages. Inspect the machine-readable code.
+
+| Provider HTTP | ZATO HTTP | `error.code` | Action |
+|---|---|---|---|
+| 429 | 429 | `provider_rate_limited` | Pause new calls to this provider. |
+| 503 | 503 | `provider_unavailable` | Check availability before new work. |
+| 408, 504 | 504 | `upstream_timeout` | Check whether the provider completed the request. |
+| 400, 413, 422 | 502 | `upstream_contract_error` | Check model parameters and provider size limits. |
+| 401, 403 | 502 | `provider_configuration_error` | Ask the operator to check the node credential and permissions. |
+| Other unexpected responses | 502 | `upstream_error` | Report the request ID to the operator. |
+
+On provider 429 or 503, `Retry-After` can contain a delay in seconds
+(1–3600). Use it to schedule new work. ZATO sends `X-Should-Retry: false`
+on provider failures. Set `max_retries=0` in OpenAI Python for generation
+requests, since a connection failure can prevent receipt of that header.
+ZATO never retries a POST after receiving an HTTP response. Existing
+asynchronous jobs keep their idempotency and status URL rules.
 
 After a network failure, retry reads with bounded backoff. A POST may
 already have succeeded. Check before repeating generation, publication or
