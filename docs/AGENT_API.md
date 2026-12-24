@@ -628,6 +628,42 @@ group with capacity of at least two. An empty string clears the reserve.
 Omitting the field keeps it. Server policy controls `fixed_reserve`.
 A reservation alone grants no permissions.
 
+### Change concurrency
+
+Read one `GET console` snapshot. The group limit (`nodes[].max_allowed`)
+is shared by all nodes with the same `capacity_group`. The node, each
+route (`models[].offers[].limit`), the client and the key can impose
+lower limits. Use `nodes[].draining` even during a closed schedule.
+
+To raise a node beyond its group limit, include `group_limit` in the
+same settings request. Review all group members first. Nodes with
+`inherits_limit=true` follow the group until explicitly configured.
+Keep the group limit at least as high as each explicit node limit.
+To lower it to one, clear any editable reservation first or in the
+same request. A fixed reservation requires at least two slots.
+Use `offer_limits` to change individual approved routes on this node.
+Omitted route limits and key policies stay unchanged.
+
+For example, given an enabled node with no display name, a 30-second
+timeout and an approved offer named `local.chat`, send this body to
+`POST deployments/local/settings` with the quoted revision in `If-Match`.
+
+```json
+{
+  "name": "",
+  "draining": false,
+  "timeout_secs": 30,
+  "max_inflight": 10,
+  "group_limit": 10,
+  "offer_limits": {"local.chat": 10},
+  "reason": "Increase chat capacity after a load test"
+}
+```
+
+Changing group or route limits creates and activates a validated package
+in the same revision. Existing requests keep their slots. Check the
+returned digest and re-read the effective limits before the next change.
+
 Before rotating a key, check `can_set_key` in `GET deployments` and the
 address in `GET deployments/{id}/settings`. Send `POST deployments/{id}/key`
 with `If-Match` and only the `key` field. ZATO verifies the catalog and
@@ -659,6 +695,15 @@ publishing a bundle with changed bindings.
 - To pause all keys for a client, send `POST tenants/access` with `tenant`,
   `enabled=false` and `reason`. Active streams may finish. Set `enabled=true`
   to resume. Expired and revoked keys stay invalid.
+- To edit an active key without rotating it, take the key from `GET console`
+  or `POST tenants/search`. Build `previous` from its complete `policy`
+  and `expires_at` set to the exact `expires` value (Unix seconds or null).
+  Copy it into `settings` and change only the requested fields. Send
+  `previous`, `settings` and a nonblank `reason` to `POST keys/{id}/settings`
+  with the quoted configuration revision in `If-Match`. Only the public
+  key ID is returned. The client, secret and open streams stay unchanged.
+  New requests use the updated policy. On 412, re-read both the catalog
+  and key before retrying. Paused, revoked and expired keys cannot be edited.
 - To rotate, issue another key for the same client with `new_tenant=false`.
   Check the catalog, switch the application and only then revoke the old
   ID. Both keys draw from the same slots under a shared `parallel` limit.

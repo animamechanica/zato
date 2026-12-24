@@ -10,7 +10,7 @@ use crate::{
 use axum::serve::ListenerExt;
 use serde_json::json;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock, Weak},
@@ -640,6 +640,53 @@ pub fn digest_id(id: &str) -> bool {
 }
 
 impl Runtime {
+    // Capacity belongs to the package. Only change numeric admission limits:
+    // the bindings, their evidence, live probes and already-held slots survive.
+    async fn capacity_bundle(
+        &self,
+        old: &Shared,
+        id: &str,
+        group: &str,
+        limit: usize,
+        mut offers: BTreeMap<String, usize>,
+    ) -> Result<Arc<Bundle>, Fault> {
+        if limit == old.bundle.registry.capacity_groups[group] && offers.is_empty() {
+            return Ok(old.bundle.clone());
+        }
+        let mut doc = old.bundle.document.clone();
+        let registry = &mut doc["registry.yaml"];
+        registry["capacity_groups"][group] = json!(limit);
+        let node = registry["deployments"]
+            .as_array_mut()
+            .ok_or(INVALID)?
+            .iter_mut()
+            .find(|d| d["id"] == id)
+            .ok_or(INVALID)?;
+        for offer in node["offerings"].as_array_mut().ok_or(INVALID)? {
+            if let Some(value) = offers.remove(offer["id"].as_str().ok_or(INVALID)?) {
+                if offer["approved"] != true || !(1..=65535).contains(&value) {
+                    return Err(INVALID);
+                }
+                offer["limits"]["max_inflight"] = json!(value);
+            }
+        }
+        if !offers.is_empty() {
+            return Err(INVALID);
+        }
+        if doc == old.bundle.document {
+            return Ok(old.bundle.clone());
+        }
+        let root = self.root.clone();
+        let before = old.bundle.digest.clone();
+        let digest = tokio::task::spawn_blocking(move || {
+            crate::discovery::stage_package(&root, &before, doc, &Default::default())
+        })
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|_| Fault(400, "invalid_bundle"))?;
+        Ok(self.stage(digest).await?.bundle)
+    }
+
     pub async fn review(&self, digest: String) -> Result<Prepared, Fault> {
         if !digest_id(&digest) {
             return Err(INVALID);
@@ -737,6 +784,8 @@ impl Runtime {
                     reason,
                     draining,
                     settings,
+                    group_limit,
+                    offer_limits,
                     reserve_for,
                 } => {
                     if !old.upstreams.contains_key(&id)
@@ -746,20 +795,32 @@ impl Runtime {
                         return Err(INVALID);
                     }
                     let mut activation = old.activation.clone();
+                    let r = &old.bundle.registry;
+                    let group = &r
+                        .deployments
+                        .iter()
+                        .find(|d| d.id == id)
+                        .ok_or(INVALID)?
+                        .capacity_group;
+                    let limit = group_limit.unwrap_or(r.capacity_groups[group]);
+                    if !(1..=65535).contains(&limit)
+                        || r.deployments.iter().any(|d| {
+                            d.id != id
+                                && d.capacity_group == *group
+                                && activation
+                                    .settings
+                                    .get(&d.id)
+                                    .is_some_and(|s| s.max_inflight > limit)
+                        })
+                    {
+                        return Err(INVALID);
+                    }
                     if !draining {
                         activation.drained.retain(|d| d != &id);
                     } else if !activation.drained.contains(&id) {
                         activation.drained.push(id.clone());
                     }
                     if let Some(owner) = reserve_for {
-                        let d = old
-                            .bundle
-                            .registry
-                            .deployments
-                            .iter()
-                            .find(|d| d.id == id)
-                            .ok_or(INVALID)?;
-                        let group = &d.capacity_group;
                         if old.rules.reserve_for.contains_key(group)
                             || owner.len() > 128
                             || !owner
@@ -770,7 +831,7 @@ impl Runtime {
                         }
                         if owner.trim().is_empty() {
                             activation.reserve_for.remove(group);
-                        } else if old.bundle.registry.capacity_groups[group] < 2 {
+                        } else if limit < 2 {
                             return Err(INVALID);
                         } else {
                             activation
@@ -778,11 +839,26 @@ impl Runtime {
                                 .insert(group.clone(), owner.trim().into());
                         }
                     }
+                    if limit == 1
+                        && r.capacity_groups[group] != limit
+                        && (old.rules.reserve_for.contains_key(group)
+                            || activation.reserve_for.contains_key(group))
+                    {
+                        return Err(INVALID);
+                    }
+                    let bundle = match &settings {
+                        Some(value) if !value.valid(limit) => return Err(INVALID),
+                        Some(_) => {
+                            self.capacity_bundle(&old, &id, group, limit, offer_limits)
+                                .await?
+                        }
+                        None => old.bundle.clone(),
+                    };
+                    if bundle.digest != old.bundle.digest {
+                        activation.previous_digest = Some(old.bundle.digest.clone());
+                    }
                     let mutation = match settings {
                         Some(mut settings) => {
-                            if !valid_settings(&old.bundle, &id, &settings) {
-                                return Err(INVALID);
-                            }
                             settings.name = settings.name.trim().to_owned();
                             activation.settings.insert(id.clone(), settings);
                             Mutation::Settings(id, reason)
@@ -791,7 +867,7 @@ impl Runtime {
                     };
                     let prepared = Prepared {
                         rules: old.rules.clone(),
-                        bundle: old.bundle.clone(),
+                        bundle,
                         upstreams: old.upstreams.clone(),
                     };
                     (prepared, activation, mutation)
@@ -871,6 +947,8 @@ pub enum Change {
         reason: String,
         draining: bool,
         settings: Option<NodeSettings>,
+        group_limit: Option<usize>,
+        offer_limits: BTreeMap<String, usize>,
         reserve_for: Option<String>,
     },
 }

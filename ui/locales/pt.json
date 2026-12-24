@@ -1048,5 +1048,17 @@
   "Замеров на пике": "Amostras no pico",
   "Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.": "O tempo total de ZATO inclui o processamento até o primeiro token. O tempo por 1.000 eventos SSE considera apenas a retransmissão do fluxo.",
   "Снять фильтр": "Remover filtro",
-  "К графикам": "Ver gráficos"
+  "К графикам": "Ver gráficos",
+  "Изменить ключ": "Editar chave",
+  "Секрет останется прежним. Изменения действуют с нового запроса.": "O segredo continua o mesmo. As alterações valem para novas solicitações.",
+  "Убрать недоступные права": "Remover permissões indisponíveis",
+  "Например, изменение лимита": "Por exemplo, ajustar o limite",
+  "Настройки ключа сохранены": "Configurações da chave salvas",
+  "Лимиты маршрутов": "Limites das rotas",
+  "Общий лимит одновременных запросов для узлов": "Limite compartilhado de solicitações simultâneas dos nós",
+  "В группе один узел. При необходимости лимит вырастет вместе с ним.": "O grupo tem um único nó. O limite aumenta automaticamente se necessário.",
+  "Увеличьте лимит группы или уменьшите параллельность узла.": "Aumente o limite do grupo ou reduza a simultaneidade do nó.",
+  "Для резерва нужно хотя бы два места в группе.": "A reserva exige pelo menos duas vagas no grupo.",
+  "Изменятся лимиты маршрутов": "Limites de rotas a atualizar",
+  "Лимит ниже, чем у узла": "Abaixo do limite do nó"
 }

@@ -142,7 +142,16 @@ function loggingForm() {
 }
 function detailActions(section,item) {
   if(section==='requests')requestTools(item);
-  if(section==='keys'&&item.enabled!==false)connectionCard(item);
+  if(section==='keys'&&item.enabled!==false){
+    const edit=document.createElement('button');
+    edit.type='button';
+    edit.id='editKey';
+    edit.className='ui-button secondary';
+    edit.innerHTML=icon('pencil')+msg("Изменить ключ");
+    edit.onclick=()=>issueKey(item.tenant,item);
+    $('detail').prepend(edit);
+    connectionCard(item);
+  }
   if(section==='nodes'){
     $('detail').insertAdjacentHTML('beforeend',discoveryButton(item));
     if(item.discovery)$('openInventory').onclick=()=>inventory(item);
@@ -221,6 +230,8 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
     e.preventDefault();
     const field=e.target;
     if(field!==edit.querySelector('input:invalid,textarea:invalid,select:invalid'))return;
+    const details=field.closest('details');
+    if(details)details.open=true;
     const error=document.createElement('p');
     error.id='fieldError';
     error.className='feedback';
@@ -349,23 +360,34 @@ function accessForm(item){
       await complete(item.enabled?msg("Доступ приостановлен"):msg("Доступ возобновлён"));
     },{danger:item.enabled});
 }
-function issueKey(existing='') {
+function issueKey(existing='',keyToEdit=null) {
+  const revision=snapshot.config.revision;
+  const original=keyToEdit?.policy;
   const models=snapshot.models;
   const external=new Set(models.flatMap(m=>m.offers.filter(o=>o.external).map(o=>o.provider)));
   const operations=[...new Set(models.flatMap(m=>m.offers.map(o=>o.operation)))];
   const providers=[...new Set(models.flatMap(m=>m.offers.map(o=>o.provider)))];
   const nodes=p=>[...new Set(models.flatMap(m=>m.offers.filter(o=>o.provider===p).map(o=>o.node)))];
-  form(existing?msg("Дополнительный ключ"):msg("Новый клиент"),'key',
+  const missing=original?[...original.models.filter(id=>!models.some(m=>m.id===id)),
+    ...original.operations.filter(id=>!operations.includes(id)),...original.providers.filter(id=>!providers.includes(id))]:[];
+  const chooseOperations=operations.length>1||!!original&&!original.operations.includes(operations[0]);
+  const keep=keyToEdit?.expires?new Date(keyToEdit.expires*1000).toLocaleString(uiLocale):msg("Бессрочно");
+  form(keyToEdit?msg("Изменить ключ"):existing?msg("Дополнительный ключ"):msg("Новый клиент"),keyToEdit?'pencil':'key',
+    (keyToEdit?'<div class="inset"><h3>'+esc(keyName(keyToEdit))+'</h3><p class="help">'+
+      msg("Секрет останется прежним. Изменения действуют с нового запроса.")+'</p></div>'+
+      (missing.length?'<label class="switchRow"><input type="checkbox" required><span>'+
+        msg("Убрать недоступные права")+'<small>'+esc(missing.join(', '))+'</small></span></label>':''):
     "<label>"+msg("Клиент")+"<input autofocus required id=\"tenant\" maxlength=\"128\" pattern=\"[A-Za-z0-9._\\-]+\" placeholder=\""+msg("Например, demo-agent")+"\" spellcheck=\"false\">"+
     '<small>'+(existing?msg("Новый ключ получит доступ к заданиям этого клиента в пределах своих прав."):
       msg("Для дополнительного ключа выберите «Клиенты и ключи»."))+'</small></label>'+
-    "<button type=\"button\" class=\"secondary\" id=\"findClient\" hidden>"+msg("Открыть найденного клиента")+"</button>"+
-    "<div class=\"fields\"><label>"+msg("Срок действия")+"<select id=\"expiry\">"+
-    options([['weekend',msg("До конца воскресенья")],['1',msg("24 часа")],['7',msg("7 дней")],['30',msg("30 дней")],['90',msg("90 дней")],['0',msg("Бессрочно")]],'30')+'</select></label>'+
-    stepper('parallel',msg("Параллельность"),1,65535)+'</div>'+
+    "<button type=\"button\" class=\"secondary\" id=\"findClient\" hidden>"+msg("Открыть найденного клиента")+"</button>")+
+    '<div class="fields'+(keyToEdit?.expires?' datedKey':'')+'"><label>'+msg("Срок действия")+'<select id="expiry">'+
+    options([...(keyToEdit?[['keep',keep]]:[]),['weekend',msg("До конца воскресенья")],['1',msg("24 часа")],['7',msg("7 дней")],['30',msg("30 дней")],['90',msg("90 дней")],
+      ...(!keyToEdit||keyToEdit.expires?[['0',msg("Бессрочно")]]:[])],keyToEdit?'keep':'30')+'</select></label>'+
+    stepper('parallel',msg("Параллельность"),original?.max_inflight??1,65535)+'</div>'+
     '<p role="status" id="weekend" hidden></p>'+
     choices(msg("Модели"),'models',models.map(m=>[m.id,(m.offers.every(o=>o.external)?msg("Внешняя ·")+" ":'')+m.aliases.join(', ')]))+
-    (operations.length>1?choices(msg("Операции"),'operations',operations.map(op=>
+    (chooseOperations?choices(msg("Операции"),'operations',operations.map(op=>
       [op,''])):'')+
     choices(msg("Провайдеры"),'providers',providers.map(p=>[p,(external.has(p)?msg("Внешний ·")+" ":'')+nodes(p).join(', ')]))+
     (external.size?'<label class="switchRow" id="externalRow" hidden><input type="checkbox" role="switch" id="externalAccess">'+
@@ -373,11 +395,12 @@ function issueKey(existing='') {
     '<label class="switchRow"><input type="checkbox" role="switch" id="gatewayKey"><span>'+msg('Для другого ZATO')+
       '<small>'+msg('Этот ключ работает только между шлюзами. Для приложений оставьте переключатель выключенным.')+'</small></span></label>'+
     '<label class="switchRow"><input type="checkbox" role="switch" id="fallback">'+
-    "<span>"+msg("Резервный маршрут")+"<small>"+msg("Разрешить клиенту другой узел при сбое.")+"</small></span></label>",
-    msg("Выдать ключ"),async()=>{
+    "<span>"+msg("Резервный маршрут")+"<small>"+msg("Разрешить клиенту другой узел при сбое.")+"</small></span></label>"+
+    (keyToEdit?reasonField(msg("Например, изменение лимита")):''),
+    keyToEdit?msg("Сохранить"):msg("Выдать ключ"),async()=>{
       const values=new FormData($('edit'));
       const ids=values.getAll('models'), allowed=values.getAll('providers');
-      const ops=operations.length>1?values.getAll('operations'):operations;
+      const ops=chooseOperations?values.getAll('operations'):operations;
       if(!ops.length)return feedback(msg("Выберите операцию."));
       if(!ids.length||!allowed.length)return feedback(msg("Выберите модель и провайдера."));
       const chosen=models.filter(m=>ids.includes(m.id));
@@ -393,10 +416,19 @@ function issueKey(existing='') {
           !chosen[0].offers.some(o=>eligible(o)&&o.processing_chain_private)))
         return feedback(msg("Для пропуска выберите одну частную модель Chat, одного провайдера, одно место и отключите резерв."));
       const days=Number($('expiry').value);
-      const tenant=$('tenant').value;
-      const expires=weekend?weekendEnd:days?Math.floor(Date.now()/1000)+days*86400:null;
+      const tenant=existing||$('tenant').value;
+      const expires=$('expiry').value==='keep'?keyToEdit.expires:weekend?weekendEnd:days?Math.floor(Date.now()/1000)+days*86400:null;
       const policy={gateway:$('gatewayKey').checked,operations:ops,models:ids,providers:allowed,private_only:!outside,
         allow_fallbacks:$('fallback').checked,max_inflight:$('parallel').valueAsNumber};
+      if(keyToEdit){
+        const reason=readReason();
+        if(!reason)return;
+        if(!outside&&!weekend&&!original.providers.some(p=>external.has(p)))policy.private_only=original.private_only;
+        await api(admin+'keys/'+encodeURIComponent(keyToEdit.id)+'/settings',{
+          previous:{policy:original,expires_at:keyToEdit.expires},settings:{policy,expires_at:expires},reason
+        },revision);
+        return complete(msg("Настройки ключа сохранены"));
+      }
       let key;
       try{
         key=await api(admin+'keys',{tenant_id:tenant,new_tenant:!existing,expires_at:expires,policy});
@@ -413,18 +445,20 @@ function issueKey(existing='') {
           '</strong><small>'+msg("Адрес API")+'</small>'+code(dataOrigin())+'</div>');
       }else connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
       refresh(true);
-    },{note:external.size?msg("По умолчанию только частная сеть"):(operations.length===1?operations[0]+' · ':'')+msg("Только частная сеть")});
+    },{note:keyToEdit?'':external.size?msg("По умолчанию только частная сеть"):(operations.length===1?operations[0]+' · ':'')+msg("Только частная сеть")});
   const monday=new Date();
   monday.setDate(monday.getDate()+7-(monday.getDay()+6)%7);
   monday.setHours(0,0,0,0);
   const weekendEnd=Math.floor(monday.getTime()/1000);
   function updatePass(){
     $('weekend').hidden=$('expiry').value!=='weekend';
-    $('weekend').textContent=($('tenant').value||msg("Укажите клиента"))+" "+msg("· один частный Chat, одно место, без резерва. До")+" "+
+    $('weekend').textContent=(existing||$('tenant').value||msg("Укажите клиента"))+" "+msg("· один частный Chat, одно место, без резерва. До")+" "+
       monday.toLocaleString(uiLocale,{timeZoneName:'short'});
   }
-  if(existing){$('tenant').value=existing;$('tenant').readOnly=true}
-  $('tenant').oninput=()=>{$('findClient').hidden=true;updatePass()};
+  if(!keyToEdit){
+    if(existing){$('tenant').value=existing;$('tenant').readOnly=true}
+    $('tenant').oninput=()=>{$('findClient').hidden=true;updatePass()};
+  }
   $('expiry').onchange=()=>{
     updatePass();
     if($('weekend').hidden)return;
@@ -438,6 +472,12 @@ function issueKey(existing='') {
     alignChoices();
   };
   const editor=$('edit');
+  if(original){
+    $('gatewayKey').checked=!!original.gateway;
+    $('fallback').checked=original.allow_fallbacks;
+    for(const field of editor.querySelectorAll('[name=models],[name=providers],[name=operations]'))
+      field.checked=original[field.name].includes(field.value);
+  }
   const updateModels=modelSelection($('selectAllModels').closest('fieldset'));
   function consent(){
     if(!external.size)return;
@@ -468,14 +508,17 @@ function issueKey(existing='') {
     }
     if(event?.target.name!=='operations')
       filter('operations',groups.map(offers=>[...new Set(offers.map(o=>o.operation))]));
-    const active=operations.length>1?new FormData(editor).getAll('operations'):operations;
+    const active=chooseOperations?new FormData(editor).getAll('operations'):operations;
     filter('providers',groups.flatMap(offers=>active.map(op=>
       [...new Set(offers.filter(o=>o.operation===op).map(o=>o.provider))])));
     consent();
   }
   editor.querySelectorAll('[name=models],[name=operations]').forEach(field=>field.onchange=alignChoices);
   editor.querySelectorAll('[name=providers]').forEach(field=>field.onchange=consent);
-  alignChoices();
+  if(original){
+    consent();
+    if(external.size)$('externalAccess').checked=!original.private_only&&!$('externalRow').hidden;
+  }else alignChoices();
 }
 function savedKey(tenant,key,model,ops,providers) {
   show(msg("Ключ выдан"),"<p>"+msg("Сохраните ключ для")+" "+code(tenant)+msg(". Ключ показывается только один раз.")+"</p>"+
@@ -575,13 +618,17 @@ async function editNode(item) {
     return complete(msg("Конфигурация изменилась. Откройте настройки заново."));
   const chat=info.offerings.some(o=>['llm.chat','llm.responses'].includes(o.operation));
   const models=[...new Set(info.offerings.map(o=>o.upstream_model))];
-  const wasOff=item.state==='draining';
+  const wasOff=item.draining??(item.state==='draining');
+  const peers=snapshot.nodes.filter(n=>n.id!==item.id&&n.capacity_group===item.capacity_group);
+  const groupMin=Math.max(item.fixed_reserve?2:1,...peers.filter(n=>!n.inherits_limit).map(n=>n.max_inflight));
+  const routes=snapshot.models.flatMap(m=>m.offers.filter(o=>o.node===item.id)
+    .map(o=>({...o,label:m.id+' · '+o.operation})));
   const bindings=detailRows([
     [msg("Тип узла"),item.kind==='zato'?'ZATO':'OpenAI Compatible'],
     [msg("Приложение"),info.app.startsWith('linked-')?'HTTP API':info.app],
     ...(item.owner?[[msg("Владелец"),item.owner]]:[]),
     ...(item.window?[[msg("Расписание"),scheduleLabel(item.window)]]:[]),[msg("Доступ"),info.auth_mode==='file'?msg("Ключ на шлюзе"):msg("Без ключа")],
-    [msg("Модели"),models],[msg("Группа"),item.capacity_group]
+    [msg("Модели"),models]
   ]);
   form(msg("Изменить узел"),'pencil',
     '<div class="inset nodeInfo"><div class="detailAction"><h3>'+esc(item.id)+'</h3>'+
@@ -593,13 +640,20 @@ async function editNode(item) {
     '<button type="button" class="secondary" id="changePackage">'+icon('settings')+msg("Сменить пакет")+"</button></details>"+discoveryButton(item)+'</div>'+
     "<label>"+msg("Название в консоли")+"<input id=\"nodeName\" maxlength=\"80\" placeholder=\""+esc(item.id)+'" value="'+esc(item.name)+'"></label>'+
     '<div class="formGroup"><div class="'+(chat?'fields':'formGroup')+'">'+
-    stepper('nodeLimit',msg("Параллельность"),item.max_inflight,item.max_allowed)+
+    stepper('nodeLimit',msg("Параллельность"),item.max_inflight,65535)+
     (chat?stepper('nodeTimeout',msg("Таймаут, с"),item.timeout_secs,30):'')+'</div>'+
-    "<p class=\"help\">"+msg("Лимит группы —")+" "+item.max_allowed+'.'+(chat?" "+msg("Таймаут до заголовков Chat и Responses — от 1 до 30 с."):'')+'</p></div>'+
-    (item.max_allowed>1?'<label>'+msg("Последнее место для клиента")+
+    (chat?'<p class="help">'+msg("Таймаут до заголовков Chat и Responses — от 1 до 30 с.")+'</p>':'')+'</div>'+
+    '<details id="capacity" class="inset"'+(peers.length?' open':'')+'><summary>'+
+    msg("Лимит группы —")+' <span id="groupValue"></span> · '+msg("Лимиты маршрутов")+'</summary>'+
+    '<div class="formGroup">'+stepper('groupLimit',msg("Группа")+' '+esc(item.capacity_group),item.max_allowed,65535,groupMin)+
+    '<p class="help">'+(peers.length?msg("Общий лимит одновременных запросов для узлов")+' '+esc([item,...peers].map(n=>n.id).join(', ')):
+      msg("В группе один узел. При необходимости лимит вырастет вместе с ним."))+'</p>'+
+    '<label id="reserveRow">'+msg("Последнее место для клиента")+
       '<input id="reserveFor" list="ownerNames" maxlength="128" placeholder="'+msg("Без резерва")+'" value="'+esc(item.reserve_for||'')+'"'+(item.fixed_reserve?' disabled':'')+'>'+
       '<datalist id="ownerNames">'+options([...new Set(snapshot.keys.map(k=>k.tenant))].map(k=>[k,k]))+'</datalist>'+
-      '<small>'+msg("Резерв действует на всю группу. Очистите поле, чтобы снять его.")+'</small></label>':'')+
+      '<small>'+msg("Резерв действует на всю группу. Очистите поле, чтобы снять его.")+'</small></label>'+
+    routes.map((o,i)=>stepper('routeLimit'+i,esc(o.label),o.limit,65535)).join('')+
+    '</div></details><p id="capacityHint" class="help" role="status" hidden></p>'+
     '<label class="switchRow"><input type="checkbox" role="switch" id="nodeEnabled"'+(wasOff?'':' checked')+'>'+
     "<span>"+msg("Принимать новые запросы")+"<small>"+msg("Текущие потоки завершатся в обычном режиме.")+"</small></span></label>"+
     '<p class="warn" id="drainWarning" hidden></p>'+
@@ -609,8 +663,23 @@ async function editNode(item) {
       const draining=!$('nodeEnabled').checked;
       const values={name:$('nodeName').value.trim(),max_inflight:$('nodeLimit').valueAsNumber,
         timeout_secs:chat?$('nodeTimeout').valueAsNumber:item.timeout_secs,draining,reason};
-      if($('reserveFor')&&!item.fixed_reserve){
+      const group=$('groupLimit').valueAsNumber;
+      if(values.max_inflight>group){
+        $('capacity').open=true;
+        return feedback(msg("Увеличьте лимит группы или уменьшите параллельность узла."),$('groupLimit'));
+      }
+      if(group!==item.max_allowed)values.group_limit=group;
+      const changed=routes.flatMap((o,i)=>{
+        const n=$('routeLimit'+i).valueAsNumber;
+        return n===o.limit?[]:[[o.id,n]];
+      });
+      if(changed.length)values.offer_limits=Object.fromEntries(changed);
+      if(!item.fixed_reserve){
         values.reserve_for=$('reserveFor').value.trim();
+        if(values.reserve_for&&group===1){
+          $('capacity').open=true;
+          return feedback(msg("Для резерва нужно хотя бы два места в группе."),$('reserveFor'));
+        }
         if(!/^[a-zA-Z0-9._-]*$/.test(values.reserve_for))
           return feedback(msg("Латинские буквы, цифры, дефис, точка и подчёркивание."),$('reserveFor'));
       }
@@ -628,7 +697,38 @@ async function editNode(item) {
     warn.textContent=affected.length?msg("Без готового узла останутся маршруты для")+" "+affected.map(m=>m.aliases.join(', ')||m.id).join(', ')+'.':
       msg("Клиенты с привязкой к этому узлу потеряют доступ.");
   };
-  if(item.max_allowed===1)$('nodeLimit').parentElement.querySelectorAll('input,button').forEach(el=>el.disabled=true);
+  const node=$('nodeLimit'), group=$('groupLimit');
+  function updateCapacity(){
+    const n=node.valueAsNumber, g=group.valueAsNumber;
+    $('groupValue').textContent=group.value;
+    $('reserveRow').hidden=g<2&&!$('reserveFor').value;
+    const changed=routes.filter((o,i)=>$('routeLimit'+i).valueAsNumber!==o.limit);
+    const lower=routes.filter((o,i)=>$('routeLimit'+i).valueAsNumber<n);
+    const hint=$('capacityHint');
+    hint.textContent=[
+      n>g?msg("Увеличьте лимит группы или уменьшите параллельность узла."):'',
+      changed.length?msg("Изменятся лимиты маршрутов")+' · '+changed.length:'',
+      lower.length?msg("Лимит ниже, чем у узла")+' · '+[...new Set(lower.map(o=>o.operation))].join(', '):''
+    ].filter(Boolean).join(' — ');
+    hint.hidden=!hint.textContent;
+  }
+  node.oninput=()=>{
+    const n=node.valueAsNumber;
+    if(node.validity.valid){
+      if(!peers.length&&!group.dataset.manual)group.value=Math.max(item.max_allowed,n);
+      // Only expand routes that weren't independently capped before this edit.
+      routes.forEach((o,i)=>{
+        const input=$('routeLimit'+i);
+        if(!input.dataset.manual&&o.limit>=item.max_inflight)input.value=Math.max(o.limit,n);
+      });
+    }
+    updateCapacity();
+  };
+  $('capacity').oninput=e=>{
+    e.target.dataset.manual='1';
+    updateCapacity();
+  };
+  updateCapacity();
   if($('replaceKey'))$('replaceKey').onclick=()=>nodeKey(item,info);
   $('changePackage').onclick=()=>packageForm(item.id);
   if(item.discovery)$('openInventory').onclick=()=>inventory(item);

@@ -1048,5 +1048,17 @@
   "Замеров на пике": "Samples at peak",
   "Время до первого токена входит в общее время ZATO. Затраты на 1 000 событий SSE учитывают только передачу потока.": "Total ZATO time includes processing up to the first token. Time per 1,000 SSE events covers stream forwarding only.",
   "Снять фильтр": "Remove filter",
-  "К графикам": "View charts"
+  "К графикам": "View charts",
+  "Изменить ключ": "Edit key",
+  "Секрет останется прежним. Изменения действуют с нового запроса.": "The secret stays the same. Changes apply to new requests.",
+  "Убрать недоступные права": "Remove unavailable permissions",
+  "Например, изменение лимита": "For example, adjust concurrency",
+  "Настройки ключа сохранены": "Key settings saved",
+  "Лимиты маршрутов": "Route limits",
+  "Общий лимит одновременных запросов для узлов": "Shared concurrency limit for nodes",
+  "В группе один узел. При необходимости лимит вырастет вместе с ним.": "This group has one node. Its limit increases automatically when needed.",
+  "Увеличьте лимит группы или уменьшите параллельность узла.": "Raise the group limit or lower node concurrency.",
+  "Для резерва нужно хотя бы два места в группе.": "A reservation requires at least two slots in the group.",
+  "Изменятся лимиты маршрутов": "Route limits to update",
+  "Лимит ниже, чем у узла": "Below the node limit"
 }

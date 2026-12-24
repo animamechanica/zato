@@ -311,9 +311,17 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 .switchRow input:checked:before {background:var(--ink);transform:translateX(22px)}
 #plan,.inset {display:grid;gap:10px;overflow-wrap:anywhere;padding:14px;background:var(--surface-2);
   border:1px solid var(--border-subtle);border-radius:var(--radius-sm);font-size:14px}
-.nodeInfo summary {cursor:pointer;font-weight:750}
+.nodeInfo summary,#capacity summary {cursor:pointer;font-weight:750}
 .nodeInfo dl {margin:12px 0}
 .nodeInfo .secondary {width:100%;font-size:14px}
+#capacity {display:block}
+#capacity>.formGroup {margin-top:14px}
+#capacity .numeric {grid-template-columns:minmax(0,1fr) minmax(138px,32%);align-items:center}
+#capacity .numeric label {overflow-wrap:anywhere}
+#capacity .numeric+.numeric {padding-top:12px;border-top:1px solid var(--border-subtle)}
+@media(max-width:520px){
+  #capacity .numeric,#edit .fields.datedKey {grid-template-columns:minmax(0,1fr)}
+}
 #plan .row:before {content:"";order:1;flex:1;border-top:1px dashed var(--muted-foreground)}
 #plan .ui-badge {order:2}
 .footer,#detail>.actions {position:sticky;bottom:0;z-index:1;justify-content:flex-end;flex-wrap:wrap;

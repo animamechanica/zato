@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 use zato::{
-    auth::{Grant, NodeSettings},
+    auth::{EditKey, Grant, NodeSettings},
     selection::{self, Preview},
 };
 
@@ -48,6 +48,7 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         .route("/admin/v1/tenants/search", post(directory))
         .route("/admin/v1/tenants/access", post(tenant_access))
         .route("/admin/v1/keys", post(issue))
+        .route("/admin/v1/keys/{id}/settings", post(edit_key))
         .route("/admin/v1/keys/{id}/revoke", post(revoke))
         .route("/admin/v1/route-preview", post(preview))
         .route("/admin/v1/rehearse", post(rehearse))
@@ -137,6 +138,12 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         .collect();
     let Json(mut nodes) = deployments(State(s.clone())).await;
     for node in &mut nodes {
+        node["draining"] = json!(s.activation.drained.iter().any(|id| node["id"] == *id));
+        node["inherits_limit"] = json!(
+            !s.activation
+                .settings
+                .contains_key(node["id"].as_str().unwrap())
+        );
         let id = node["id"].as_str().unwrap();
         let probe = s.probe(id).unwrap_or_default();
         let discovery = s.discovery.summary(&s, id);
@@ -392,6 +399,8 @@ async fn drain(
         reason,
         draining: true,
         settings: None,
+        group_limit: None,
+        offer_limits: BTreeMap::new(),
         reserve_for: None,
     };
     let s = app.publish(bearer(&h)?, rev, change).await?;
@@ -429,6 +438,9 @@ async fn node_details(
 #[serde(deny_unknown_fields)]
 struct EditNode {
     reserve_for: Option<String>,
+    group_limit: Option<usize>,
+    #[serde(default)]
+    offer_limits: BTreeMap<String, usize>,
     #[serde(default)]
     name: String,
     draining: bool,
@@ -447,6 +459,8 @@ async fn edit_node(
     let (
         EditNode {
             reserve_for,
+            group_limit,
+            offer_limits,
             name,
             draining,
             max_inflight,
@@ -454,12 +468,14 @@ async fn edit_node(
             reason,
         },
         _,
-    ) = read_json(req, 4096).await?;
+    ) = read_json(req, 65536).await?;
     let change = Change::Node {
         id,
         reason,
         draining,
         reserve_for,
+        group_limit,
+        offer_limits,
         settings: Some(NodeSettings {
             name,
             max_inflight,
@@ -583,31 +599,49 @@ async fn issue(
     req: Request,
 ) -> Result<Json<Value>, Fault> {
     let (grant, _) = read_json::<Grant>(req, 65536).await?;
-    let registry = &s.bundle.registry;
-    if grant
-        .policy
-        .operations
-        .iter()
-        .any(|op| !s.bundle.routes.iter().any(|r| r.operation == *op))
-        || grant
-            .policy
-            .models
-            .iter()
-            .any(|m| registry.model(m).is_none())
-        || grant
-            .policy
-            .providers
-            .iter()
-            .any(|id| registry.provider(id).is_none())
-    {
-        return Err(INVALID);
-    }
+    check_policy(&s, &grant.policy)?;
     let limits = s.sharing.tenants.get(&grant.tenant_id);
     let mut result = s.store.issue(bearer(&headers)?, grant).await?;
     if let Some(limits) = limits {
         result["limits"] = json!(limits);
     }
     Ok(Json(result))
+}
+
+fn check_policy(s: &Shared, policy: &selection::Policy) -> Result<(), Fault> {
+    let registry = &s.bundle.registry;
+    if policy
+        .operations
+        .iter()
+        .any(|op| !s.bundle.routes.iter().any(|r| r.operation == *op))
+        || policy.models.iter().any(|m| registry.model(m).is_none())
+        || policy
+            .providers
+            .iter()
+            .any(|id| registry.provider(id).is_none())
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
+async fn edit_key(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    let revision = expected(&headers)?;
+    if revision != s.revision {
+        return Err(Fault(412, "revision_conflict"));
+    }
+    let (change, _) = read_json::<EditKey>(req, 135168).await?;
+    check_policy(&s, &change.settings.policy)?;
+    Ok(Json(
+        s.store
+            .edit_key(bearer(&headers)?, id, revision, change)
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]

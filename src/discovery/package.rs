@@ -328,7 +328,7 @@ pub(super) async fn finish(
 
 // Keep the active directory immutable. Reuse evidence only for unchanged
 // bindings, preserving its original date, runtime and suite.
-pub(super) fn stage(
+pub(crate) fn stage(
     root: &Path,
     before: &str,
     doc: Value,

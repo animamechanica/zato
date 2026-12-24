@@ -151,6 +151,22 @@ pub struct Grant {
     pub expires_at: Option<i64>,
 }
 
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct KeySettings {
+    pub policy: Policy,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditKey {
+    pub previous: KeySettings,
+    pub settings: KeySettings,
+    pub reason: String,
+}
+
 fn now() -> Result<i64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -807,6 +823,67 @@ impl Store {
                 json!({"tenant_id":tenant,"expires_at":grant.expires_at}),
             )?;
             Ok(json!({"key_id":id,"secret":secret}))
+        })
+        .await
+    }
+
+    pub async fn edit_key(
+        &self,
+        operator: String,
+        id: String,
+        revision: i64,
+        change: EditKey,
+    ) -> Result<Value> {
+        let EditKey {
+            previous,
+            settings,
+            reason,
+        } = change;
+        if reason.trim().is_empty() || reason.len() > 512 || !settings.policy.valid() {
+            return Err(Error::Invalid);
+        }
+        self.run(true, move |db, s| {
+            let actor = s.operator(db, &operator)?;
+            // Catalog changes and other edits to this key are independent.
+            // Check both under the same write lock as the update and audit.
+            let active: i64 = db.query_row(
+                "SELECT activation FROM active_config WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )?;
+            let current = lookup(db, &id, None)?;
+            if active != revision
+                || current.policy != previous.policy
+                || current.expires_at != previous.expires_at
+            {
+                return Err(Error::Conflict);
+            }
+            let now_stamp = now()?;
+            if settings.expires_at.is_some_and(|t| t <= now_stamp) {
+                return Err(Error::Invalid);
+            }
+            if db.execute(
+                "UPDATE api_keys SET policy_json=?1, expires_at=?2 WHERE key_id=?3
+                 AND (expires_at IS NULL OR expires_at>?4) AND revoked_at IS NULL",
+                params![
+                    json!(settings.policy).to_string(),
+                    settings.expires_at,
+                    id,
+                    now_stamp
+                ],
+            )? != 1
+            {
+                return Err(Error::UnknownKey);
+            }
+            audit(
+                db,
+                &actor,
+                "key.settings",
+                &id,
+                json!({"tenant_id":current.tenant_id,"reason":reason,
+                       "previous":previous,"settings":settings}),
+            )?;
+            Ok(json!({"key_id":id}))
         })
         .await
     }
