@@ -15,6 +15,7 @@ from mock_chat import BIN, ROUTE, backend, bundle
 
 A = ADMIN + '/deployments/a-01/settings'
 B = ADMIN + '/deployments/b-01/settings'
+GROUPS = ADMIN + '/groups'
 NODE = dict(draining=False, name='Demo', timeout_secs=30, max_inflight=10,
             group_limit=10, offer_limits={'a.chat': 10}, reason='add capacity')
 
@@ -50,6 +51,29 @@ def test(root, a, b):
         assert capacity['digest'] != digest
         change(admin, op, rev, edit, body, 412)
         rev = capacity['revision']
+        group = dict(action='update', id='shared', limit=12, reserve_for='test', reason='shared GPU')
+        change(data, op, rev, GROUPS, group, 404)
+        change(admin, secret, rev, GROUPS, group, 401)
+        call(admin, GROUPS, op, group, 428)
+        for invalid in [dict(limit=9), dict(limit=65536), dict(reason=' '), dict(reserve_for='?'),
+                        dict(action='create'), dict(add_nodes=['missing']), dict(add_nodes=['a-01'])]:
+            change(admin, op, rev, GROUPS, dict(group, **invalid), 400)
+        delete = dict(action='delete', id='shared', reason='empty group')
+        change(admin, op, rev, GROUPS, delete, 400)
+        updated = change(admin, op, rev, GROUPS, group)
+        change(admin, op, rev, GROUPS, group, 412)
+        rev = updated['revision']
+        view = call(admin, CONSOLE, op)
+        assert view['groups'] == [dict(id='shared', limit=12, reserve_for='test', fixed_reserve=False)]
+        assert [(n['max_inflight'], n['inherits_limit']) for n in view['nodes']] == [(10, False), (12, True)]
+        assert [o['limit'] for o in view['models'][0]['offers']] == [10, 2]
+        move = dict(action='create', id='gpu', limit=3, add_nodes=['b-01'], reason='move')
+        change(admin, op, rev, GROUPS, dict(move, id='invalid id'), 400)
+        rev = change(admin, op, rev, GROUPS, move)['revision']
+        b_node = call(admin, CONSOLE, op)['nodes'][1]
+        assert b_node['capacity_group'] == 'gpu' and b_node['max_inflight'] == 3 and b_node['inherits_limit']
+        rev = change(admin, op, rev, GROUPS, dict(group, add_nodes=['b-01'], reserve_for='', limit=10))['revision']
+        rev = change(admin, op, rev, GROUPS, dict(delete, id='gpu'))['revision']
         change(admin, op, rev, B, dict(NODE, max_inflight=2, group_limit=2, offer_limits={}), 400)
         change(admin, op, rev, A, dict(NODE, max_inflight=1, group_limit=1, reserve_for='test'), 400)
 
@@ -68,10 +92,15 @@ def test(root, a, b):
                 streams.append((conn, stream))
                 assert stream.status == 200 and b'data:' in stream.readline()
             assert len(a.calls) == 10 and not b.calls
+            staged = set((root / 'staged').iterdir())
+            busy = change(admin, op, rev, GROUPS, dict(move, add_nodes=['a-01'], limit=10), 409)
+            assert busy['error']['code'] == 'node_in_use'
+            assert set((root / 'staged').iterdir()) == staged
             call(data, ROUTE, secret, chat(), 503)
             lower = change(admin, op, rev, A, dict(NODE, max_inflight=2, group_limit=2))
             rev = lower['revision']
             assert call(admin, CONSOLE, op)['nodes'][0]['inflight'] == 10
+            rev = change(admin, op, rev, GROUPS, dict(group, limit=3, reserve_for=''))['revision']
             change(admin, op, rev, edit, dict(body, previous=new, settings=prev))
             call(data, ROUTE, secret, chat(), 429)
         finally:
@@ -82,7 +111,9 @@ def test(root, a, b):
     with serve(root, db, env) as (admin, data):
         view = call(admin, CONSOLE, op)
         assert view['config']['revision'] == rev
-        assert [n['max_allowed'] for n in view['nodes']] == [2, 2]
+        assert [n['max_allowed'] for n in view['nodes']] == [3, 3]
+        assert [n['max_inflight'] for n in view['nodes']] == [2, 3]
+        assert view['groups'] == [dict(id='shared', limit=3, fixed_reserve=False, reserve_for=None)]
         assert [o['limit'] for o in view['models'][0]['offers']] == [10, 2]
         assert view['keys'][0]['policy'] == POLICY and view['keys'][0]['expires'] is None
         call(data, '/v1/models', secret)
@@ -100,6 +131,7 @@ def test(root, a, b):
         change(admin, op, rev, edit, body, 404)
         call(data, '/v1/models', secret, status=401)
     with sqlite3.connect(db) as sql:
+        assert sql.execute("SELECT COUNT(*) FROM audit_events WHERE action='group.settings'").fetchone()[0] == 5
         edits = sql.execute("SELECT details_json FROM audit_events WHERE action='key.settings'").fetchall()
         assert len(edits) == 2 and secret not in str(edits)
         assert json.loads(edits[0][0])['settings'] == new

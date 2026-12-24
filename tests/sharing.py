@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from activation import serve
+from activation import change, serve
 from mock_chat import BIN, bundle
 from core import (ADMIN, ALIAS, CONSOLE, KEYS, MODEL, PLAN, POLICY, PREVIEW,
                   ROUTE, backend, call, chat, gateway, issue, request, wait_until)
@@ -129,6 +129,11 @@ def main():
             sim = call(admin, PREVIEW, op, dict(plan, busy_group="shared"))
             assert not sim["simulation"]["selected"]
             cfg = call(admin, ADMIN + "/config", op)
+            assert call(admin, CONSOLE, op)["groups"] == [
+                dict(id="shared", limit=2, fixed_reserve=True, reserve_for="owner")]
+            edit = dict(action="update", id="shared", limit=2, reason="fixed reservation")
+            for attempt in [dict(limit=1), dict(reserve_for=""), dict(reserve_for="other")]:
+                change(admin, op, cfg["revision"], ADMIN + "/groups", dict(edit, **attempt), 400)
             cases = [dict(plan, parameters={"max_tokens": 1+i%16},
                           features=["sse"] if i%2 else []) for i in range(20)]
             run = call(admin, ADMIN + "/rehearse", op,

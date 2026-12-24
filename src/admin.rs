@@ -45,6 +45,7 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         .route("/admin/v1/analytics", post(crate::analytics::report))
         .route("/admin/v1/logging", post(logging))
         .route("/admin/v1/deployments", get(deployments))
+        .route("/admin/v1/groups", post(edit_group))
         .route("/admin/v1/tenants/search", post(directory))
         .route("/admin/v1/tenants/access", post(tenant_access))
         .route("/admin/v1/keys", post(issue))
@@ -154,8 +155,16 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         node["check"] = json!(probe.check.map(|c| c.view()));
         node["last_error"] = json!(probe.last_error.map(|c| c.view()));
     }
+    let groups: Vec<_> = r
+        .capacity_groups
+        .iter()
+        .map(|(id, limit)| {
+            json!({"id":id,"limit":limit,"reserve_for":s.sharing.reserve_for.get(id),
+            "fixed_reserve":s.rules.reserve_for.contains_key(id)})
+        })
+        .collect();
     Ok(Json(
-        json!({"config":revision(&s),"nodes":nodes,"models":models,"data_port":s.data_port,"guest_origin":crate::forwarded::guest_origin(),
+        json!({"config":revision(&s),"groups":groups,"nodes":nodes,"models":models,"data_port":s.data_port,"guest_origin":crate::forwarded::guest_origin(),
          "streams":s.streams(),"keys":keys,"more_keys":more,"requests":s.recent.snapshot(),
          "logging":s.recent.history.as_ref().map(|h|h.status())}),
     ))
@@ -441,6 +450,17 @@ struct EditNode {
     max_inflight: usize,
     timeout_secs: u64,
     reason: String,
+}
+
+async fn edit_group(
+    State(app): State<Runtime>,
+    h: HeaderMap,
+    req: Request,
+) -> Result<Json<Value>, Fault> {
+    let rev = expected(&h)?;
+    let (edit, _) = read_json(req, 65536).await?;
+    let s = app.publish(bearer(&h)?, rev, Change::Group(edit)).await?;
+    Ok(Json(revision(&s)))
 }
 
 async fn edit_node(

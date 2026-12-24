@@ -628,6 +628,46 @@ group with capacity of at least two. An empty string clears the reserve.
 Omitting the field keeps it. Server policy controls `fixed_reserve`.
 A reservation alone grants no permissions.
 
+### Manage capacity groups
+
+The console has a **Groups** page at `/#groups`. For automation, read
+`GET console` and join `groups[].id` to `nodes[].capacity_group`. Each node
+belongs to one group. Sum the member nodes' `inflight` counts to see how
+many slots are in use. Empty groups can exist.
+
+Send `POST groups` on the admin listener with the quoted configuration
+revision in `If-Match`. For example, to put two idle nodes sharing one GPU
+under a single limit, first verify their IDs, current reservations and
+explicit limits. Then create the group with this body.
+
+```json
+{
+  "action": "create",
+  "id": "studio-gpu",
+  "limit": 4,
+  "add_nodes": ["studio-chat", "studio-embeddings"],
+  "reason": "Both nodes share one GPU"
+}
+```
+
+- `create` needs a free ID of 1–128 ASCII letters, digits, dots, hyphens
+  or underscores. Use `update` for an existing group. Both require a
+  `limit` of 1–65535 and a nonempty `reason` of at most 512 bytes.
+- `add_nodes` moves the listed nodes from their previous groups. Omit
+  it to keep membership unchanged. Existing members stay in place.
+  An active node blocks the entire move with HTTP 409 `node_in_use`.
+  Wait for its requests to finish and check the revision again.
+- Omit `reserve_for` to keep the group's reservation. A move changes
+  which group's reservation applies. Never send this field for a fixed
+  reservation. Inherited node limits follow the new group. Explicit node
+  limits must fit. Route limits, credentials and drain states stay intact.
+- To delete an empty group without a fixed reservation, send only
+  `action` set to `delete`, `id` and `reason`. This clears any editable
+  reservation on that group.
+
+Check the returned revision and read `GET console` again. On HTTP 412,
+review the current membership and limits before retrying.
+
 ### Change concurrency
 
 Read one `GET console` snapshot. The group limit (`nodes[].max_allowed`)

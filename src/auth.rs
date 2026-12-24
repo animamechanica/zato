@@ -138,6 +138,7 @@ pub enum Mutation {
     Activate,
     Drain(String, String),
     Settings(String, String),
+    Group(String, String),
 }
 
 #[derive(Deserialize)]
@@ -602,6 +603,11 @@ impl Store {
                     details["id"] = id.into();
                     details["reason"] = reason.into();
                     "deployment.settings"
+                }
+                Mutation::Group(id, reason) => {
+                    details["id"] = id.into();
+                    details["reason"] = reason.into();
+                    "group.settings"
                 }
             };
             db.execute(

@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 use tokio::net::TcpListener;
+mod groups;
 mod overlap;
 #[cfg(unix)]
 pub(crate) mod upgrade;
@@ -169,6 +170,7 @@ pub struct Server {
 #[derive(Default)]
 struct Live {
     counts: Counts,
+    moving: std::collections::BTreeSet<String>,
     pair: Option<Overlap>,
     background: bool,
     retired: bool,
@@ -246,6 +248,9 @@ impl Server {
             .map(|(id, p)| (id.clone(), p.state().to_owned()))
             .collect();
         for id in &self.activation.drained {
+            states.insert(id.clone(), "draining".into());
+        }
+        for id in &live.moving {
             states.insert(id.clone(), "draining".into());
         }
         let mut result = Observations {
@@ -467,6 +472,9 @@ impl Server {
         target: &Candidate<'_>,
         tenant: Option<&String>,
     ) -> Result<Permit, Fault> {
+        if live.moving.contains(&target.deployment.id) {
+            return Err(UNAVAILABLE);
+        }
         let id = target.offer.id.clone();
         let node = target.deployment.id.clone();
         let group = target.deployment.capacity_group.clone();
@@ -673,6 +681,14 @@ impl Runtime {
         if !offers.is_empty() {
             return Err(INVALID);
         }
+        self.stage_capacity(old, doc).await
+    }
+
+    async fn stage_capacity(
+        &self,
+        old: &Shared,
+        doc: serde_json::Value,
+    ) -> Result<Arc<Bundle>, Fault> {
         if doc == old.bundle.document {
             return Ok(old.bundle.clone());
         }
@@ -726,6 +742,7 @@ impl Runtime {
             }
             let mut secret = None;
             let mut rotated = None;
+            let _moving;
             let (next, activation, mutation) = match change {
                 Change::Credential(id, up, file) => {
                     let mut state = old.activation.clone();
@@ -779,6 +796,11 @@ impl Runtime {
                     let (state, plan) = next.transition(&old, confirmation)?;
                     (next, state, Mutation::Publish(plan))
                 }
+                Change::Group(edit) => {
+                    let (next, state, mutation, moving) = edit.prepare(&self, &old).await?;
+                    _moving = moving;
+                    (next, state, mutation)
+                }
                 Change::Node {
                     id,
                     reason,
@@ -820,32 +842,7 @@ impl Runtime {
                     } else if !activation.drained.contains(&id) {
                         activation.drained.push(id.clone());
                     }
-                    if let Some(owner) = reserve_for {
-                        if old.rules.reserve_for.contains_key(group)
-                            || owner.len() > 128
-                            || !owner
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-                        {
-                            return Err(INVALID);
-                        }
-                        if owner.trim().is_empty() {
-                            activation.reserve_for.remove(group);
-                        } else if limit < 2 {
-                            return Err(INVALID);
-                        } else {
-                            activation
-                                .reserve_for
-                                .insert(group.clone(), owner.trim().into());
-                        }
-                    }
-                    if limit == 1
-                        && r.capacity_groups[group] != limit
-                        && (old.rules.reserve_for.contains_key(group)
-                            || activation.reserve_for.contains_key(group))
-                    {
-                        return Err(INVALID);
-                    }
+                    groups::reservation(&old, &mut activation, group, limit, reserve_for)?;
                     let bundle = match &settings {
                         Some(value) if !value.valid(limit) => return Err(INVALID),
                         Some(_) => {
@@ -938,6 +935,7 @@ fn effective(rules: &crate::sharing::Sharing, state: &Activation) -> Arc<crate::
     Arc::new(merged)
 }
 pub enum Change {
+    Group(groups::Edit),
     Credential(String, Box<Upstream>, tempfile::TempPath),
     Sync(String),
     Discovery(String, zato::auth::DiscoveryMode),
