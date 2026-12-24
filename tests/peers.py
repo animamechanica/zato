@@ -186,9 +186,13 @@ def test(root, leaf, other):
 
 
 def audio_peer(root, upstream):
+    def capped(registry, routes, bindings):
+        media.audio(registry, routes, bindings)
+        registry["deployments"][0]["offerings"][-1]["limits"]["max_output_bytes"] = len(media.OUTPUT)
+
     (root/"audio").mkdir()
     (root/"ear").mkdir()
-    with backend(handler=media.Audio) as audio, gateway(root/"audio",{"a":audio},extra=media.audio) as remote, gateway(root/"ear",{"b":upstream}) as here:
+    with backend(handler=media.Audio) as audio, gateway(root/"audio",{"a":audio},extra=capped) as remote, gateway(root/"ear",{"b":upstream}) as here:
         url, admin, op, _=here
         token=media.grant(remote[1],remote[2],gateway=True)["secret"]
         card=dict(node="studio",kind="zato",origin=remote[0],key=token)
@@ -203,6 +207,8 @@ def audio_peer(root, upstream):
         assert not audio.calls
         key=issue(admin,op,models=["stt","tts"],providers=["studio"],
                   operations=["audio.transcribe","audio.speak"])["secret"]
+        tts, = [row for row in call(url,CAT,key)["offers"] if row["operation"] == "audio.speak"]
+        assert tts["max_output_bytes"] == len(media.OUTPUT)
         media.upload(url,key,media.encode(),200)
         assert audio.calls[-1][1]["file"]==media.INPUT
         conn,res=request(url,media.TTS,key,media.SPEECH)

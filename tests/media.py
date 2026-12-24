@@ -236,6 +236,7 @@ def character_limit(provider):
             key = grant["secret"]
             row, = call(data, "/api/v1/catalog", key)["offers"]
             assert row["max_input_chars"] == 5000 and not row["streaming"]
+            assert row["max_output_bytes"] == 256 * 1024 * 1024
             conn, res = request(data, TTS, key, dict(SPEECH, input="я"*5000))
             assert res.status == 200 and res.read() == OUTPUT
             conn.close()
@@ -244,7 +245,68 @@ def character_limit(provider):
             print("ok  Unicode 5000/5001", provider)
 
 
+def output_limit():
+    class Limited(App):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            self.close_connection = True
+            super().do_GET()
+
+        def do_POST(self):
+            mode = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["voice"]
+            self.server.calls.append(mode)
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            if mode == "chunked":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"4\r\nRIFF\r\n")
+                assert self.server.release.wait(5)
+                self.wfile.write(b"5\r\nextra\r\n0\r\n\r\n")
+            else:
+                self.send_header("Content-Length", str(8 if mode == "exact" else 9))
+                self.end_headers()
+                if mode == "exact":
+                    self.wfile.write(b"RIFFwave")
+                else:
+                    # No body. ZATO must reject the declared length immediately.
+                    self.server.release.wait(5)
+
+    def limited(registry, routes, bindings):
+        audio(registry, routes, bindings)
+        registry["deployments"][0]["offerings"][-1]["limits"]["max_output_bytes"] = 8
+
+    with tempfile.TemporaryDirectory() as work, backend(handler=Limited) as app, \
+            gateway(Path(work), {"a": app}, extra=limited) as (data, admin, op, _):
+        key = grant(admin, op)["secret"]
+        conn, res = request(data, TTS, key, dict(SPEECH, voice="exact"))
+        assert res.status == 200 and res.read() == b"RIFFwave"
+        conn.close()
+        call(data, TTS, key, SPEECH, 502)
+        conn, res = request(data, TTS, key, dict(SPEECH, voice="chunked"))
+        try:
+            assert res.status == 200, (res.status, res.read(), app.calls)
+            assert res.read(4) == b"RIFF"
+            app.release.set()
+            res.read()
+            raise AssertionError("excess audio accepted")
+        except http.client.IncompleteRead as err:
+            assert not err.partial
+        finally:
+            app.release.set()
+            conn.close()
+        view = call(admin, CONSOLE, op)
+        assert view["nodes"][0]["last_error"]["result"] == "stream_contract_error"
+        assert view["requests"][0]["outcome"] == "incomplete"
+        call(data, TTS, key, SPEECH, 502)
+        call(data, TTS, key, SPEECH, 503)
+        assert len(app.calls) == 4
+        print("ok  exact audio cap, declared excess, chunked overrun, circuit and no replay")
+
+
 def main():
+    output_limit()
     character_limit("other")
     character_limit("neuraldeep")
     with tempfile.TemporaryDirectory() as temp, backend(handler=Audio) as server:

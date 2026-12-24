@@ -146,6 +146,15 @@ def test(root, app, peer):
                 post(query,502)
                 app.wrong=False
             publish(query)
+        from job_fixture import RESULT
+        app.catalog["data"].append(dict(id="tiny-voice", task="tts"))
+        speech = dict(node="a-01", model="tiny-voice", operation="audio.speak", voice="test")
+        for size in (0, 268435457):
+            post(dict(speech, max_output_bytes=size), 400)
+        post(dict(speech, max_output_bytes=len(RESULT)-1), 502)
+        publish(dict(speech, max_output_bytes=len(RESULT)))
+        speaker = issue(admin,op,operations=["audio.speak"],providers=["a"],models=["tiny-voice"])["secret"]
+        assert call(data,"/api/v1/catalog",speaker)["offers"][0]["max_output_bytes"] == len(RESULT)
         publish(dict(node="a-01",model="choice",operation="decision.evaluate"))
         publish(dict(node="a-01",model="vec",operation="text.embed"))
         assert app.calls[-1][1]["Authorization"]=="Bearer "+personal
@@ -182,4 +191,4 @@ def test(root, app, peer):
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as work, backend(handler=Provider) as app, backend(handler=Provider) as peer:
         test(Path(work),app,peer)
-    print("PASS connection, scoped key, schedule, reservation, five profiles, restart")
+    print("PASS connection, scoped key, schedule, reservation, six profiles, restart")

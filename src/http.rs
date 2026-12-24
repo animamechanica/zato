@@ -380,7 +380,7 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                               "owner":owner,"streaming":streaming,"observation":probe.freshness(),
                               "provider":d.provider,"private":private,"parameters":o.parameters,"domains":o.domains,
                               "features":o.features,"max_input_bytes":o.limits.max_input_bytes,
-                              "max_audio_seconds":o.limits.max_audio_seconds,"max_input_chars":o.limits.max_input_chars,
+                              "max_output_bytes":o.limits.max_output_bytes,"max_audio_seconds":o.limits.max_audio_seconds,"max_input_chars":o.limits.max_input_chars,
                               "ready":probe.state()=="ready" && !obs.missing.contains(&o.id) && obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
                               "probe_age":probe.age(),"next_open":next,
                               "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)});

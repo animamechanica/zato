@@ -105,7 +105,12 @@ for row in catalog["offers"]:
    (older than 30 seconds) or `unknown` (no sample). `probe_age` is in
    seconds or null. Never combine capabilities from different offers.
    For TTS, check both `max_input_chars` (Unicode code points in `input`)
-   and `max_input_bytes` (the entire request body).
+   and `max_input_bytes` (the entire request body). The offer's
+   `max_output_bytes` caps the audio payload. Set it in `limits` or pass it
+   to `POST /admin/v1/connect` for `audio.speak`. The default and maximum
+   are 256 MiB (268435456 bytes). An oversized declared length produces
+   HTTP 502. An overrun during transfer interrupts the response. Discard
+   any partial audio.
 2. A `ready` route passed its checks and is open on its schedule. Another
    client may still claim the slot. An empty catalog means no offers are
    visible. Ask the operator for the specific model and operation.

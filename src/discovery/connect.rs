@@ -52,6 +52,7 @@ struct RequestBody {
     operation: String,
     voice: Option<String>,
     max_input_chars: Option<usize>,
+    max_output_bytes: Option<usize>,
     stream: bool,
     public: Option<String>,
     owner: Option<String>,
@@ -181,6 +182,9 @@ pub async fn connect(
     let gateway = kind == credential::Kind::Zato;
     if q.max_input_chars
         .is_some_and(|n| q.operation != "audio.speak" || !(1..=1048576).contains(&n))
+        || q.max_output_bytes.is_some_and(|n| {
+            q.operation != "audio.speak" || !(1..=zato::registry::MAX_SPEECH_BYTES).contains(&n)
+        })
         || (q.operation == "audio.speak") != q.voice.is_some()
     {
         return Err(INVALID);
@@ -433,6 +437,12 @@ pub async fn connect(
             offer["features"] = json!(["wav"]);
             offer["domains"] = json!({"voice":[voice],"response_format":["wav"]});
             offer["limits"]["max_input_bytes"] = json!(16384);
+            if let Some(max) = q.max_output_bytes {
+                if wav.len() > max {
+                    return Err(UPSTREAM);
+                }
+                offer["limits"]["max_output_bytes"] = json!(max);
+            }
             if let Some(max) = q.max_input_chars {
                 offer["limits"]["max_input_chars"] = json!(max);
             }

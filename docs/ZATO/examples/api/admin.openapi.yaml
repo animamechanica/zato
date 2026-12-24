@@ -134,7 +134,10 @@ paths:
                 window: {$ref: '#/components/schemas/Window'}
                 model: {type: string}
                 operation:
-                  enum: [llm.chat, text.embed, decision.evaluate]
+                  enum: [llm.chat, text.embed, decision.evaluate, audio.speak, audio.diarize, audio.vad]
+                voice: {type: string, pattern: '^[A-Za-z0-9._-]{1,128}$'}
+                max_input_chars: {type: integer, minimum: 1, maximum: 1048576}
+                max_output_bytes: {type: integer, minimum: 1, maximum: 268435456}
                 public: {type: string, maxLength: 256}
                 stream: {type: boolean, default: false}
       responses:

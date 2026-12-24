@@ -202,7 +202,7 @@ pub async fn send(
         if upstream.status() != 200 {
             return Err(UPSTREAM);
         }
-        let reply = match response_kind(payload, &upstream, stream, trace) {
+        let reply = match response_kind(payload, o, &upstream, stream, trace) {
             Ok(Some(kind)) => return Ok(Reply::Stream(upstream, permit, kind)),
             Ok(None) => decode_json(s, q, payload, o, upstream, trace).await,
             Err(error) => Err(error),
@@ -220,6 +220,7 @@ pub async fn send(
 
 fn response_kind(
     payload: &Payload,
+    offer: &Offer,
     upstream: &reqwest::Response,
     stream: Option<Kind>,
     trace: &mut Trace,
@@ -228,6 +229,13 @@ fn response_kind(
         return Err(UPSTREAM);
     }
     if let Payload::Speech(speech) = payload {
+        let limit = offer.limits.max_output_bytes.ok_or(UPSTREAM)?;
+        if upstream
+            .content_length()
+            .is_some_and(|n| n == 0 || n > limit as u64)
+        {
+            return Err(UPSTREAM);
+        }
         let mime = [
             "audio/mpeg",
             "audio/mp3",
@@ -244,7 +252,7 @@ fn response_kind(
         .find(|ty| content_type(upstream.headers(), ty))
         .ok_or(UPSTREAM)?;
         trace.usage = speech.check_audio(mime, upstream.headers())?;
-        return Ok(Some(Kind::Audio(mime)));
+        return Ok(Some(Kind::Audio(mime, limit)));
     }
     if let Some(kind) = stream {
         if !content_type(upstream.headers(), "text/event-stream") {
@@ -384,6 +392,9 @@ pub(crate) async fn read_response(
     trace: &mut Trace,
     limit: usize,
 ) -> Result<Vec<u8>, Fault> {
+    if upstream.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(UPSTREAM);
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = trace.upstream(upstream.chunk()).await.map_err(transport)? {
         trace.record(chunk.len());

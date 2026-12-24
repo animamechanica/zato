@@ -13,6 +13,7 @@ use std::{
 
 pub const EMBED: &str = "text.embed";
 pub const DECISION: &str = "decision.evaluate";
+pub const MAX_SPEECH_BYTES: usize = 256 * 1024 * 1024;
 pub const SPEAKER: &str = "audio.embed.speaker";
 
 pub fn private_audio(operation: &str, profile: &str) -> bool {
@@ -156,6 +157,7 @@ pub enum Domain {
 pub struct Limits {
     pub max_input_bytes: u64,
     pub max_input_chars: Option<usize>,
+    pub max_output_bytes: Option<usize>,
     pub max_audio_seconds: Option<u32>,
     pub max_inflight: usize,
 }
@@ -304,6 +306,11 @@ impl Bundle {
         // Interpret old bundles without rewriting their signed documents.
         for d in &mut registry.deployments {
             for o in &mut d.offerings {
+                if o.operation == "audio.speak" {
+                    o.limits.max_output_bytes.get_or_insert(MAX_SPEECH_BYTES);
+                } else if o.limits.max_output_bytes.is_some() {
+                    return Err("max_output_bytes requires audio.speak".into());
+                }
                 if o.operation != "audio.speak" && o.limits.max_input_chars.is_some() {
                     return Err("max_input_chars requires audio.speak".into());
                 }
