@@ -91,6 +91,8 @@ def exercise(data, admin, op, log, app):
         before = len(app.calls)
         call(data, ROUTE, key, dict(BODY, size="256x256"), 502)
         assert len(app.calls) == before + 1
+        app.mode = ""
+        call(data, ROUTE, key, BODY)
     visible = log.read_text() + json.dumps(call(admin, CONSOLE, op)["requests"])
     assert not any(value in visible for value in (key, op, MARKER, "iVBORw0KGgo", "sensitive"))
 

@@ -184,9 +184,14 @@ def exercise(data, admin, op, a, b, cloud):
     assert row["usage_source"] == "provider"
     assert row["usage"]["service"] == dict(quality, audio_seconds=1.2, single_speaker=0,
                                           normalize_ms=3, embedding_ms=29.5)
+    # Separate independent faults with valid responses on a different key,
+    # keeping the measured key's usage totals unchanged.
+    control = issue(admin, op, providers=["a","b"], **options)["secret"]
     for a.mode in ("empty", "multiple", "index", "revision", "model", "width",
                    "nonfinite", "zero", "fingerprint", "header"):
         post(data, key, 502)
+        a.mode = ""
+        post(data, control)
     assert not b.calls and not cloud.calls
     a.mode = ""
     assert "segments" not in post(data, key, path=STT)
@@ -203,7 +208,9 @@ def exercise(data, admin, op, a, b, cloud):
                                           normalize_ms=4, vad_ms=0, decode_ms=20, diarization_ms=15)
     for b.mode in ("plain", "missing", "unassigned", "reversed"):
         post(data, key, 502, path=STT, extra=diar)
-    assert len(b.calls) == 5 and not cloud.calls
+        b.mode = ""
+        post(data, control, path=STT, extra=diar)
+    assert len(b.calls) == 9 and not cloud.calls
     def report():
         return call(admin, ADMIN + "/analytics", op, dict(hours=1, group="node",
                     filters={"key_id": grant["key_id"]}))
