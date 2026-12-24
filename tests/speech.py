@@ -174,7 +174,9 @@ def exercise(data, admin, op, a, b, cloud):
     assert a.cancelled.wait(3)
     wait_until(lambda: call(admin, CONSOLE, op)["nodes"][0]["inflight"] == 0)
     a.mode = ""
-    result = post(data, key, headers={HEADER: FP}, extra=[("dimensions", "256")])
+    # These cases program errors on A specifically. B is a valid replica.
+    pin_a = {"X-Zato-Deployment": "a-01"}
+    result = post(data, key, headers={HEADER: FP, **pin_a}, extra=[("dimensions", "256")])
     assert a.calls[-1][1]["dimensions"] == b"256"
     assert result["data"] == [dict(object="embedding", index=0, embedding=VECTOR)]
     quality = dict(speech_ratio=0.9, overlap_ratio=0.1, clean_duration_ms=900, single_speaker=False)
@@ -189,12 +191,12 @@ def exercise(data, admin, op, a, b, cloud):
     control = issue(admin, op, providers=["a","b"], **options)["secret"]
     for a.mode in ("empty", "multiple", "index", "revision", "model", "width",
                    "nonfinite", "zero", "fingerprint", "header"):
-        post(data, key, 502)
+        post(data, key, 502, headers=pin_a)
         a.mode = ""
-        post(data, control)
+        post(data, control, headers=pin_a)
     assert not b.calls and not cloud.calls
     a.mode = ""
-    assert "segments" not in post(data, key, path=STT)
+    assert "segments" not in post(data, key, path=STT, headers=pin_a)
     assert "service" not in latest()["usage"]
     preview = call(admin, PREVIEW, op, dict(plan, model="stt", operation="audio.transcribe",
                    profile="openai.transcription.v1", parameters=dict(diar, file=True)))
@@ -226,7 +228,7 @@ def exercise(data, admin, op, a, b, cloud):
     shared = dict(api_queue_ms=0, upstream_ms=15, normalize_ms=1.1, audio_seconds=2)
     post(data, key)
     assert latest()["usage"]["service"] == dict(shared, **quality, embedding_ms=5)
-    post(data, key, path=STT)
+    post(data, key, path=STT, headers=pin_a)
     assert latest()["usage"]["service"] == dict(shared, vad_ms=1, decode_ms=2)
     post(data, key, path=STT, extra=diar)
     assert latest()["usage"]["service"] == dict(shared, vad_ms=1, decode_ms=2, audio_seconds=3,

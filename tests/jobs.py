@@ -16,8 +16,9 @@ from job_fixture import CREATE, JOBS, MODEL, OP, PRIVATE, RESULT, SUBMIT, adapte
 from mock_chat import BIN, MODEL as CHAT, bundle
 
 IDEM = "Idempotency-Key"
+# Recovery scenarios deliberately change A's state. Keep B eligible as a spare.
 BODY = dict(model="music/default", prompt="private-job-prompt", duration=30,
-            lyrics="private-job-lyrics")
+            lyrics="private-job-lyrics", provider={"order": ["a"]})
 HIDDEN = (PRIVATE, "music-internal", "native_", BODY["prompt"], BODY["lyrics"])
 
 
@@ -116,7 +117,9 @@ def race(data, key, a):
     assert created["id"] == duplicate["id"] and created["status"] == "queued"
     assert len(a.submits) == len(a.jobs) == 1
     public, sent, h = a.submits[0]
-    assert public == created["id"] and sent == dict(BODY, model="music-internal")
+    expected = dict(BODY, model="music-internal")
+    del expected["provider"]
+    assert public == created["id"] and sent == expected
     assert h.get_all("X-Forwarded-For") == ["127.0.0.1"]
     assert not h.get("Authorization") and not h.get("Cookie")
     return created
