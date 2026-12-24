@@ -41,6 +41,35 @@ curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
   `revision` and `digest` from `GET /admin/v1/config` for the bundle.
   Logging settings have their own `logging.revision`.
 
+### Checking a connection
+
+Use an authenticated `HEAD /v1/models` on a ZATO data port to check the
+connection and key without retrieving a catalog or running inference.
+HTTP 200 confirms access to that gateway. To check a specific model,
+inspect its offers in the catalog. A key can be valid even when every
+node is busy.
+
+ZATO uses this lightweight check for linked ZATO peers on the models
+path. It falls back to GET on 405 or 501. Other providers use GET on
+the app's configured `management.health_path`. Prefer a small health
+endpoint when the backend provides one. The monitor staggers checks
+around ten seconds apart and runs up to eight at once per process.
+Telemetry uses four separate slots. ZATO reads at most 64 KiB of a
+probe response for connection reuse, with a 100 ms drain budget.
+
+The bundled media listener can keep up to four authenticated, bodyless
+GET connections idle for 14 seconds, with a limit of 64 requests per
+connection. Restart the media app with the updated listener to apply
+this change. Upgrading just the gateway does not restart media apps.
+
+### Key changes during uploads
+
+ZATO checks a data key on admission and again before forwarding inference.
+Both checks read the current database state. Only validated policy documents
+are reused. If the key expires, its policy changes, the tenant is paused or
+the key is revoked during an upload, ZATO denies that request. A request
+already sent to the provider may still finish.
+
 ## Recover an unavailable model
 
 Inspect `nodes[].last_error.result` in the operator console response.

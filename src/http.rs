@@ -351,9 +351,18 @@ async fn receipt(
     reply(Uuid::new_v4(), result)
 }
 
-async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> Response {
+async fn models(
+    State(s): State<Shared>,
+    method: axum::http::Method,
+    uri: axum::http::Uri,
+    h: HeaderMap,
+) -> Response {
     let result = async {
         let identity=s.store.authenticate(bearer(&h)?).await?;
+        // A ZATO peer checks its data credential without building a catalog.
+        if method==axum::http::Method::HEAD && uri.path()=="/v1/models" {
+            return Ok(StatusCode::OK.into_response());
+        }
         let p=&identity.policy;
         let detailed=uri.path()=="/api/v1/catalog";
         let mut offers=Vec::new();

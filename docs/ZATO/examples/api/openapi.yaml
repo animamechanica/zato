@@ -68,6 +68,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
   /v1/models:
+    head:
+      operationId: checkModelAccess
+      summary: Check the data credential without fetching models or calling a provider
+      responses:
+        '200':
+          description: The key is active. Model availability is checked separately.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     get:
       operationId: listModels
       responses:

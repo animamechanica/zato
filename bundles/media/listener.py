@@ -15,18 +15,55 @@ def serve(handler, port, cert, key, token):
         raise ValueError("empty app token")
 
     class Authenticated(handler):
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
+        # Reserve at least eight of the twelve threads for fresh connections.
+        idle = threading.BoundedSemaphore(4)
+        leased = False
+        remaining = 64
+
+        def release_idle(self):
+            if self.leased:
+                self.idle.release()
+                self.leased = False
+
+        def handle(self):
+            try:
+                super().handle()
+            finally:
+                self.release_idle()
+
+        def handle_one_request(self):
+            self.connection.settimeout(14 if self.leased else 10)
+            super().handle_one_request()
+
+        def end_headers(self):
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            super().end_headers()
+
         def log_message(self, *args):
             pass
 
         def parse_request(self):
+            self.release_idle()
+            self.connection.settimeout(10)
             if not super().parse_request():
                 return False
-            self.close_connection = True
             values = self.headers.get_all("Authorization", [])
             if len(values) != 1 or not hmac.compare_digest(
                     values[0].encode(), b"Bearer " + secret):
                 self.send_error(401)
                 return False
+            # Only bodyless probes and polls can be safely reused. Submission
+            # handlers can reject before reading a body, so always close there.
+            self.remaining -= 1
+            if (not self.close_connection and self.command == "GET" and self.remaining
+                    and "Transfer-Encoding" not in self.headers
+                    and self.headers.get_all("Content-Length", []) in ([], ["0"])
+                    and self.headers.get("Connection", "").lower() in ("", "keep-alive")):
+                self.leased = self.idle.acquire(False)
+            self.close_connection = not self.leased
             return True
 
     class Listener(ThreadingHTTPServer):

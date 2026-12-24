@@ -606,20 +606,53 @@ impl Server {
     fn monitor(self: &Shared) {
         for (index, d) in self.bundle.registry.deployments.iter().enumerate() {
             if self.upstreams.contains_key(&d.id) {
-                tokio::spawn(monitor(Arc::downgrade(self), index));
+                let offset = phase(&d.id);
+                tokio::spawn(monitor(Arc::downgrade(self), index, offset));
                 let provider = self.bundle.registry.provider(&d.provider);
                 if telemetry::enabled(&self.upstreams[&d.id], provider) {
-                    tokio::spawn(monitor_telemetry(Arc::downgrade(self), index));
+                    tokio::spawn(monitor_telemetry(Arc::downgrade(self), index, offset));
                 }
             }
         }
     }
 }
 
+// Keep health checks independent of telemetry, including during publication.
+// Delay by node ID rather than giving every node the same wake-up time.
+static HEALTH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+static TELEMETRY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+fn phase(node: &str) -> u64 {
+    let digest = hmac_sha256::Hash::hash(node.as_bytes());
+    u16::from_be_bytes([digest[0], digest[1]]) as u64 % 1000
+}
+
+async fn drain_probe(mut response: reqwest::Response) {
+    // Don't wait on a long stream just to save a handshake. Health reports
+    // the status and header latency, independent of optional connection reuse.
+    let mut left = 64 * 1024;
+    if response.content_length().is_some_and(|n| n > left as u64) {
+        return;
+    }
+    let _ = tokio::time::timeout(Duration::from_millis(100), async {
+        while let Ok(Some(chunk)) = response.chunk().await {
+            if chunk.len() > left {
+                break;
+            }
+            left -= chunk.len();
+        }
+    })
+    .await;
+}
+
 // Never delay readiness or change admission when telemetry is unavailable.
-async fn monitor_telemetry(server: Weak<Server>, index: usize) {
+async fn monitor_telemetry(server: Weak<Server>, index: usize, offset: u64) {
+    tokio::time::sleep(Duration::from_millis(offset)).await;
     let mut collector = telemetry::Collector::default();
-    while let Some(s) = server.upgrade() {
+    loop {
+        let slot = TELEMETRY_SLOTS.acquire().await.unwrap();
+        let Some(s) = server.upgrade() else { return };
+
         if s.live.lock().unwrap().revision != s.revision {
             return;
         }
@@ -628,6 +661,7 @@ async fn monitor_telemetry(server: Weak<Server>, index: usize) {
                 return;
             }
             drop(s);
+            drop(slot);
             tokio::time::sleep(Duration::from_millis(250)).await;
             continue;
         }
@@ -648,22 +682,28 @@ async fn monitor_telemetry(server: Weak<Server>, index: usize) {
             }
         }
         drop(s);
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        drop(slot);
+        tokio::time::sleep(Duration::from_millis(4750 + offset / 2)).await;
     }
 }
 
-async fn monitor(server: Weak<Server>, index: usize) {
-    while let Some(s) = server.upgrade() {
-        if s.live.lock().unwrap().retired {
-            return;
+async fn monitor(server: Weak<Server>, index: usize, offset: u64) {
+    // Keep cold-start readiness fast. Subsequent checks spread over a second.
+    tokio::time::sleep(Duration::from_millis(offset / 5)).await;
+    loop {
+        let slot = HEALTH_SLOTS.acquire().await.unwrap();
+        let Some(s) = server.upgrade() else { return };
+        {
+            let live = s.live.lock().unwrap();
+            if live.retired || live.revision != s.revision {
+                return;
+            }
         }
         let d = &s.bundle.registry.deployments[index];
         let at = crate::sharing::now();
         if s.sharing.next(&d.id, at) != Some(at) {
-            if s.live.lock().unwrap().revision != s.revision {
-                return;
-            }
             drop(s);
+            drop(slot);
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
@@ -673,34 +713,58 @@ async fn monitor(server: Weak<Server>, index: usize) {
             .registry
             .provider(&d.provider)
             .is_some_and(|p| p.data_policy == "external");
+        let up = &s.upstreams[&d.id];
         let start = std::time::Instant::now();
-        let result = s.upstreams[&d.id]
-            .request(reqwest::Method::GET, path)
-            .timeout(Duration::from_secs(if external { 5 } else { 2 }))
+        let budget = Duration::from_secs(if external { 5 } else { 2 });
+        let method = if up.gateway.is_some() && path == "/v1/models" {
+            reqwest::Method::HEAD
+        } else {
+            reqwest::Method::GET
+        };
+        let mut response = up
+            .request(method.clone(), path)
+            .timeout(budget)
             .send()
-            .await
-            .map(|r| r.status().as_u16())
-            .map_err(|e| {
-                if e.is_timeout() {
-                    "timeout"
-                } else if e.is_connect() {
-                    "connect"
-                } else {
-                    "transport"
-                }
-            });
+            .await;
+        // A reverse proxy in front of an older peer may allow only GET.
+        if method == reqwest::Method::HEAD
+            && response
+                .as_ref()
+                .is_ok_and(|r| matches!(r.status().as_u16(), 405 | 501))
+            && let Some(left) = budget.checked_sub(start.elapsed())
+            && !left.is_zero()
+        {
+            response = up
+                .request(reqwest::Method::GET, path)
+                .timeout(left)
+                .send()
+                .await;
+        }
+        let result = response.map_err(|e| {
+            if e.is_timeout() {
+                "timeout"
+            } else if e.is_connect() {
+                "connect"
+            } else {
+                "transport"
+            }
+        });
         {
             let mut live = s.live.lock().unwrap();
             if live.revision != s.revision {
                 return;
             }
-            live.probes
-                .entry(d.id.clone())
-                .or_default()
-                .record(start.elapsed(), result);
+            live.probes.entry(d.id.clone()).or_default().record(
+                start.elapsed(),
+                result.as_ref().map(|r| r.status().as_u16()).map_err(|e| *e),
+            );
         }
         drop(s);
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        if let Ok(response) = result {
+            drain_probe(response).await;
+        }
+        drop(slot);
+        tokio::time::sleep(Duration::from_millis(9500 + offset)).await;
     }
 }
 
