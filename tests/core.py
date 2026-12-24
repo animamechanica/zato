@@ -2,10 +2,13 @@
 
 import argparse
 from contextlib import contextmanager
+import gzip
+import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import tempfile
@@ -142,6 +145,60 @@ def issue(admin, op, status=200, **policy):
     return call(admin, KEYS, op, grant, status)
 
 
+def static_assets(admin, html):
+    def get(path, encoding="gzip", status=200, **headers):
+        conn = connect(admin)
+        try:
+            conn.request("GET", path, headers={"Accept-Encoding": encoding, **headers})
+            res = conn.getresponse()
+            body = res.read()
+            assert res.status == status and res.headers["Vary"] == "Accept-Encoding", path
+            return res.headers, body
+        finally:
+            conn.close()
+
+    def link(text, path):
+        match = re.search(re.escape(path) + r"\?v=[0-9a-f]{24}", text)
+        assert match, path
+        return match[0]
+
+    def versioned(path):
+        headers, body = get(path, "br, GZip")
+        assert headers["Cache-Control"] == "private, max-age=31536000, immutable"
+        if path.partition("?")[0].endswith(".woff2"):
+            assert not headers.get("Content-Encoding")
+        else:
+            assert headers["Content-Encoding"] == "gzip"
+            body = gzip.decompress(body)
+        assert path.endswith("?v=" + hashlib.sha256(body).hexdigest()[:24])
+        return body
+
+    for path in ("/", "/ui", "/ui/"):
+        headers, body = get(path)
+        assert headers["Cache-Control"] == "no-store" and not headers.get("ETag")
+        page = gzip.decompress(body).decode()
+        if path == "/":
+            assert page == html
+        else:
+            versioned(link(page, "/ui/kit.js"))
+    i18n = versioned(link(html, "/i18n.js")).decode()
+    assert json.loads(versioned(link(i18n, "/ui/locales/en.json")))["Язык"]
+    css = versioned(link(html, "/ui/app.css")).decode()
+    fonts = versioned("/ui/" + link(css, "fonts.css")).decode()
+    versioned("/ui/" + link(fonts, "lib/assets/fonts/nunito-latin.woff2"))
+    js = versioned(link(html, "/forms.js"))
+    for path in ("/forms.js", "/forms.js?v=stale"):
+        headers, body = get(path, "gzip;q=0, *;q=1")
+        assert body == js and not headers.get("Content-Encoding")
+        assert headers["Cache-Control"] == "private, no-cache"
+        etag = headers["ETag"]
+        for tag in (etag, '"old", ' + etag.removeprefix("W/")):
+            cached, empty = get(path, status=304, **{"If-None-Match": tag})
+            assert cached["ETag"] == etag and not empty
+    get("/forms.js", "identity;q=0, gzip;q=0", 406)
+    print("ok  gzip, versioned console, locales and fonts, conditional requests")
+
+
 def access(data, admin, op, a, b):
     key = issue(admin, op)
     token = key["secret"]
@@ -156,7 +213,8 @@ def access(data, admin, op, a, b):
     assert "/console.js" in html and "/console.css" in html
     assert response.headers["Cache-Control"] == "no-store"
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
-    view = call(admin, CONSOLE, op)
+    static_assets(admin, html)
+    view = call(admin, CONSOLE, op, headers={"Accept-Encoding": "gzip"})
     assert [k["id"] for k in view["keys"]] == [key["key_id"]]
     assert view["models"][0]["aliases"] == [ALIAS] and view["requests"] == []
     assert all(n.pop("probe_age") is not None for n in view["nodes"])

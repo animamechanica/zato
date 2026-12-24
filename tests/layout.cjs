@@ -323,7 +323,7 @@ async function checkInspector(page,check){
     await page.goto(admin+'/ui');
     await page.waitForSelector('#sampleHours button');
     assert.equal(await page.inputValue('#language'),langs.at(-1));
-    await page.route('**/ui/locales/de.json',route=>route.abort());
+    await page.route('**/ui/locales/de.json*',route=>route.abort());
     await page.goto(admin+'/?lang=de#nodes');
     await page.waitForSelector('#workspace');
     assert.equal(await page.innerText('#pageTitle'),titles.ru);

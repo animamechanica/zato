@@ -2,13 +2,13 @@
 // Language names stay readable even if the current language is unfamiliar.
 const languages={
   ru:['Русский','ru-RU'],
-  en:['English','en-US'],
-  de:['Deutsch','de-DE'],
-  es:['Español','es-ES'],
-  fr:['Français','fr-FR'],
-  pt:['Português (Brasil)','pt-BR'],
-  ja:['日本語','ja-JP'],
-  zh:['简体中文','zh-CN']
+  en:['English','en-US','/ui/locales/en.json'],
+  de:['Deutsch','de-DE','/ui/locales/de.json'],
+  es:['Español','es-ES','/ui/locales/es.json'],
+  fr:['Français','fr-FR','/ui/locales/fr.json'],
+  pt:['Português (Brasil)','pt-BR','/ui/locales/pt.json'],
+  ja:['日本語','ja-JP','/ui/locales/ja.json'],
+  zh:['简体中文','zh-CN','/ui/locales/zh.json']
 };
 const languageKey='zato.language';
 function languageCode(value){
@@ -74,7 +74,7 @@ function languagePicker(){
 async function startPage(){
   if(language!=='ru'){
     try{
-      const response=await fetch('/ui/locales/'+language+'.json',{signal:AbortSignal.timeout(6000)});
+      const response=await fetch(languages[language][2],{signal:AbortSignal.timeout(6000)});
       if(!response.ok)throw Error(response.status);
       const catalog=await response.json();
       if(!catalog?.['Язык'])throw Error('Missing language label');
