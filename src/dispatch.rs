@@ -1,6 +1,7 @@
 //! Only a failed connection before transmission can advance to another app.
 use crate::{
     chat::Chat,
+    health::Verdict,
     http::{Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type, single},
     server::{Permit, Shared},
     stream::Kind,
@@ -11,7 +12,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 use zato::{
     auth::{Identity, NodeSettings},
-    registry::{SPEAKER, embedding},
+    registry::{Offer, SPEAKER, embedding},
     selection::Request,
     usage::{Trace, Usage},
 };
@@ -109,7 +110,7 @@ pub async fn send(
         if s.store.authenticate(token.to_owned()).await? != *identity {
             return Err(Fault(401, "invalid_key"));
         }
-        if !s.ready(&d.id) {
+        if !permit.ready() {
             return Err(UNAVAILABLE);
         }
         let (total, headers) = match payload {
@@ -137,22 +138,33 @@ pub async fn send(
             &d.id,
             q.input_bytes as usize,
         );
-        // Keep the header deadline and idle-read timeout. A healthy Chat SSE
-        // stream may take far longer than the ordinary JSON request budget.
-        let request = match payload {
-            Payload::Chat(chat) if chat.stream == Some(true) => request,
-            _ => request.timeout(budget),
+        // Use the same decision for the request deadline and the body relay.
+        // SSE can outlive the JSON budget. Headers and idle reads stay bounded.
+        let stream = match payload {
+            Payload::Chat(chat) if chat.stream == Some(true) => {
+                Some(Kind::Chat(o.response_model().into()))
+            }
+            Payload::Responses(r) if r.stream == Some(true) => {
+                Some(Kind::Responses(r.model.clone()))
+            }
+            _ => None,
+        };
+        let request = if stream.is_some() {
+            request
+        } else {
+            request.timeout(budget)
         };
         let result = trace
             .upstream(timeout(headers.min(budget), request.send()))
             .await;
-        s.response(
-            &d.id,
-            match &result {
-                Ok(Ok(response)) => response.status().as_u16(),
-                _ => 502,
-            },
-        );
+        match &result {
+            Ok(Ok(response)) if response.status() == 200 => {}
+            Ok(Ok(response)) => permit.report(
+                Verdict::HttpStatus(response.status().as_u16()),
+                trace.elapsed(),
+            ),
+            _ => permit.report(Verdict::TransportError, trace.elapsed()),
+        }
         let result = result.map_err(|_| TIMEOUT)?;
         let upstream = match result {
             Ok(res) => res,
@@ -187,159 +199,184 @@ pub async fn send(
                 _ => {}
             }
         }
-        if upstream.status() != 200 || upstream.headers().contains_key("content-encoding") {
+        if upstream.status() != 200 {
             return Err(UPSTREAM);
         }
-        if let Payload::Speech(speech) = payload {
-            let mime = [
-                "audio/mpeg",
-                "audio/mp3",
-                "audio/wav",
-                "audio/x-wav",
-                "audio/ogg",
-                "audio/opus",
-                "audio/flac",
-                "audio/aac",
-                "audio/pcm",
-                "application/octet-stream",
-            ]
-            .into_iter()
-            .find(|ty| content_type(upstream.headers(), ty))
-            .ok_or(UPSTREAM)?;
-            trace.usage = speech.check_audio(mime, upstream.headers())?;
-            return Ok(Reply::Stream(upstream, permit, Kind::Audio(mime)));
-        }
-        let stream = match payload {
-            Payload::Chat(chat) if chat.stream == Some(true) => Some(Kind::Chat),
-            Payload::Responses(r) if r.stream == Some(true) => {
-                Some(Kind::Responses(r.model.clone()))
-            }
-            _ => None,
+        let reply = match response_kind(payload, &upstream, stream, trace) {
+            Ok(Some(kind)) => return Ok(Reply::Stream(upstream, permit, kind)),
+            Ok(None) => decode_json(s, q, payload, o, upstream, trace).await,
+            Err(error) => Err(error),
         };
-        if let Some(kind) = stream {
-            if !content_type(upstream.headers(), "text/event-stream") {
-                return Err(UPSTREAM);
-            }
-            return Ok(Reply::Stream(upstream, permit, kind));
-        }
-        if !content_type(upstream.headers(), "application/json") {
+        let verdict = match &reply {
+            Ok(_) => Verdict::Valid,
+            Err(Fault(504, _)) => Verdict::TransportError,
+            Err(_) => Verdict::ContractError,
+        };
+        permit.report(verdict, trace.elapsed());
+        return reply;
+    }
+    Err(UPSTREAM)
+}
+
+fn response_kind(
+    payload: &Payload,
+    upstream: &reqwest::Response,
+    stream: Option<Kind>,
+    trace: &mut Trace,
+) -> Result<Option<Kind>, Fault> {
+    if upstream.headers().contains_key("content-encoding") {
+        return Err(UPSTREAM);
+    }
+    if let Payload::Speech(speech) = payload {
+        let mime = [
+            "audio/mpeg",
+            "audio/mp3",
+            "audio/wav",
+            "audio/x-wav",
+            "audio/ogg",
+            "audio/opus",
+            "audio/flac",
+            "audio/aac",
+            "audio/pcm",
+            "application/octet-stream",
+        ]
+        .into_iter()
+        .find(|ty| content_type(upstream.headers(), ty))
+        .ok_or(UPSTREAM)?;
+        trace.usage = speech.check_audio(mime, upstream.headers())?;
+        return Ok(Some(Kind::Audio(mime)));
+    }
+    if let Some(kind) = stream {
+        if !content_type(upstream.headers(), "text/event-stream") {
             return Err(UPSTREAM);
         }
-        let timings: Vec<_> = upstream
-            .headers()
-            .get_all("server-timing")
-            .iter()
-            .cloned()
-            .collect();
-        let decision = matches!(payload, Payload::Decision(_));
-        let fingerprint = if decision || embedding(&o.operation) {
-            let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
-            if single(upstream.headers(), "x-zato-output-fingerprint")
-                .map_err(|_| UPSTREAM)?
-                .is_some_and(|actual| actual != fp)
-            {
-                return Err(UPSTREAM);
-            }
-            Some(fp)
-        } else {
-            None
-        };
-        let image = matches!(payload, Payload::Image(_));
-        let media_output = matches!(payload, Payload::Chat(_))
-            && q.features.iter().any(|f| f.starts_with("output_"));
-        let limit = if image || media_output || o.operation == crate::audio::DIARIZE {
-            32 * 1024 * 1024
-        } else {
-            1024 * 1024
-        };
-        let bytes = read_response(upstream, trace, limit).await?;
-        let mut body = if let Payload::Image(i) = payload {
-            i.response(&bytes)?
-        } else if decision {
-            crate::decisions::response(&bytes)?
-        } else {
-            serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?
-        };
-        if let Some(fp) = fingerprint
-            && body
-                .get("output_fingerprint")
-                .is_some_and(|actual| actual != fp)
+        return Ok(Some(kind));
+    }
+    if !content_type(upstream.headers(), "application/json") {
+        return Err(UPSTREAM);
+    }
+    Ok(None)
+}
+
+async fn decode_json(
+    s: &Shared,
+    q: &Request,
+    payload: &Payload,
+    o: &Offer,
+    upstream: reqwest::Response,
+    trace: &mut Trace,
+) -> Result<Reply, Fault> {
+    let timings: Vec<_> = upstream
+        .headers()
+        .get_all("server-timing")
+        .iter()
+        .cloned()
+        .collect();
+    let decision = matches!(payload, Payload::Decision(_));
+    let fingerprint = if decision || embedding(&o.operation) {
+        let fp = o.output_fingerprint.as_deref().ok_or(UPSTREAM)?;
+        if single(upstream.headers(), "x-zato-output-fingerprint")
+            .map_err(|_| UPSTREAM)?
+            .is_some_and(|actual| actual != fp)
         {
             return Err(UPSTREAM);
         }
-        let mut outcome = "ok";
-        trace.usage = match payload {
-            Payload::Image(_) => {
-                trace.generations(body["data"].as_array().ok_or(UPSTREAM)?.len());
-                Usage::default()
-            }
-            Payload::Decision(d) => {
-                let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
-                d.validate(&body, model, o)?
-            }
-            Payload::Embeddings(e) if e.valid_output(&body, o.dimensions().ok_or(UPSTREAM)?) => {
-                Usage::from_embeddings(&body["usage"])
-            }
-            Payload::Analysis(a) => {
-                let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
-                a.check(&body, model, o)?;
-                Usage::from_speaker(&body, &body["analysis"]["quality"])
-            }
-            Payload::Multipart(_)
-                if matches!(
-                    o.operation.as_str(),
-                    crate::audio::DIARIZE | crate::audio::VAD
-                ) =>
-            {
-                if !crate::audio::valid_segments(&body, q) {
-                    return Err(UPSTREAM);
-                }
-                Usage::from_transcription(&body, o.operation == crate::audio::DIARIZE)
-            }
-            Payload::Multipart(_) if o.operation == SPEAKER => {
-                let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
-                let clean = text::speaker(&mut body, model, o, fingerprint.ok_or(UPSTREAM)?)?;
-                let usage = Usage::from_speaker(&body, &clean["quality"]);
-                body = clean;
-                usage
-            }
-            Payload::Responses(r) => {
-                outcome = text::terminal(&body, &r.model).ok_or(UPSTREAM)?.outcome();
-                Usage::response_body(&body)
-            }
-            Payload::Multipart(_) if crate::upload::transcription(&body, q.diarized()) => {
-                Usage::from_transcription(&body, q.diarized())
-            }
-            Payload::Chat(_)
-                if body["object"] == "chat.completion"
-                    && body["choices"][0]["message"].is_object()
-                    && body.get("error").is_none() =>
-            {
-                let mut usage = Usage::default();
-                usage.observe_chat(&body);
-                usage
-            }
-            _ => return Err(UPSTREAM),
-        };
-        if matches!(o.operation.as_str(), "audio.transcribe" | SPEAKER) {
-            for header in timings.iter().filter_map(|v| v.to_str().ok()) {
-                trace
-                    .usage
-                    .audio_server_timing(header, o.operation == SPEAKER, q.diarized());
-            }
-        } else if let Some(header) = timings.first().and_then(|v| v.to_str().ok()) {
-            trace.usage.server_timing(header);
-        }
-        return Ok(Reply::Json {
-            body,
-            fingerprint: fingerprint
-                .map(|fp| fp.parse())
-                .transpose()
-                .map_err(|_| UPSTREAM)?,
-            outcome,
-        });
+        Some(fp)
+    } else {
+        None
+    };
+    let image = matches!(payload, Payload::Image(_));
+    let media_output =
+        matches!(payload, Payload::Chat(_)) && q.features.iter().any(|f| f.starts_with("output_"));
+    let limit = if image || media_output || o.operation == crate::audio::DIARIZE {
+        32 * 1024 * 1024
+    } else {
+        1024 * 1024
+    };
+    let bytes = read_response(upstream, trace, limit).await?;
+    let mut body = if let Payload::Image(i) = payload {
+        i.response(&bytes)?
+    } else if decision {
+        crate::decisions::response(&bytes)?
+    } else {
+        serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?
+    };
+    if let Some(fp) = fingerprint
+        && body
+            .get("output_fingerprint")
+            .is_some_and(|actual| actual != fp)
+    {
+        return Err(UPSTREAM);
     }
-    Err(UPSTREAM)
+    let mut outcome = "ok";
+    trace.usage = match payload {
+        Payload::Image(_) => {
+            trace.generations(body["data"].as_array().ok_or(UPSTREAM)?.len());
+            Usage::default()
+        }
+        Payload::Decision(d) => {
+            let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
+            d.validate(&body, model, o)?
+        }
+        Payload::Embeddings(e) if e.valid_output(&body, o.dimensions().ok_or(UPSTREAM)?) => {
+            Usage::from_embeddings(&body["usage"])
+        }
+        Payload::Analysis(a) => {
+            let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
+            a.check(&body, model, o)?;
+            Usage::from_speaker(&body, &body["analysis"]["quality"])
+        }
+        Payload::Multipart(_)
+            if matches!(
+                o.operation.as_str(),
+                crate::audio::DIARIZE | crate::audio::VAD
+            ) =>
+        {
+            if !crate::audio::valid_segments(&body, q) {
+                return Err(UPSTREAM);
+            }
+            Usage::from_transcription(&body, o.operation == crate::audio::DIARIZE)
+        }
+        Payload::Multipart(_) if o.operation == SPEAKER => {
+            let model = s.bundle.registry.model(&o.model).ok_or(UPSTREAM)?;
+            let clean = text::speaker(&mut body, model, o, fingerprint.ok_or(UPSTREAM)?)?;
+            let usage = Usage::from_speaker(&body, &clean["quality"]);
+            body = clean;
+            usage
+        }
+        Payload::Responses(r) => {
+            outcome = text::terminal(&body, &r.model).ok_or(UPSTREAM)?.outcome();
+            Usage::response_body(&body)
+        }
+        Payload::Multipart(_) if crate::upload::transcription(&body, q.diarized()) => {
+            Usage::from_transcription(&body, q.diarized())
+        }
+        Payload::Chat(_) => {
+            crate::chat::validate_chat_completion(&body, o.response_model())
+                .map_err(|_| UPSTREAM)?;
+            let mut usage = Usage::default();
+            usage.observe_chat(&body);
+            usage
+        }
+        _ => return Err(UPSTREAM),
+    };
+    if matches!(o.operation.as_str(), "audio.transcribe" | SPEAKER) {
+        for header in timings.iter().filter_map(|v| v.to_str().ok()) {
+            trace
+                .usage
+                .audio_server_timing(header, o.operation == SPEAKER, q.diarized());
+        }
+    } else if let Some(header) = timings.first().and_then(|v| v.to_str().ok()) {
+        trace.usage.server_timing(header);
+    }
+    Ok(Reply::Json {
+        body,
+        fingerprint: fingerprint
+            .map(|fp| fp.parse())
+            .transpose()
+            .map_err(|_| UPSTREAM)?,
+        outcome,
+    })
 }
 
 pub(crate) async fn read_response(

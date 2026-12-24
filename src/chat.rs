@@ -30,6 +30,20 @@ const PARAMETERS: &[&str] = &[
     "modalities",
 ];
 
+/// The model on the wire can differ from both the public alias and a peer's route.
+pub fn validate_chat_completion(body: &Value, expected: &str) -> Result<(), &'static str> {
+    if body["model"] != expected {
+        return Err("model_mismatch");
+    }
+    if body["object"] != "chat.completion"
+        || !body["choices"][0]["message"].is_object()
+        || !body["error"].is_null()
+    {
+        return Err("invalid_response");
+    }
+    Ok(())
+}
+
 pub fn parameters(stream: bool) -> Vec<&'static str> {
     let mut names = PARAMETERS.to_vec();
     if stream {

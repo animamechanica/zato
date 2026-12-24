@@ -2,7 +2,7 @@
 //! their permits through hot swaps, including permits for a shared GPU.
 use crate::{
     admin,
-    health::Probe,
+    health::{Probe, Verdict},
     http::{self, Fault, INVALID, UNAVAILABLE},
     telemetry,
     transport::{Origins, Upstream},
@@ -185,7 +185,33 @@ enum Scope {
     Key(String, String),
     Offer(String, String, String, bool),
 }
-pub struct Permit(Shared, Scope);
+pub struct Permit {
+    server: Shared,
+    scope: Scope,
+    sse: bool,
+    trial: bool,
+}
+
+impl Permit {
+    pub fn ready(&self) -> bool {
+        let Scope::Offer(_, node, ..) = &self.scope else {
+            return false;
+        };
+        self.server.ready_for(node, self.trial)
+    }
+
+    pub fn report(&self, verdict: Verdict, elapsed: Duration) {
+        let Scope::Offer(offer, node, ..) = &self.scope else {
+            return;
+        };
+        let mut live = self.server.live.lock().unwrap();
+        if live.revision == self.server.revision
+            && let Some(p) = live.probes.get_mut(node)
+        {
+            p.inference(offer, self.sse, self.trial, verdict, elapsed);
+        }
+    }
+}
 
 fn release(counts: &mut HashMap<String, usize>, id: &str) {
     let n = counts.get_mut(id).unwrap();
@@ -196,8 +222,8 @@ fn release(counts: &mut HashMap<String, usize>, id: &str) {
 }
 impl Drop for Permit {
     fn drop(&mut self) {
-        let mut live = self.0.live.lock().unwrap();
-        self.1.release(&mut live);
+        let mut live = self.server.live.lock().unwrap();
+        self.scope.release(&mut live);
         let _ = live.publish();
     }
 }
@@ -238,7 +264,12 @@ impl Server {
             scope.release(live);
             return Err(err);
         }
-        Ok(Permit(self.clone(), scope))
+        Ok(Permit {
+            server: self.clone(),
+            scope,
+            sse: false,
+            trial: false,
+        })
     }
 
     fn observations(&self, live: &Live, peer: Option<&Counts>) -> Observations {
@@ -336,12 +367,19 @@ impl Server {
     }
 
     pub fn ready(&self, id: &str) -> bool {
+        self.ready_for(id, false)
+    }
+
+    fn ready_for(&self, id: &str, trial: bool) -> bool {
         let live = self.live.lock().unwrap();
         let now = crate::sharing::now();
         self.sharing.next(id, now) == Some(now)
             && self.revision == live.revision
             && !self.activation.drained.iter().any(|d| d == id)
-            && live.probes.get(id).is_some_and(|p| p.state() == "ready")
+            && live
+                .probes
+                .get(id)
+                .is_some_and(|p| p.transport_state() == "ready" && (trial || !p.blocked()))
     }
 
     pub fn response(&self, id: &str, status: u16) {
@@ -381,12 +419,57 @@ impl Server {
         identity: &Identity,
         skip: Option<&str>,
     ) -> Result<(Candidate<'a>, Permit), Fault> {
+        self.reserve_inner(q, identity, skip, false)
+    }
+
+    pub fn reserve_check<'a>(
+        self: &'a Shared,
+        q: &Request,
+        identity: &Identity,
+    ) -> Result<(Candidate<'a>, Permit), Fault> {
+        self.reserve_inner(q, identity, None, true)
+    }
+
+    fn reserve_inner<'a>(
+        self: &'a Shared,
+        q: &Request,
+        identity: &Identity,
+        skip: Option<&str>,
+        explicit: bool,
+    ) -> Result<(Candidate<'a>, Permit), Fault> {
         let mut live = self.live.lock().unwrap();
         if self.revision != live.revision {
             return Err(UNAVAILABLE);
         }
         let peer = live.acquire()?;
         let mut obs = self.observations(&live, peer.as_ref().map(|(_, c)| c));
+        let sse = q.features.contains("sse");
+        // A quarantined node gets one trial of the affected contract only.
+        // Admission and claim run under the same lock, including peer counts.
+        for (node, state) in &mut obs.states {
+            if state != "unavailable" || count(&obs.nodes, node) != 0 {
+                continue;
+            }
+            let Some(probe) = live.probes.get(node).filter(|p| p.blocked()) else {
+                continue;
+            };
+            let Some(d) = self
+                .bundle
+                .registry
+                .deployments
+                .iter()
+                .find(|d| d.id == *node)
+            else {
+                continue;
+            };
+            for o in &d.offerings {
+                if probe.trial(&o.id, sse, explicit) {
+                    *state = "ready".into();
+                } else {
+                    obs.missing.insert(o.id.clone());
+                }
+            }
+        }
         self.sharing
             .apply(&mut obs, &identity.tenant_id, crate::sharing::now());
         let plan = selection::select(&self.bundle.registry, q, &identity.policy, &obs, false)
@@ -436,7 +519,12 @@ impl Server {
             }
             return Err(UNAVAILABLE);
         };
-        let permit = self.claim(&mut live, &target, Some(&identity.tenant_id))?;
+        let mut permit = self.claim(&mut live, &target, Some(&identity.tenant_id))?;
+        permit.sse = sse;
+        permit.trial = live
+            .probes
+            .get(&target.deployment.id)
+            .is_some_and(Probe::blocked);
         Ok((target, permit))
     }
 
@@ -1192,17 +1280,17 @@ pub async fn serve(
 pub struct StreamStop(Shared, uuid::Uuid, pub tokio::sync::watch::Receiver<bool>);
 impl Permit {
     pub fn watch(&self, id: uuid::Uuid) -> StreamStop {
-        let Scope::Key(key, _) = &self.1 else {
+        let Scope::Key(key, _) = &self.scope else {
             unreachable!()
         };
         let (tx, rx) = tokio::sync::watch::channel(false);
-        let mut live = self.0.live.lock().unwrap();
+        let mut live = self.server.live.lock().unwrap();
         live.streams.insert(id, (key.clone(), tx));
         if live.pair.is_some() {
             live.counts.streams.insert(id.to_string(), key.clone());
             let _ = live.publish();
         }
-        StreamStop(self.0.clone(), id, rx)
+        StreamStop(self.server.clone(), id, rx)
     }
 }
 impl Drop for StreamStop {

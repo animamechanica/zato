@@ -174,8 +174,6 @@ async fn forward(
         bytes.extend_from_slice(&chunk);
     }
     let v: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;
-    if v["object"] != "chat.completion" || !v["choices"][0]["message"].is_object() {
-        return Err(UPSTREAM);
-    }
+    crate::chat::validate_chat_completion(&v, &target.upstream_model).map_err(|_| UPSTREAM)?;
     Ok(v)
 }

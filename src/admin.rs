@@ -911,11 +911,11 @@ async fn check_model(
         q.features.insert("sse".into());
         body["stream"] = json!(true);
     }
-    let (candidate, _permit) = s.reserve(&q, &identity, None)?;
+    let (candidate, permit) = s.reserve_check(&q, &identity)?;
     let o = candidate.offer;
     body["model"] = json!(o.upstream_model);
     let len = body.to_string().len();
-    if len as u64 > o.limits.max_input_bytes || !s.ready(&d.id) {
+    if len as u64 > o.limits.max_input_bytes || !permit.ready() {
         return Err(INVALID);
     }
     let binding = s.bundle.binding(d, o).ok_or(INVALID)?;
@@ -934,46 +934,56 @@ async fn check_model(
         .routed(&binding.path, s.gateway_id, &[], o)?
         .json(&body)
         .timeout(std::time::Duration::from_secs(30));
+    use crate::health::Verdict;
+    let mut verdict = Verdict::TransportError;
     let result = async {
         let res = trace
             .upstream(request.send())
             .await
             .map_err(|_| "transport")?;
         trace.headers(res.status().as_u16());
-        if !res.status().is_success() {
+        if res.status() != 200 {
+            verdict = Verdict::HttpStatus(res.status().as_u16());
             return Err("upstream_error");
         }
-        if !crate::http::content_type(
-            res.headers(),
-            if check.stream {
-                "text/event-stream"
-            } else {
-                "application/json"
-            },
-        ) {
+        verdict = Verdict::ContractError;
+        if res.headers().contains_key("content-encoding")
+            || !crate::http::content_type(
+                res.headers(),
+                if check.stream {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                },
+            )
+        {
             return Err("content_type");
+        }
+        if check.stream {
+            verdict = Verdict::StreamIncomplete;
         }
         let bytes = crate::dispatch::read_response(res, &mut trace, 131072)
             .await
             .map_err(|_| "incomplete")?;
         if check.stream {
+            verdict = Verdict::StreamContractError;
             crate::stream::check_chat(&bytes, o.response_model(), &mut trace.usage)
         } else {
             let v: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_json")?;
+            crate::chat::validate_chat_completion(&v, o.response_model())?;
             trace.usage.observe_chat(&v);
-            if v["model"] != o.response_model() {
-                return Err("model_mismatch");
-            }
-            if v["object"] != "chat.completion"
-                || !v["choices"][0]["message"].is_object()
-                || !v["error"].is_null()
-            {
-                return Err("invalid_response");
-            }
             Ok(())
         }
     }
     .await;
+    permit.report(
+        if result.is_ok() {
+            Verdict::Valid
+        } else {
+            verdict
+        },
+        trace.elapsed(),
+    );
     let outcome = result.err().unwrap_or("ok");
     trace.finish(if outcome == "ok" { 200 } else { 502 }, outcome);
     Ok(Json(

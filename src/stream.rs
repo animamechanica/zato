@@ -1,8 +1,8 @@
 //! The downstream body owns the response, admission permits and trace.
 //! Dropping it closes the upstream read without claiming remote cancellation.
-use crate::server::Permit;
+use crate::{health::Verdict, server::Permit};
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     response::{IntoResponse, Response},
 };
 use futures_util::stream::unfold;
@@ -14,12 +14,13 @@ use zato::usage::{Trace, Usage};
 pub enum Kind {
     Audio(&'static str),
     Artifact(&'static str),
-    Chat,
+    Chat(String),
     Responses(String),
 }
 
 pub const MAX_ARTIFACT: usize = 256 * 1024 * 1024;
-const MAX_OBSERVED: usize = 64 * 1024;
+// Responses terminal events can include the entire generated text.
+const MAX_OBSERVED: usize = 1024 * 1024;
 
 // Only skip building a Value for a fully validated, ordinary text delta
 // after TTFT is known. Unknown fields (including errors, timings and tools),
@@ -67,9 +68,8 @@ struct Observer {
     mismatch: bool,
     response_model: Option<String>,
     terminal: Option<crate::text::Terminal>,
-    line: Vec<u8>,
-    data: Vec<u8>,
-    oversized: bool,
+    reported: bool,
+    pending: Vec<u8>,
     parse_failed: bool,
     done: bool,
     error: bool,
@@ -78,70 +78,100 @@ struct Observer {
 }
 
 impl Observer {
+    fn failed(&self) -> bool {
+        self.error || self.mismatch || self.parse_failed
+    }
+
     fn outcome(&self) -> Option<&'static str> {
-        if self.error {
+        if self.failed() || !self.pending.is_empty() {
             None
         } else if self.response_model.is_some() {
-            self.terminal
-                .filter(|_| !self.parse_failed)
-                .map(|t| t.outcome())
+            self.terminal.map(|t| t.outcome())
         } else {
-            self.done.then_some("ok")
+            (self.done && self.events > 0).then_some("ok")
+        }
+    }
+
+    // Only release whole, checked events. HTTP chunks can split a model ID,
+    // a UTF-8 character or even the final CRLF. Scan each new byte once.
+    fn forward(&mut self, chunk: Bytes, usage: &mut Usage) -> Bytes {
+        let old = self.pending.len();
+        let data = if old == 0 {
+            &chunk[..]
+        } else {
+            self.pending.extend_from_slice(&chunk);
+            &self.pending[..]
+        };
+        let end = (old..data.len())
+            .rev()
+            .find(|&i| {
+                data[i] == b'\n'
+                    && (i == 0
+                        || data[..i].ends_with(b"\n")
+                        || data[..i].ends_with(b"\n\r")
+                        || data[..i] == *b"\r")
+            })
+            .map_or(0, |i| i + 1);
+        if data.len() - end > MAX_OBSERVED {
+            self.parse_failed = true;
+        } else if end == 0 {
+            if old == 0 {
+                self.pending.extend_from_slice(&chunk);
+            }
+            return Bytes::new();
+        } else {
+            let mut wire = if old == 0 {
+                chunk
+            } else {
+                Bytes::from(std::mem::take(&mut self.pending))
+            };
+            self.pending.extend_from_slice(&wire.split_off(end));
+            self.frames(&wire, usage);
+            if !self.failed() {
+                return wire;
+            }
+        }
+        *usage = Usage::default();
+        Bytes::new()
+    }
+
+    fn frames(&mut self, wire: &[u8], usage: &mut Usage) {
+        use std::borrow::Cow;
+        let mut data: Option<Cow<[u8]>> = None;
+        let mut size = 0;
+        for line in wire.split_inclusive(|&b| b == b'\n') {
+            size += line.len();
+            let line = &line[..line.len() - 1];
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            let line = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line);
+            // Reject ambiguous bare CR delimiters instead of letting the
+            // downstream SSE parser see an event the validator didn't see.
+            if size > MAX_OBSERVED || line.contains(&b'\r') {
+                self.parse_failed = true;
+                return;
+            }
+            if line.is_empty() {
+                if let Some(event) = data.take() {
+                    self.event(event.trim_ascii(), usage);
+                    if self.failed() {
+                        return;
+                    }
+                }
+                size = 0;
+            } else if let Some(value) = line.strip_prefix(b"data:") {
+                let value = value.strip_prefix(b" ").unwrap_or(value);
+                if let Some(buf) = &mut data {
+                    buf.to_mut().push(b'\n');
+                    buf.to_mut().extend_from_slice(value);
+                } else {
+                    data = Some(Cow::Borrowed(value));
+                }
+            }
         }
     }
 
     fn observe(&mut self, chunk: &[u8], usage: &mut Usage) {
-        // Most HTTP reads contain exactly one complete data line. Borrow it
-        // directly, but never bypass an unfinished line or a multi-line event.
-        if self.line.is_empty()
-            && self.data.is_empty()
-            && !self.oversized
-            && chunk.len() < MAX_OBSERVED
-            && let Some(data) = chunk.strip_prefix(b"data:")
-            && let Some(event) = data
-                .strip_suffix(b"\n\n")
-                .or_else(|| data.strip_suffix(b"\r\n\r\n"))
-            && !event.contains(&b'\n')
-        {
-            self.event(event.trim_ascii(), usage);
-        } else {
-            self.consume_lines(chunk, usage);
-        }
-        if self.parse_failed {
-            *usage = Usage::default();
-        }
-    }
-
-    fn consume_lines(&mut self, chunk: &[u8], usage: &mut Usage) {
-        for &b in chunk {
-            if b == b'\n' {
-                if self.line.last() == Some(&b'\r') {
-                    self.line.pop();
-                }
-                if self.line.is_empty() && !self.oversized {
-                    let mut data = std::mem::take(&mut self.data);
-                    self.event(data.trim_ascii(), usage);
-                    data.clear();
-                    self.data = data;
-                } else if let Some(data) = self.line.strip_prefix(b"data:") {
-                    let data = data.strip_prefix(b" ").unwrap_or(data);
-                    if !self.oversized && self.data.len() + data.len() < MAX_OBSERVED {
-                        self.data.extend_from_slice(data);
-                        self.data.push(b'\n');
-                    } else {
-                        self.parse_failed = true;
-                        self.data.clear();
-                    }
-                }
-                self.line.clear();
-                self.oversized = false;
-            } else if self.line.len() < MAX_OBSERVED {
-                self.line.push(b);
-            } else {
-                self.parse_failed = true;
-                self.oversized = true;
-            }
-        }
+        self.forward(Bytes::copy_from_slice(chunk), usage);
     }
 
     fn event(&mut self, event: &[u8], usage: &mut Usage) {
@@ -153,7 +183,9 @@ impl Observer {
             return;
         }
         if event == b"[DONE]" {
-            self.done = true;
+            self.error =
+                self.events == 0 || (self.response_model.is_some() && self.terminal.is_none());
+            self.done = !self.error;
             return;
         }
         if self.terminal.is_some() {
@@ -162,10 +194,14 @@ impl Observer {
         }
         self.events += 1;
         if self.token
-            && self.check_model.is_none()
             && self.response_model.is_none()
-            && serde_json::from_slice::<TextChunk>(event).is_ok()
+            && let Ok(delta) = serde_json::from_slice::<TextChunk>(event)
         {
+            self.mismatch = self
+                .check_model
+                .as_deref()
+                .is_some_and(|id| id != delta.model);
+            self.error = delta.object != "chat.completion.chunk";
             return;
         }
         let text = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
@@ -199,10 +235,23 @@ impl Observer {
                 }
             }
             Ok(v) => {
-                if let Some(expected) = &self.check_model
-                    && v["model"] != *expected
-                {
-                    self.mismatch = true;
+                if let Some(expected) = &self.check_model {
+                    if v["model"] != *expected {
+                        self.mismatch = true;
+                        return;
+                    }
+                    if v["object"] != "chat.completion.chunk"
+                        || !v["choices"].as_array().is_some_and(|rows| {
+                            if rows.is_empty() {
+                                v["usage"].is_object() || v["timings"].is_object()
+                            } else {
+                                rows.iter().all(|row| row["delta"].is_object())
+                            }
+                        })
+                    {
+                        self.error = true;
+                        return;
+                    }
                 }
                 if !self.token
                     && let Some(choices) = v["choices"].as_array()
@@ -212,6 +261,7 @@ impl Observer {
                         text(&d["content"])
                             || text(&d["audio"]["data"])
                             || text(&d["audio"]["transcript"])
+                            || text(&d["refusal"])
                             || text(&d["reasoning_content"])
                             || text(&d["reasoning"])
                             || d["tool_calls"].as_array().is_some_and(|calls| {
@@ -265,7 +315,13 @@ pub fn relay(
     let artifact = matches!(kind, Kind::Artifact(_));
     let (mime, observer) = match kind {
         Kind::Audio(mime) | Kind::Artifact(mime) => (mime, None),
-        Kind::Chat => ("text/event-stream", Some(Observer::default())),
+        Kind::Chat(model) => (
+            "text/event-stream",
+            Some(Observer {
+                check_model: Some(model),
+                ..Default::default()
+            }),
+        ),
         Kind::Responses(model) => (
             "text/event-stream",
             Some(Observer {
@@ -283,42 +339,68 @@ pub fn relay(
     let initial = Some((upstream, trace, permits, observer, stop));
     let stream = unfold(initial, move |state| async move {
         let (mut upstream, mut trace, permits, mut observer, mut stop) = state?;
-        let next = tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk());
-        let result = tokio::select! {
-            biased;
-            _=stop.2.changed()=>{ trace.finish(200,"operator_stopped");return Some((Err(io::Error::other("stream stopped")),None)) },
-            r=trace.upstream(next)=>r
-        };
-        match result {
-            Ok(Ok(Some(chunk))) => {
-                if artifact && trace.bytes + chunk.len() > MAX_ARTIFACT {
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk());
+            let result = tokio::select! {
+                biased;
+                _=stop.2.changed()=>{ trace.finish(200,"operator_stopped");return Some((Err(io::Error::other("stream stopped")),None)) },
+                r=trace.upstream(next)=>r
+            };
+            return match result {
+                Ok(Ok(Some(mut chunk))) => {
+                    if artifact && trace.bytes + chunk.len() > MAX_ARTIFACT {
+                        trace.finish(200, "incomplete");
+                        return Some((Err(io::Error::other("artifact too large")), None));
+                    }
+                    if let Some(obs) = &mut observer {
+                        chunk = obs.forward(chunk, &mut trace.usage);
+                        if obs.failed() {
+                            permits
+                                .2
+                                .report(Verdict::StreamContractError, trace.elapsed());
+                            // Let HTTP flush the headers before signalling a broken body,
+                            // even if the first read already contained a bad event.
+                            tokio::task::yield_now().await;
+                            trace.finish(200, "incomplete");
+                            return Some((Err(io::Error::other("invalid upstream event")), None));
+                        }
+                        if chunk.is_empty() {
+                            continue;
+                        }
+                        // SDKs often close immediately at the terminal event.
+                        let outcome = obs.outcome();
+                        if outcome.is_some() && !obs.reported {
+                            permits.2.report(Verdict::Valid, trace.elapsed());
+                            obs.reported = true;
+                        }
+                        trace.stream_progress(obs.token, outcome, Some(obs.events));
+                    }
+                    trace.record(chunk.len());
+                    trace.hand_off();
+                    Some((Ok(chunk), Some((upstream, trace, permits, observer, stop))))
+                }
+                Ok(Ok(None)) if observer.is_none() && trace.bytes > 0 => {
+                    if !artifact {
+                        permits.2.report(Verdict::Valid, trace.elapsed());
+                    }
+                    trace.finish(200, "ok");
+                    None
+                }
+                Ok(Ok(None))
+                    if let Some(outcome) = observer.as_ref().and_then(Observer::outcome) =>
+                {
+                    trace.finish(200, outcome);
+                    None
+                }
+                _ => {
+                    if !artifact {
+                        permits.2.report(Verdict::StreamIncomplete, trace.elapsed());
+                    }
+                    tokio::task::yield_now().await;
                     trace.finish(200, "incomplete");
-                    return Some((Err(io::Error::other("artifact too large")), None));
+                    Some((Err(io::Error::other("incomplete upstream stream")), None))
                 }
-                trace.record(chunk.len());
-                if let Some(obs) = &mut observer {
-                    obs.observe(&chunk, &mut trace.usage);
-                    trace.stream_progress(
-                        obs.token,
-                        obs.outcome(),
-                        (!obs.parse_failed).then_some(obs.events),
-                    );
-                }
-                trace.hand_off();
-                Some((Ok(chunk), Some((upstream, trace, permits, observer, stop))))
-            }
-            Ok(Ok(None)) if observer.is_none() && trace.bytes > 0 => {
-                trace.finish(200, "ok");
-                None
-            }
-            Ok(Ok(None)) if let Some(outcome) = observer.as_ref().and_then(Observer::outcome) => {
-                trace.finish(200, outcome);
-                None
-            }
-            _ => {
-                trace.finish(200, "incomplete");
-                Some((Err(io::Error::other("incomplete upstream stream")), None))
-            }
+            };
         }
     });
     (
@@ -358,6 +440,42 @@ mod tests {
         }
         assert_eq!(observer.events, 4);
         assert!(counts.complete);
+    }
+
+    #[test]
+    fn wrong_model_on_fast_path_never_reaches_client() {
+        let first = format!("data: {TEXT}\n\n");
+        let bad = format!(
+            "data: {}\r\n\r\ndata: [DONE]\n\n",
+            TEXT.replace("test", "wrong")
+        );
+        for size in 1..=bad.len() {
+            let mut observer = Observer {
+                check_model: Some("test".into()),
+                ..Default::default()
+            };
+            let mut usage = Usage::default();
+            assert_eq!(
+                observer.forward(Bytes::from(first.clone()), &mut usage),
+                first
+            );
+            for chunk in bad.as_bytes().chunks(size) {
+                assert!(
+                    observer
+                        .forward(Bytes::copy_from_slice(chunk), &mut usage)
+                        .is_empty()
+                );
+                if observer.failed() {
+                    break;
+                }
+            }
+            assert!(observer.mismatch && observer.outcome().is_none());
+        }
+        let bom = format!("\u{feff}{bad}");
+        assert_eq!(
+            check_chat(bom.as_bytes(), "test", &mut Usage::default()),
+            Err("model_mismatch")
+        );
     }
 
     #[test]
@@ -419,14 +537,14 @@ mod tests {
         let mut usage = Usage::default();
         observer.observe(b"data: invalid\n\n", &mut usage);
         observer.observe(&vec![b'a'; MAX_OBSERVED * 2], &mut usage);
-        assert!(observer.line.len() <= MAX_OBSERVED);
+        assert!(observer.pending.len() <= MAX_OBSERVED);
         observer.observe(
             b"\n\ndata: {\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2}}\n\n",
             &mut usage,
         );
         assert!(!observer.done && !usage.complete && usage.prompt_tokens.is_none());
         observer.observe(b"data: [DONE]\n\n", &mut usage);
-        assert!(observer.done);
+        assert!(observer.outcome().is_none());
     }
 
     #[test]

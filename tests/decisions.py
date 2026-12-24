@@ -196,14 +196,18 @@ def invalid_answers(data, token, a, b):
     call(data, TYPED, token, query, 502)
     assert len(b.calls) == before
 
-    def rejected(reply, path=TYPED):
+    def rejected(reply, path=TYPED, fingerprint=FP):
+        # A verified success separates independent contract failures.
+        a.reply = REPLY if path == TYPED else dict(REPLY, provenance=PROVENANCE)
+        a.fingerprint = FP
+        call(data, path, token, PAYLOAD)
+        a.fingerprint = fingerprint
         a.reply = reply
         n = len(a.calls)
         call(data, path, token, dict(PAYLOAD, provider={"allow_fallbacks": True}), 502)
         assert len(a.calls) == n + 1 and len(b.calls) == before
 
-    a.fingerprint = "different"
-    rejected(REPLY)
+    rejected(REPLY, fingerprint="different")
     a.fingerprint = FP
     rejected(REPLY, NATIVE)
     rejected(dict(REPLY, provenance=PROVENANCE))
@@ -321,6 +325,9 @@ def neuraldeep(model):
             assert call(admin, CONSOLE, op)["requests"][0]["usage"]["service"]["state_truncated"]
 
             def rejected(response, path=NEURALDEEP):
+                if path == NEURALDEEP:
+                    app.reply = reply
+                    call(data, path, token, PAYLOAD)
                 app.reply = response
                 call(data, path, token, PAYLOAD, 502)
 

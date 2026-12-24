@@ -23,12 +23,36 @@ impl Check {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Verdict {
+    TransportError,
+    HttpStatus(u16),
+    ContractError,
+    StreamContractError,
+    StreamIncomplete,
+    Valid,
+}
+
+// Keep failures independent across offerings and JSON/SSE. A healthy model
+// on a shared node cannot vouch for a different model or protocol.
+#[derive(Clone)]
+struct Failure {
+    offer: String,
+    sse: bool,
+    count: u8,
+    at: Instant,
+}
+
+const THRESHOLD: u8 = 3;
+const RETEST_DELAY: Duration = Duration::from_secs(30);
+
 #[derive(Default, Clone)]
 pub struct Probe {
     pub check: Option<Check>,
     pub last_error: Option<Check>,
     failures: u8,
     cooldown: Option<Instant>,
+    contracts: Vec<Failure>,
 }
 
 impl Probe {
@@ -58,6 +82,13 @@ impl Probe {
     }
 
     pub fn state(&self) -> &'static str {
+        if self.blocked() {
+            return "unavailable";
+        }
+        self.transport_state()
+    }
+
+    pub fn transport_state(&self) -> &'static str {
         if self.cooldown.is_some() {
             return "unavailable";
         }
@@ -70,6 +101,77 @@ impl Probe {
                 }
             }
             _ => "unknown",
+        }
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.contracts.iter().any(|f| f.count >= THRESHOLD)
+    }
+
+    pub fn trial(&self, offer: &str, sse: bool, explicit: bool) -> bool {
+        self.transport_state() == "ready"
+            && self.contracts.iter().any(|f| {
+                f.count >= THRESHOLD
+                    && f.offer == offer
+                    && f.sse == sse
+                    && (explicit || f.at.elapsed() >= RETEST_DELAY)
+            })
+    }
+
+    pub fn inference(
+        &mut self,
+        offer: &str,
+        sse: bool,
+        trial: bool,
+        verdict: Verdict,
+        elapsed: Duration,
+    ) {
+        let now = Instant::now();
+        let index = self
+            .contracts
+            .iter()
+            .position(|f| f.offer == offer && f.sse == sse);
+        if trial && let Some(i) = index {
+            self.contracts[i].at = now;
+        }
+        let reason = match verdict {
+            Verdict::HttpStatus(status) => return self.response(status),
+            Verdict::TransportError => {
+                self.response(502);
+                "transport_error"
+            }
+            Verdict::Valid => {
+                self.response(200);
+                // Older, already in-flight requests cannot reopen a tripped circuit.
+                if let Some(i) = index
+                    && (trial || self.contracts[i].count < THRESHOLD)
+                {
+                    self.contracts.swap_remove(i);
+                }
+                return;
+            }
+            Verdict::ContractError => "contract_error",
+            Verdict::StreamIncomplete => "stream_incomplete",
+            Verdict::StreamContractError => "stream_contract_error",
+        };
+        self.last_error = Some(Check {
+            at: now,
+            elapsed,
+            result: Err(reason),
+        });
+        if !matches!(verdict, Verdict::TransportError) {
+            if let Some(i) = index {
+                let f = &mut self.contracts[i];
+                f.count = f.count.saturating_add(1);
+                f.at = now;
+            } else {
+                self.contracts.push(Failure {
+                    offer: offer.into(),
+                    sse,
+                    count: 1,
+                    at: now,
+                });
+            }
         }
     }
 
@@ -93,6 +195,34 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_verified_trial_of_the_same_offer_and_mode_recovers() {
+        let mut p = Probe::default();
+        for n in 1..=THRESHOLD {
+            p.inference("a", true, false, Verdict::StreamIncomplete, Duration::ZERO);
+            p.record(Duration::ZERO, Ok(200));
+            assert_eq!(p.blocked(), n == THRESHOLD);
+        }
+        p.inference("a", true, false, Verdict::Valid, Duration::ZERO);
+        p.inference("b", true, false, Verdict::Valid, Duration::ZERO);
+        p.inference("a", false, false, Verdict::Valid, Duration::ZERO);
+        assert_eq!(p.state(), "unavailable");
+        assert!(!p.trial("a", true, false));
+        assert!(p.trial("a", true, true));
+        assert!(!p.trial("b", true, true));
+        assert!(!p.trial("a", false, true));
+        p.contracts[0].at -= RETEST_DELAY;
+        assert!(p.trial("a", true, false));
+        p.inference("a", true, true, Verdict::TransportError, Duration::ZERO);
+        assert!(!p.trial("a", true, false));
+        p.record(Duration::ZERO, Ok(503));
+        assert!(!p.trial("a", true, true));
+        p.record(Duration::ZERO, Ok(200));
+        assert_eq!(p.state(), "unavailable");
+        p.inference("a", true, true, Verdict::Valid, Duration::ZERO);
+        assert_eq!(p.state(), "ready");
+    }
+
     #[test]
     fn recovery_preserves_the_last_probe_failure() {
         let mut p = Probe::default();

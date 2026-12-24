@@ -138,6 +138,8 @@ def exercise(root, app):
         call(data, EMBED, token, dict(VECTOR, encoding_format="base64"))
         for bad in ("width", "index", "wrong", "missing", "fp"):
             call(data, EMBED, token, dict(VECTOR, input=bad), 502)
+            # Each malformed case is independent of the circuit-breaker suite.
+            call(data, EMBED, token, VECTOR)
         call(data, EMBED, token, dict(VECTOR, input="nan", encoding_format="base64"), 502)
         call(data, RESPONSES, token, REPLY)
         assert app.calls[-1][1].get_all("X-Forwarded-For") == ["127.0.0.1"]
@@ -152,7 +154,8 @@ def exercise(root, app):
         assert last()["outcome"] == "incomplete" and last()["usage"]["complete"]
         for bad in ("stored", "wrong", "empty"):
             call(data, RESPONSES, token, dict(REPLY, input=bad), 502)
-        for value in ("bare", "ok", "lost", "failed", "incomplete", "wrong", "stored"):
+            call(data, RESPONSES, token, REPLY)
+        for value in ("bare", "lost", "ok", "failed", "ok", "incomplete", "ok", "wrong", "ok", "stored"):
             c, r = request(data, RESPONSES, token, dict(REPLY, input=value, stream=True))
             valid = value in ("ok", "bare")
             try:

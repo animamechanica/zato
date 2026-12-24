@@ -46,6 +46,11 @@ def mock(adapter=False):
                       "model": data["model"], "choices": [{"index": 0,
                       "message": {"role": "assistant", "content": content},
                       "finish_reason": "stop"}]}
+            result["error"] = None
+            if prompt == "wrong":
+                result["model"] = "unexpected"
+            if prompt == "error":
+                result["error"] = {"message": "sensitive"}
             if not adapter:
                 result["usage"] = {"prompt_tokens": 2, "completion_tokens": 1}
             self.send_response(200)
@@ -131,10 +136,10 @@ def local():
                 assert path == "/v1/chat/completions"
                 assert headers.get_all("X-Forwarded-For") == ["127.0.0.1"]
                 assert not headers.get("Authorization") and "provider" not in body
-            for text in ("drop", "redirect"):
+            for text in ("drop", "redirect", "wrong", "error"):
                 request(host, CHAT | {"messages": [{"role":"user","content":text}]},502)
-            assert len(first) == 3 and len(second) == 1
-        assert len(events) == 4 and len({e["request_id"] for e in events}) == 4
+            assert len(first) == 5 and len(second) == 1
+        assert len(events) == 6 and len({e["request_id"] for e in events}) == 6
         assert events[0]["usage_complete"] and not events[1]["usage_complete"]
         assert events[1]["usage"]["prompt_tokens"] is None
         print("PASS: direct + adapter, 9 pre-dispatch rejections, no replay, safe logs")

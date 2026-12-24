@@ -41,6 +41,27 @@ curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' \
   `revision` and `digest` from `GET /admin/v1/config` for the bundle.
   Logging settings have their own `logging.revision`.
 
+## Recover an unavailable model
+
+Inspect `nodes[].last_error.result` in the operator console response.
+`contract_error` means the backend returned an invalid response, such as a
+wrong model ID, MIME type or vector shape. `stream_contract_error` marks an
+invalid event. `stream_incomplete` marks a stalled or truncated stream.
+A client disconnect or operator stop does not count against the backend.
+
+Three failures on the same offer and mode (JSON or SSE) without an
+intervening valid response take that node out of rotation. A passing
+health GET cannot clear the failure. After fixing the backend, use
+**Nodes → Check** with the affected Chat model and matching SSE setting,
+or call `POST /admin/v1/check-model` with the current revision. A check
+sends a real request and may cost money.
+
+For any affected operation, after 30 seconds ZATO can admit one new
+matching request while the node is idle and healthy. Normal permissions,
+schedules and capacity still apply. No background generation is sent.
+Only a validated result clears that failure. State is local to the
+running process.
+
 ## Choose a startup mode
 
 - `./zato start state` reads `state/master.key` and `state/control.db`.

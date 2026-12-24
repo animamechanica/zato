@@ -393,10 +393,7 @@ async fn probe(up: &Upstream, here: uuid::Uuid, o: &Offer, path: &str) -> Result
                     serde_json::from_value(body).map_err(|_| INVALID)?;
                 query.valid_output(&v, o.dimensions().ok_or(INVALID)?)
             } else if chat {
-                v["model"] == expected
-                    && v["object"] == "chat.completion"
-                    && v["choices"][0]["message"].is_object()
-                    && v["error"].is_null()
+                crate::chat::validate_chat_completion(&v, expected).is_ok()
             } else {
                 crate::text::terminal(&v, expected).is_some()
             }

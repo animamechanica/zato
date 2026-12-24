@@ -88,13 +88,7 @@ async fn test_chat(up: &Upstream, path: &str, id: &str, stream: bool) -> Result<
             crate::stream::check_chat(&bytes, id, &mut Default::default()).map_err(|_| UPSTREAM)?;
         } else {
             let v: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;
-            if v["model"] != id
-                || v["object"] != "chat.completion"
-                || !v["choices"][0]["message"].is_object()
-                || !v["error"].is_null()
-            {
-                return Err(UPSTREAM);
-            }
+            crate::chat::validate_chat_completion(&v, id).map_err(|_| UPSTREAM)?;
         }
     }
     Ok(())

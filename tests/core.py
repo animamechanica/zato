@@ -334,6 +334,8 @@ def deadline(data, token, a, b):
 
 
 def fallback(data, token, a, b):
+    # Broken responses and client disconnects no longer count as successes.
+    assert call(data, ROUTE, token, chat())["model"] == "a-internal"
     a.shutdown()
     a.server_close()
     before = len(b.calls)

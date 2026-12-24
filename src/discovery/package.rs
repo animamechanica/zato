@@ -103,10 +103,7 @@ async fn probe(s: &Shared, d: &Deployment, o: &Offer, id: &str) -> Result<(), Fa
         } else {
             let v: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;
             if o.operation == CHAT {
-                v["model"] == id
-                    && v["object"] == "chat.completion"
-                    && v["choices"][0]["message"].is_object()
-                    && v["error"].is_null()
+                crate::chat::validate_chat_completion(&v, id).is_ok()
             } else {
                 matches!(
                     crate::text::terminal(&v, id),

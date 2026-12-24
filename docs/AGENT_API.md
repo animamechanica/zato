@@ -221,6 +221,24 @@ images or video through Chat, require `output_image` or `output_video` and
 include `image` or `video` in `modalities`. The provider defines the result
 schema. A non-streaming JSON response containing media is limited to 32 MiB.
 
+## Chat and Responses streams
+
+ZATO checks Chat JSON and each SSE data event against the model ID
+advertised by the selected backend. This ID can differ from the requested
+alias. A missing or mismatched ID, malformed choices or a non-null
+`error` invalidate the response. A usage event may have empty `choices`.
+
+The node's header timeout applies to both modes. JSON has a total budget
+of 120 seconds. Chat and Responses SSE can last longer while the upstream
+keeps sending bytes. A silent read times out after 120 seconds. ZATO checks
+one complete event at a time, up to 1 MiB per event including framing.
+A bad event stops the stream before the client receives that event.
+
+HTTP 200 alone does not confirm completion. Require `[DONE]` for Chat or a
+valid `response.completed` or `response.incomplete` for Responses. The latter
+can indicate an output limit. Treat a broken connection without a terminal
+event as an interrupted generation. Do not replay a possibly billed POST.
+
 ## Chat Completions tools
 
 Inspect `parameters` on one suitable `llm.chat` offer in `GET /api/v1/catalog`.

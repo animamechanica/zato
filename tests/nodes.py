@@ -92,12 +92,14 @@ def capacity(admin, data, op, grant, rev, a):
         conn.close()
     assert call(admin, PREVIEW, op, plan)["selected"] == "a.respond"
     for route, payload in ((ROUTE, chat("stall")), (RESPONSES, REPLY)):
-        start = time.monotonic()
-        error = call(data, route, key, payload, 504)
-        assert error["error"]["code"] == "upstream_timeout"
-        assert time.monotonic() - start >= 0.8
+        for stream in (False, True):
+            start = time.monotonic()
+            error = call(data, route, key, dict(payload, stream=stream), 504)
+            assert error["error"]["code"] == "upstream_timeout"
+            assert 0.8 <= time.monotonic() - start < 3
+        call(data, ROUTE, key, chat())
     a.cancelled.set()
-    assert len(a.calls) == 3
+    assert len(a.calls) == 7
     call(data, ROUTE, key, chat())
     return config
 
