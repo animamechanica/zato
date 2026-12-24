@@ -206,13 +206,23 @@ impl Cache {
         );
         next
     }
-    pub fn missing(&self) -> HashSet<String> {
-        self.scans
-            .lock()
-            .unwrap()
-            .values()
-            .flat_map(|x| x.missing.iter().cloned())
-            .collect()
+    pub fn missing_for(
+        &self,
+        nodes: Option<&std::collections::HashMap<String, String>>,
+    ) -> HashSet<String> {
+        let scans = self.scans.lock().unwrap();
+        if let Some(nodes) = nodes {
+            nodes
+                .keys()
+                .filter_map(|id| scans.get(id))
+                .flat_map(|x| x.missing.iter().cloned())
+                .collect()
+        } else {
+            scans
+                .values()
+                .flat_map(|x| x.missing.iter().cloned())
+                .collect()
+        }
     }
     fn get(&self, id: &str) -> Scan {
         self.scans

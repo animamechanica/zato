@@ -90,9 +90,8 @@ fn find_owner<'a>(s: &'a Shared, binding: &Owner) -> Result<Candidate<'a>, Fault
     let d = s
         .bundle
         .registry
-        .deployments
-        .iter()
-        .find(|d| d.id == binding.deployment && d.enabled)
+        .deployment(&binding.deployment)
+        .filter(|d| d.enabled)
         .ok_or(UNREACHABLE)?;
     for o in &d.offerings {
         if o.approved

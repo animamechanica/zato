@@ -75,9 +75,8 @@ impl Prepared {
             let settings = old.activation.settings.get(&d.id);
             let drained = old.activation.drained.contains(&d.id);
             let replacement = after
-                .deployments
-                .iter()
-                .find(|new| new.id == d.id && self.upstreams.contains_key(&new.id));
+                .deployment(&d.id)
+                .filter(|new| self.upstreams.contains_key(&new.id));
             let same = replacement.is_some_and(|new| {
                 new.provider == d.provider
                     && new.base_url == d.base_url
@@ -275,38 +274,54 @@ impl Server {
         })
     }
 
-    fn observations(&self, live: &Live, peer: Option<&Counts>) -> Observations {
-        let mut states: HashMap<_, _> = live
-            .probes
-            .iter()
-            .map(|(id, p)| (id.clone(), p.state().to_owned()))
-            .collect();
-        for id in &self.activation.drained {
-            states.insert(id.clone(), "draining".into());
-        }
-        for id in &live.moving {
-            states.insert(id.clone(), "draining".into());
-        }
+    fn observations(
+        &self,
+        live: &Live,
+        peer: Option<&Counts>,
+        request: Option<&Request>,
+    ) -> Observations {
+        // Only clone health state for the requested model on the data path.
+        // Capacity counts must include other models and draining workers.
         let mut result = Observations {
-            missing: self.discovery.missing(),
-            reserved: Default::default(),
             owner_busy: live.counts.owners.keys().cloned().collect(),
-            states,
             inflight: live.counts.offers.clone(),
-            last_selected: live
-                .probes
-                .iter()
-                .filter_map(|(id, probe)| probe.last_selected.map(|at| (id.clone(), at)))
-                .collect(),
             nodes: live.counts.nodes.clone(),
-            node_limits: self
-                .activation
-                .settings
-                .iter()
-                .map(|(id, settings)| (id.clone(), settings.max_inflight))
-                .collect(),
             groups: live.counts.groups.clone(),
+            ..Default::default()
         };
+        let mut observe = |id: &String, probe: &Probe| {
+            result.states.insert(id.clone(), probe.state().to_owned());
+            if let Some(at) = probe.last_selected {
+                result.last_selected.insert(id.clone(), at);
+            }
+            if let Some(settings) = self.activation.settings.get(id) {
+                result.node_limits.insert(id.clone(), settings.max_inflight);
+            }
+        };
+        if let Some(q) = request {
+            let r = &self.bundle.registry;
+            if let Some((model, _)) = r.resolve_model(&q.model) {
+                let mut last = None;
+                for (d, o) in r.offerings(&model.id, None) {
+                    if o.operation == q.operation && last != Some(&d.id) {
+                        if let Some(probe) = live.probes.get(&d.id) {
+                            observe(&d.id, probe);
+                        }
+                        last = Some(&d.id);
+                    }
+                }
+            }
+        } else {
+            for (id, probe) in &live.probes {
+                observe(id, probe);
+            }
+        }
+        result.missing = self.discovery.missing_for(request.map(|_| &result.states));
+        for id in self.activation.drained.iter().chain(&live.moving) {
+            if request.is_none() || result.states.contains_key(id) {
+                result.states.insert(id.clone(), "draining".into());
+            }
+        }
         if let Some(peer) = peer {
             merge(&mut result.inflight, &peer.offers);
             merge(&mut result.nodes, &peer.nodes);
@@ -343,7 +358,7 @@ impl Server {
     pub fn snapshot(&self) -> Observations {
         let live = self.live.lock().unwrap();
         let peer = live.pair.as_ref().and_then(|p| p.read().ok());
-        self.observations(&live, peer.as_ref())
+        self.observations(&live, peer.as_ref(), None)
     }
 
     pub fn probe(&self, id: &str) -> Option<Probe> {
@@ -450,7 +465,7 @@ impl Server {
             return Err(UNAVAILABLE);
         }
         let peer = live.acquire()?;
-        let mut obs = self.observations(&live, peer.as_ref().map(|(_, c)| c));
+        let mut obs = self.observations(&live, peer.as_ref().map(|(_, c)| c), Some(q));
         let sse = q.features.contains("sse");
         // A quarantined node gets one trial of the affected contract only.
         // Admission and claim run under the same lock, including peer counts.
@@ -461,13 +476,7 @@ impl Server {
             let Some(probe) = live.probes.get(node).filter(|p| p.blocked()) else {
                 continue;
             };
-            let Some(d) = self
-                .bundle
-                .registry
-                .deployments
-                .iter()
-                .find(|d| d.id == *node)
-            else {
+            let Some(d) = self.bundle.registry.deployment(node) else {
                 continue;
             };
             for o in &d.offerings {
@@ -480,7 +489,7 @@ impl Server {
         }
         self.sharing
             .apply(&mut obs, &identity.tenant_id, crate::sharing::now());
-        let plan = selection::select(&self.bundle.registry, q, &identity.policy, &obs, false)
+        let plan = selection::dispatch(&self.bundle.registry, q, &identity.policy, &obs)
             .map_err(http::policy_error)?;
         let Some(target) = plan
             .candidates
@@ -500,7 +509,7 @@ impl Server {
                     plain.parameters.remove(key);
                     plain.values.remove(key);
                 }
-                if selection::select(&self.bundle.registry, &plain, &identity.policy, &obs, false)
+                if selection::dispatch(&self.bundle.registry, &plain, &identity.policy, &obs)
                     .is_ok_and(|plan| !plan.candidates.is_empty())
                 {
                     return Err(Fault(400, "stream_unsupported"));
@@ -1051,9 +1060,7 @@ pub enum Change {
 
 fn valid_settings(bundle: &Bundle, id: &str, settings: &NodeSettings) -> bool {
     let r = &bundle.registry;
-    r.deployments
-        .iter()
-        .find(|d| d.id == id)
+    r.deployment(id)
         .is_some_and(|d| settings.valid(r.capacity_groups[&d.capacity_group]))
 }
 

@@ -4,7 +4,7 @@ use jsonschema::Validator;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Read,
     path::Path,
@@ -62,8 +62,81 @@ contract!(ROUTES, "routes");
 contract!(APP, "app");
 contract!(REPORT, "certification");
 
+// Derived indexes reference positions in the original document. Never sort or
+// serialize them: digest, publication and ordered diagnostics use source order.
+type Position = (usize, usize);
+type ByModel = HashMap<String, Vec<Position>>;
+
 #[derive(Deserialize)]
+#[serde(from = "RegistryData")]
 pub struct Registry {
+    data: RegistryData,
+    provider_ids: HashMap<String, usize>,
+    model_ids: HashMap<String, usize>,
+    deployment_ids: HashMap<String, usize>,
+    offers: HashMap<String, Position>,
+    by_model: ByModel,
+    by_route: HashMap<String, HashMap<String, ByModel>>,
+}
+
+impl std::ops::Deref for Registry {
+    type Target = RegistryData;
+    fn deref(&self) -> &RegistryData {
+        &self.data
+    }
+}
+
+impl From<RegistryData> for Registry {
+    fn from(data: RegistryData) -> Self {
+        let mut registry = Self {
+            provider_ids: data
+                .providers
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.id.clone(), i))
+                .collect(),
+            model_ids: data
+                .models
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.id.clone(), i))
+                .collect(),
+            deployment_ids: data
+                .deployments
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (d.id.clone(), i))
+                .collect(),
+            offers: HashMap::new(),
+            by_model: HashMap::new(),
+            by_route: HashMap::new(),
+            data,
+        };
+        for (di, d) in registry.data.deployments.iter().enumerate() {
+            for (oi, o) in d.offerings.iter().enumerate() {
+                registry.offers.insert(o.id.clone(), (di, oi));
+                registry
+                    .by_model
+                    .entry(o.model.clone())
+                    .or_default()
+                    .push((di, oi));
+                registry
+                    .by_route
+                    .entry(o.operation.clone())
+                    .or_default()
+                    .entry(o.profile.clone())
+                    .or_default()
+                    .entry(o.model.clone())
+                    .or_default()
+                    .push((di, oi));
+            }
+        }
+        registry
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RegistryData {
     pub fixture_only: bool,
     pub providers: Vec<Provider>,
     pub models: Vec<Model>,
@@ -194,6 +267,8 @@ pub struct Bundle {
     pub registry: Registry,
     pub apps: BTreeMap<String, App>,
     pub routes: Vec<Binding>,
+    route_ids: HashMap<String, HashMap<String, usize>>,
+    paths: HashMap<String, usize>,
     pub digest: String,
     pub document: Value,
 }
@@ -263,6 +338,8 @@ impl Bundle {
                     .expect("fixed setup registry"),
                 apps: BTreeMap::new(),
                 routes: Vec::new(),
+                route_ids: Default::default(),
+                paths: Default::default(),
                 digest: crate::hex(&Hash::hash(document.to_string().as_bytes())),
                 document,
             });
@@ -301,7 +378,7 @@ impl Bundle {
             };
             document[&name] = parse_yaml(&path, &data, contract)?;
         }
-        let mut registry: Registry = serde_json::from_value(document["registry.yaml"].clone())
+        let mut registry: RegistryData = serde_json::from_value(document["registry.yaml"].clone())
             .map_err(|_| "invalid registry, check limits and capacity_groups")?;
         // Interpret old bundles without rewriting their signed documents.
         for d in &mut registry.deployments {
@@ -323,8 +400,9 @@ impl Bundle {
         if registry.fixture_only && !allow_fixtures {
             return Err("fixture registry forbidden".into());
         }
-        let routes = serde_json::from_value(document["routes.yaml"]["routes"].clone())
-            .map_err(|_| "invalid routes")?;
+        let routes: Vec<Binding> =
+            serde_json::from_value(document["routes.yaml"]["routes"].clone())
+                .map_err(|_| "invalid routes")?;
         let mut apps = BTreeMap::new();
         for (path, value) in document.as_object().unwrap() {
             if path.starts_with("apps/") {
@@ -340,8 +418,20 @@ impl Bundle {
                 }
             }
         }
+        let mut route_ids: HashMap<String, HashMap<String, usize>> = HashMap::new();
+        let mut paths = HashMap::new();
+        for (i, b) in routes.iter().enumerate() {
+            route_ids
+                .entry(b.operation.clone())
+                .or_default()
+                .entry(b.profile.clone())
+                .or_insert(i);
+            paths.entry(b.path.clone()).or_insert(i);
+        }
         let bundle = Self {
-            registry,
+            registry: registry.into(),
+            route_ids,
+            paths,
             routes,
             apps,
             document,
@@ -349,6 +439,14 @@ impl Bundle {
         };
         bundle.check()?;
         Ok(bundle)
+    }
+
+    pub fn route(&self, o: &Offer) -> Option<&Binding> {
+        let i = self.route_ids.get(&o.operation)?.get(&o.profile)?;
+        self.routes.get(*i)
+    }
+    pub fn route_at(&self, path: &str) -> Option<&Binding> {
+        self.routes.get(*self.paths.get(path)?)
     }
 
     pub fn binding(&self, d: &Deployment, o: &Offer) -> Option<&Binding> {
@@ -563,9 +661,35 @@ impl Registry {
         (qualified.len() <= 256 && self.named_model(&qualified).is_none()).then_some(qualified)
     }
     pub fn provider(&self, id: &str) -> Option<&Provider> {
-        self.providers.iter().find(|p| p.id == id)
+        self.providers.get(*self.provider_ids.get(id)?)
     }
     pub fn model(&self, id: &str) -> Option<&Model> {
-        self.models.iter().find(|m| m.id == id)
+        self.models.get(*self.model_ids.get(id)?)
+    }
+
+    pub fn deployment(&self, id: &str) -> Option<&Deployment> {
+        self.deployments.get(*self.deployment_ids.get(id)?)
+    }
+    fn at(&self, (di, oi): Position) -> (&Deployment, &Offer) {
+        let d = &self.deployments[di];
+        (d, &d.offerings[oi])
+    }
+    pub fn offer(&self, id: &str) -> Option<(&Deployment, &Offer)> {
+        Some(self.at(*self.offers.get(id)?))
+    }
+    pub fn offerings(
+        &self,
+        model: &str,
+        route: Option<(&str, &str)>,
+    ) -> impl Iterator<Item = (&Deployment, &Offer)> {
+        let positions = match route {
+            Some((op, profile)) => self
+                .by_route
+                .get(op)
+                .and_then(|p| p.get(profile))
+                .and_then(|m| m.get(model)),
+            None => self.by_model.get(model),
+        };
+        positions.into_iter().flatten().map(|&pos| self.at(pos))
     }
 }

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -145,9 +145,8 @@ fn check_controls<'a>(
         return Err("fingerprint_mismatch");
     }
     if let (Some(provider), Some(deployment)) = (pin, &q.deployment_pin)
-        && r.deployments
-            .iter()
-            .any(|d| d.id == *deployment && d.provider != *provider)
+        && r.deployment(deployment)
+            .is_some_and(|d| d.provider != *provider)
     {
         return Err("conflicting_provider_controls");
     }
@@ -188,9 +187,29 @@ pub fn select<'a>(
     allow_fixture: bool,
 ) -> Result<Selection<'a>, &'static str> {
     let mut plan = rank(r, q, p, obs, allow_fixture)?;
+    truncate(&mut plan, q);
+    Ok(plan)
+}
+
+fn truncate(plan: &mut Selection<'_>, q: &Request) {
     if !q.controls.allow_fallbacks || q.deployment_pin.is_some() {
         plan.candidates.truncate(1);
     }
+}
+
+/// On success the live dispatcher only needs the exact profile. On failure
+/// retain all original rejection reasons, including other closed profiles.
+pub fn dispatch<'a>(
+    r: &'a Registry,
+    q: &Request,
+    p: &Policy,
+    obs: &Observations,
+) -> Result<Selection<'a>, &'static str> {
+    let mut plan = rank_inner(r, q, p, obs, false, true)?;
+    if plan.candidates.is_empty() {
+        return select(r, q, p, obs, false);
+    }
+    truncate(&mut plan, q);
     Ok(plan)
 }
 
@@ -201,6 +220,17 @@ pub fn rank<'a>(
     p: &Policy,
     obs: &Observations,
     allow_fixture: bool,
+) -> Result<Selection<'a>, &'static str> {
+    rank_inner(r, q, p, obs, allow_fixture, false)
+}
+
+fn rank_inner<'a>(
+    r: &'a Registry,
+    q: &Request,
+    p: &Policy,
+    obs: &Observations,
+    allow_fixture: bool,
+    exact: bool,
 ) -> Result<Selection<'a>, &'static str> {
     if r.fixture_only && !allow_fixture {
         return Err("fixture_registry_forbidden");
@@ -224,14 +254,28 @@ pub fn rank<'a>(
     } else {
         None
     };
+    // Snapshots may only provide per-offer counts. Derive missing totals
+    // from active reservations, including unrelated models on the same GPU.
     let mut groups = HashMap::new();
-    for d in &r.deployments {
-        *groups.entry(&d.capacity_group).or_insert(0usize) +=
-            d.offerings.iter().map(count).sum::<usize>();
+    let mut nodes = HashMap::new();
+    for (offer, used) in &obs.inflight {
+        if let Some((d, _)) = r.offer(offer) {
+            if !obs.groups.contains_key(&d.capacity_group) {
+                *groups.entry(&d.capacity_group).or_insert(0usize) += used;
+            }
+            if !obs.nodes.contains_key(&d.id) {
+                *nodes.entry(&d.id).or_insert(0usize) += used;
+            }
+        }
     }
     let group_usage = |d: &Deployment| {
         let group = &d.capacity_group;
-        let used = obs.groups.get(group).copied().unwrap_or(groups[group]);
+        let used = obs
+            .groups
+            .get(group)
+            .or_else(|| groups.get(group))
+            .copied()
+            .unwrap_or_default();
         let mut limit = r.capacity_groups.get(group).copied().unwrap_or_default();
         if limit > 1 && obs.reserved.contains(group) && !obs.owner_busy.contains(group) {
             limit -= 1;
@@ -240,7 +284,11 @@ pub fn rank<'a>(
     };
     let mut candidates = Vec::new();
     let mut rejected = Vec::new();
-    for d in &r.deployments {
+    let route = exact.then_some((q.operation.as_str(), q.profile.as_str()));
+    for (d, o) in r.offerings(id, route) {
+        if o.operation != q.operation {
+            continue;
+        }
         let pid = &d.provider;
         let provider = r.provider(pid).ok_or("invalid_provider_selection")?;
         let (shared, capacity) = group_usage(d);
@@ -254,72 +302,68 @@ pub fn rank<'a>(
         } else {
             obs.states.get(&d.id).map(String::as_str)
         };
-        for o in &d.offerings {
-            if o.model != *id || o.operation != q.operation {
-                continue;
-            }
-            let reason = if !p.providers.contains(pid) {
-                "provider_policy"
-            } else if !c.only.is_empty() && !c.only.contains(pid) {
-                "provider_only"
-            } else if c.ignore.contains(pid) {
-                "provider_ignore"
-            } else if pin.is_some_and(|v| v != pid) {
-                "provider_pin"
-            } else if q.deployment_pin.as_ref().is_some_and(|v| *v != d.id) {
-                "deployment_pin"
-            } else if (p.private_only
-                || q.private_only
-                || crate::registry::private_audio(&q.operation, &q.profile)
-                || q.diarized())
-                && (provider.data_policy != "private" || !provider.processing_chain_private)
-            {
-                "privacy_chain"
-            } else if !d.enabled || !o.approved {
-                "not_approved_or_enabled"
-            } else if obs.missing.contains(&o.id) {
-                "model_missing"
-            } else if state == Some("closed") {
-                "outside_hours"
-            } else if state != Some("ready") {
-                "not_ready"
-            } else if o.profile != q.profile {
-                "profile"
-            } else if q.parameters.iter().any(|k| !o.parameters.contains(k)) {
-                "parameters"
-            } else if !domain_support(o, q) {
-                "parameter_value"
-            } else if q.features.iter().any(|k| !o.features.contains(k))
-                || required.is_some_and(|feature| !o.features.iter().any(|s| s == feature))
-            {
-                "features"
-            } else if o.output_fingerprint != *fingerprint {
-                "fingerprint"
-            } else if q.input_bytes as u64 > o.limits.max_input_bytes
-                || q.input_chars
-                    .zip(o.limits.max_input_chars)
-                    .is_some_and(|(n, max)| n > max)
-            {
-                "input_size"
-            } else if group_full {
-                "group_capacity"
-            } else if node_full {
-                "node_capacity"
-            } else if count(o) >= o.limits.max_inflight {
-                "capacity"
-            } else {
-                candidates.push(Candidate {
-                    deployment: d,
-                    offer: o,
-                });
-                continue;
-            };
-            rejected.push(Rejection {
-                offering: o.id.clone(),
-                reason,
+        let reason = if !p.providers.contains(pid) {
+            "provider_policy"
+        } else if !c.only.is_empty() && !c.only.contains(pid) {
+            "provider_only"
+        } else if c.ignore.contains(pid) {
+            "provider_ignore"
+        } else if pin.is_some_and(|v| v != pid) {
+            "provider_pin"
+        } else if q.deployment_pin.as_ref().is_some_and(|v| *v != d.id) {
+            "deployment_pin"
+        } else if (p.private_only
+            || q.private_only
+            || crate::registry::private_audio(&q.operation, &q.profile)
+            || q.diarized())
+            && (provider.data_policy != "private" || !provider.processing_chain_private)
+        {
+            "privacy_chain"
+        } else if !d.enabled || !o.approved {
+            "not_approved_or_enabled"
+        } else if obs.missing.contains(&o.id) {
+            "model_missing"
+        } else if state == Some("closed") {
+            "outside_hours"
+        } else if state != Some("ready") {
+            "not_ready"
+        } else if o.profile != q.profile {
+            "profile"
+        } else if q.parameters.iter().any(|k| !o.parameters.contains(k)) {
+            "parameters"
+        } else if !domain_support(o, q) {
+            "parameter_value"
+        } else if q.features.iter().any(|k| !o.features.contains(k))
+            || required.is_some_and(|feature| !o.features.iter().any(|s| s == feature))
+        {
+            "features"
+        } else if o.output_fingerprint != *fingerprint {
+            "fingerprint"
+        } else if q.input_bytes as u64 > o.limits.max_input_bytes
+            || q.input_chars
+                .zip(o.limits.max_input_chars)
+                .is_some_and(|(n, max)| n > max)
+        {
+            "input_size"
+        } else if group_full {
+            "group_capacity"
+        } else if node_full {
+            "node_capacity"
+        } else if count(o) >= o.limits.max_inflight {
+            "capacity"
+        } else {
+            candidates.push(Candidate {
+                deployment: d,
+                offer: o,
             });
-        }
+            continue;
+        };
+        rejected.push(Rejection {
+            offering: o.id.clone(),
+            reason,
+        });
     }
+    let ranks: HashMap<_, _> = c.order.iter().enumerate().map(|(i, id)| (id, i)).collect();
     // Eligible limits are bounded by the group (at most 65535 slots).
     // 32 fractional bits distinguish all such ratios, including exact ties.
     let load = |used: usize, slots: usize| ((used as u64) << 32) / slots as u64;
@@ -330,8 +374,9 @@ pub fn rank<'a>(
             let used = obs
                 .nodes
                 .get(&d.id)
+                .or_else(|| nodes.get(&d.id))
                 .copied()
-                .unwrap_or_else(|| d.offerings.iter().map(count).sum());
+                .unwrap_or_default();
             let slots = obs
                 .node_limits
                 .get(&d.id)
@@ -350,10 +395,7 @@ pub fn rank<'a>(
             )
         });
         (
-            c.order
-                .iter()
-                .position(|v| *v == d.provider)
-                .unwrap_or(c.order.len()),
+            ranks.get(&d.provider).copied().unwrap_or(c.order.len()),
             balance,
             &d.provider,
             q.affinity

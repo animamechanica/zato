@@ -87,8 +87,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         .filter_map(|m| {
             let mut offers = Vec::new();
             let mut providers = BTreeSet::new();
-            for d in r.deployments.iter().filter(|d| d.enabled) {
-                for o in d.offerings.iter().filter(|o| o.approved && o.model == m.id) {
+            for (d,o) in r.offerings(&m.id,None).filter(|(d,o)|d.enabled && o.approved) {
                     let limit = if o.operation == zato::registry::RESPONSES {
                         "max_output_tokens"
                     } else {
@@ -110,7 +109,6 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                         "max_output_bytes":o.limits.max_output_bytes,"max_audio_seconds":o.limits.max_audio_seconds,"max_input_chars":o.limits.max_input_chars,
                         "features":o.features, "limit":o.limits.max_inflight
                     }));
-                }
             }
             let aliases: Vec<_> = r
                 .aliases
@@ -870,13 +868,7 @@ async fn check_model(
         return Err(Fault(412, "revision_conflict"));
     }
     let (check, _) = read_json::<CheckModel>(req, 2048).await?;
-    let d = s
-        .bundle
-        .registry
-        .deployments
-        .iter()
-        .find(|d| d.id == check.node)
-        .ok_or(INVALID)?;
+    let d = s.bundle.registry.deployment(&check.node).ok_or(INVALID)?;
     let policy = Policy {
         gateway: false,
         operations: vec![CHAT.into()],

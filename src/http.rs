@@ -363,10 +363,12 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
         let r = &s.bundle.registry;
         let mut visible = BTreeMap::new();
         let mut chat_features = BTreeMap::<_, BTreeSet<&str>>::new();
+        let models = p.models.iter().collect::<std::collections::HashSet<_>>();
+        let providers = p.providers.iter().collect::<std::collections::HashSet<_>>();
         // Catalog membership is independent of transient load and health.
 
         for d in &r.deployments {
-            if d.enabled && p.providers.contains(&d.provider) {
+            if d.enabled && providers.contains(&d.provider) {
                 let provider=r.provider(&d.provider).ok_or(UNAVAILABLE)?;
                 let private=provider.data_policy=="private" && provider.processing_chain_private;
                 // Private labels may include contact details or an internal URL.
@@ -375,7 +377,7 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                 for o in &d.offerings {
                     if o.approved
                         && (private || !(p.private_only || zato::registry::private_audio(&o.operation,&o.profile)))
-                        && p.models.contains(&o.model)
+                        && models.contains(&o.model)
                         && p.operations.contains(&o.operation)
                     {
                         if let Some(obs)=&obs {
@@ -392,7 +394,7 @@ async fn models(State(s): State<Shared>, uri: axum::http::Uri, h: HeaderMap) -> 
                               "probe_age":probe.age(),"next_open":next,
                               "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)});
                             if p.gateway {
-                                let route=s.bundle.routes.iter().find(|b|b.operation==o.operation && b.profile==o.profile).ok_or(UNAVAILABLE)?;
+                                let route=s.bundle.route(o).ok_or(UNAVAILABLE)?;
                                 row["relay"]=json!({"deployment":d.id,"response_model":o.response_model()});
                                 row["revision"]=json!(r.model(&o.model).ok_or(UNAVAILABLE)?.revision);
                                 row["output_fingerprint"]=json!(o.output_fingerprint);
@@ -557,7 +559,7 @@ async fn inference(
     Extension(proxies): Extension<TrustedProxies>,
     req: Request,
 ) -> Response {
-    let Some(route) = s.bundle.routes.iter().find(|r| r.path == req.uri().path()) else {
+    let Some(route) = s.bundle.route_at(req.uri().path()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let id = Uuid::new_v4();

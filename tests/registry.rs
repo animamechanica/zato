@@ -109,3 +109,74 @@ fn reject_invalid_bundles_before_publication() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn indexed_dispatch_matches_full_preview_and_shared_capacity() {
+    use zato::{
+        registry::Registry,
+        selection::{Observations, Policy, Request, dispatch, select},
+    };
+    let bundle = Bundle::load(Path::new(EXAMPLE), true).unwrap();
+    // Live data has dynamic health. Keep the fixture's models, profiles and order.
+    let mut document = bundle.document["registry.yaml"].clone();
+    document["fixture_only"] = false.into();
+    let r: Registry = serde_json::from_value(document).unwrap();
+    let mut observations = Observations::default();
+    for d in &r.deployments {
+        observations.states.insert(d.id.clone(), "ready".into());
+    }
+    let mut successes = 0;
+    for d in &r.deployments {
+        for o in &d.offerings {
+            assert_eq!(r.offer(&o.id).unwrap().0.id, d.id);
+            assert_eq!(bundle.route(o).unwrap().profile, o.profile);
+            let policy = Policy {
+                gateway: false,
+                operations: vec![o.operation.clone()],
+                models: vec![o.model.clone()],
+                providers: r.providers.iter().map(|p| p.id.clone()).collect(),
+                private_only: false,
+                allow_fallbacks: true,
+                max_inflight: 8,
+            };
+            let mut q = Request {
+                model: o.model.clone(),
+                operation: o.operation.clone(),
+                profile: o.profile.clone(),
+                ..Default::default()
+            };
+            q.controls.allow_fallbacks = true;
+            q.controls.order = policy.providers.iter().rev().cloned().collect();
+            for closed in [false, true] {
+                let mut obs = Observations::default();
+                obs.states.clone_from(&observations.states);
+                // Only sparse per-offer counters are provided, as during offline preview.
+                if closed {
+                    for other in &r.deployments {
+                        if let Some(first) = other.offerings.first() {
+                            obs.inflight
+                                .insert(first.id.clone(), r.capacity_groups[&other.capacity_group]);
+                        }
+                    }
+                }
+                let preview = select(&r, &q, &policy, &obs, false).unwrap();
+                let live = dispatch(&r, &q, &policy, &obs).unwrap();
+                assert!(
+                    live.candidates
+                        .iter()
+                        .map(|c| &c.offer.id)
+                        .eq(preview.candidates.iter().map(|c| &c.offer.id))
+                );
+                if closed {
+                    assert!(live.candidates.is_empty());
+                }
+                if live.candidates.is_empty() {
+                    assert_eq!(live.rejected, preview.rejected);
+                } else {
+                    successes += 1;
+                }
+            }
+        }
+    }
+    assert!(successes > 0);
+}
