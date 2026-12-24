@@ -1424,6 +1424,8 @@ components:
       type: object
       additionalProperties: false
       properties:
+        kind: {type: string, enum: [openai, zato]}
+        can_set_key: {type: boolean}
         owner: {type: [string, 'null']}
         reserve_for: {type: [string, 'null']}
         fixed_reserve: {type: boolean}
@@ -1465,6 +1467,12 @@ components:
           minimum: 1
           maximum: 65535
           description: Configured capacity of the shared group.
+        inherits_limit:
+          type: boolean
+          description: The node follows the group limit until explicitly configured.
+        draining:
+          type: boolean
+          description: Whether the operator drained the node, including outside scheduled hours.
         max_inflight:
           $ref: '#/components/schemas/DeploymentLimit'
         timeout_secs:
@@ -1479,6 +1487,8 @@ components:
       - external
       - name
       - max_allowed
+      - inherits_limit
+      - draining
       - max_inflight
       - timeout_secs
     Key:

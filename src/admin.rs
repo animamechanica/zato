@@ -138,12 +138,6 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         .collect();
     let Json(mut nodes) = deployments(State(s.clone())).await;
     for node in &mut nodes {
-        node["draining"] = json!(s.activation.drained.iter().any(|id| node["id"] == *id));
-        node["inherits_limit"] = json!(
-            !s.activation
-                .settings
-                .contains_key(node["id"].as_str().unwrap())
-        );
         let id = node["id"].as_str().unwrap();
         let probe = s.probe(id).unwrap_or_default();
         let discovery = s.discovery.summary(&s, id);
@@ -545,6 +539,7 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
               "fixed_reserve":s.rules.reserve_for.contains_key(&d.capacity_group),
               "window":s.sharing.windows.get(&d.id),
               "app":d.app, "name":settings.map_or("", |n| n.name.as_str()),
+              "draining":s.activation.drained.contains(&d.id), "inherits_limit":settings.is_none(),
               "max_allowed":max_allowed, "max_inflight":settings.map_or(max_allowed, |n| n.max_inflight),
               "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs),
               "external":s.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
