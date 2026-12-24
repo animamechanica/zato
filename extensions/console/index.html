@@ -22,6 +22,7 @@
   <symbol id="key" viewBox="0 0 24 24"><path d="M14 13.5A6 6 0 1 0 10.5 10L2 18.5V22h4v-3h3v-2h1.5Z"/><circle cx="17" cy="7" r=".8"/></symbol>
   <symbol id="chart" viewBox="0 0 24 24"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></symbol>
   <symbol id="list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></symbol>
+  <symbol id="nodeGroups" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="1.5"/><path d="M12 8v4M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2"/><rect x="2" y="16" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/></symbol>
   <symbol id="route" viewBox="0 0 24 24"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M5 8v7q0 4 4 4h7M11 5h10M17 1l4 4-4 4"/></symbol>
   <symbol id="reload" viewBox="0 0 24 24"><path d="M3 12A9 9 0 0 1 18.36 5.64L21 8.28M21 3v5.28h-5.28M21 12A9 9 0 0 1 5.64 18.36L3 15.72M3 21v-5.28h5.28"/></symbol>
   <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
@@ -60,6 +61,7 @@
       <p class="sidebar-label">Управление</p>
       <a href="#overview"><svg><use href="#grid"/></svg>Обзор</a>
       <a href="#nodes"><svg><use href="#server"/></svg>Узлы</a>
+      <a href="#groups"><svg><use href="#nodeGroups"/></svg>Группы</a>
       <a href="#models"><svg><use href="#box"/></svg>Модели</a>
       <a href="#keys"><svg><use href="#key"/></svg>Ключи</a>
     </div>
@@ -103,9 +105,11 @@
           <defs>
             <g id="socket"><rect x="-24" y="-20" width="48" height="44" rx="11" fill="var(--paper)"/><rect x="-24" y="-24" width="48" height="44" rx="11" fill="var(--ink)" stroke="var(--paper)" stroke-width="2"/></g>
           </defs>
-          <path d="M47 111h196q11 0 11-11V53q0-12 12-12h14M238 111q16 0 16 16v43q0 11 12 11h14M254 111h26" stroke="#969885" stroke-width="2" stroke-dasharray="4 6"/>
-          <path d="M46 111H282" stroke="var(--accent)" stroke-width="3"/>
-          <path d="m83 105 6 6-6 6m142-12 6 6-6 6" stroke="var(--accent)" stroke-width="3"/>
+          <g stroke="#adad9f" stroke-width="2.25">
+            <path d="M194 83H211Q228 83 228 66V56Q228 39 245 39H248m-5-5 5 5-5 5"/>
+            <path d="M194 135H211Q228 135 228 152V162Q228 179 245 179H248m-5-5 5 5-5 5"/>
+          </g>
+          <path d="M60 109H96m-6-6 6 6-6 6M200 109H248m-6-6 6 6-6 6" stroke="var(--accent)" stroke-width="3"/>
           <use href="#socket" x="36" y="111"/>
           <use href="#key" x="24" y="97" width="24" height="24"/>
           <use href="#socket" x="280" y="41"/><use href="#socket" x="280" y="111"/><use href="#socket" x="280" y="181"/>

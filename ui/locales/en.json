@@ -1060,5 +1060,20 @@
   "Увеличьте лимит группы или уменьшите параллельность узла.": "Raise the group limit or lower node concurrency.",
   "Для резерва нужно хотя бы два места в группе.": "A reservation requires at least two slots in the group.",
   "Изменятся лимиты маршрутов": "Route limits to update",
-  "Лимит ниже, чем у узла": "Below the node limit"
+  "Лимит ниже, чем у узла": "Below the node limit",
+  "Группы": "Groups",
+  "Новая группа": "New group",
+  "Название группы": "Group name",
+  "Создать группу": "Create group",
+  "Удалить группу": "Delete group",
+  "Группа удалена": "Group deleted",
+  "Резерв": "Reserved for",
+  "Перенести узлы сюда": "Move nodes here",
+  "Общий лимит": "Shared limit",
+  "Все узлы группы делят этот лимит одновременных запросов.": "All nodes in the group share this limit on concurrent requests.",
+  "Выбранные узлы покинут свои группы при сохранении.": "When you save, selected nodes will leave their current groups.",
+  "Резерв задан в конфигурации сервера.": "The server configuration sets this reservation.",
+  "Дождитесь завершения запросов на переносимых узлах.": "Wait for active requests on the selected nodes to finish.",
+  "Шлюз обновляется. Повторите сохранение через минуту.": "The gateway is updating. Try saving again in a minute.",
+  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "The group limit cannot be lower than the limit for node {node} ({min})."
 }

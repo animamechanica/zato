@@ -7,7 +7,7 @@ const state = (text,tone='') => {
   return '<span class="state ui-badge badge-pill '+variant+' '+tone+'">'+(glyph?icon(glyph):'')+esc(text)+'</span>';
 };
 const admin = '/admin/v1/';
-const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),nodes:msg("Узлы"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
+const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),nodes:msg("Узлы"),groups:msg("Группы"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
 const states = {closed:msg("Вне расписания"),ready:msg("Готов"),cold:msg("Холодный"),unavailable:msg("Недоступен"),unknown:msg("Неизвестно"),draining:msg("Выводится")};
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
 const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;
@@ -98,7 +98,7 @@ async function api(url, body, revision) {
     ?msg("Сессия завершена. Войдите снова."):token?msg("Ключ оператора недействителен."):'');
   if(!response.ok){
     const failure=new Error(String(response.status));
-    if(url===admin+'connect'||url.endsWith('/key'))failure.code=(await response.json().catch(()=>null))?.error?.code;
+    if(url===admin+'connect'||url===admin+'groups'||url.endsWith('/key'))failure.code=(await response.json().catch(()=>null))?.error?.code;
     throw failure;
   }
   return response.json();
@@ -233,11 +233,12 @@ function summary() {
 
 const columns={
   nodes:[msg("Узел"),msg("Провайдер"),msg("Статус"),msg("Группа"),msg("В работе")],
+  groups:[msg("Группа"),msg("Узлы"),msg("В работе"),msg("Резерв")],
   models:[msg("Модель"),msg("Псевдонимы"),msg("Ревизия"),msg("Узлы")],
   keys:[msg("Клиент и ключ"),msg("Провайдеры"),msg("Модели"),msg("Лимит"),msg("Истекает")],
   requests:[msg("Время"),msg("Модель"),msg("Узел"),msg("Задержка"),msg("Токены"),msg("Статус")]
 };
-const narrow={nodes:[0,2,4],models:[0,1,3],keys:[0,1,2,3,4],requests:[0,1,5]};
+const narrow={nodes:[0,2,4],groups:[0,2],models:[0,1,3],keys:[0,1,2,3,4],requests:[0,1,5]};
 const appLabel=value=>!value||value==='unknown'?msg("Неизвестно"):value;
 function keyExpiry(expires){
   if(!expires)return msg("Бессрочно");
@@ -246,6 +247,12 @@ function keyExpiry(expires){
 }
 function cells(section,item) {
   switch(section) {
+    case 'groups': {
+      const members=snapshot.nodes.filter(n=>n.capacity_group===item.id);
+      const active=members.reduce((total,n)=>total+n.inflight,0);
+      return ['<strong>'+esc(item.id)+'</strong><small>'+msg("Узлы")+' · '+members.length+'</small>',
+        listPreview(members.map(n=>n.name||n.id)),active+' / '+item.limit,code(item.reserve_for||'—')];
+    }
     case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.name||item.id)+'</strong></span>'+
       (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':'')+
       (item.external?'<small class="externalNote">'+msg("Внешний")+'</small>':''),
@@ -438,15 +445,24 @@ function details(label,fields) {
   show(label,'<dl>'+detailRows(fields)+'</dl>','list',true);
 }
 function inspect(section,v) {
+  if(section==='groups')return snapshot.stand
+    ?details(v.id,[[msg("Лимит"),v.limit],[msg("Узлы"),snapshot.nodes.filter(n=>n.capacity_group===v.id).map(n=>n.id)]])
+    :editGroup(v);
   if(section==='nodes'){
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
     const probe=c=>[({timeout:msg("Таймаут"),connect:msg("Нет соединения"),transport:msg("Ошибка сети")})[c.result]||c.result,
       ms(c.ms),msg("{n} с назад").replace('{n}',number(c.age))].join(' · ');
-    details(nodeLabel(v.id),[[msg("Тип узла"),v.kind==="zato"?"ZATO":"OpenAI Compatible"],[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],[msg("Группа"),v.capacity_group],
+    details(nodeLabel(v.id),[[msg("Тип узла"),v.kind==="zato"?"ZATO":"OpenAI Compatible"],[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],
       ...(v.state==='closed'?[[msg("Ближайшее открытие"),v.next_open?new Date(v.next_open*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Срок истёк")]]:[]),
       [msg("Проверка"),v.check?probe(v.check):msg("Нет данных")],
       ...(v.last_error?[[msg("Последний сбой проверки"),probe(v.last_error)]]:[]),
-      [msg("В работе"),v.inflight],...(v.max_inflight?[[msg("Лимит узла"),v.max_inflight]]:[]),[msg("Модели"),models.map(m=>m.id)]]);
+      [msg("В работе"),v.inflight],...(v.max_inflight?[[msg("Лимит узла"),v.max_inflight]]:[])]);
+    const list=$('detail').querySelector('dl');
+    list.insertAdjacentHTML('beforeend','<div><dt>'+msg("Группа")+'</dt><dd>'+
+      (snapshot.stand?code(v.capacity_group):'<button type="button" id="nodeGroup">'+code(v.capacity_group)+icon('next')+'</button>')+
+      '</dd></div><div class="detailList nodeModels"><dt>'+msg("Модели")+'</dt><dd></dd></div>');
+    if(!snapshot.stand)$('nodeGroup').onclick=()=>editGroup(snapshot.groups.find(g=>g.id===v.capacity_group));
+    nodeModels(v,models,list.querySelector('.nodeModels'));
   }else if(section==='models'){
     const pinned=Object.keys(v.pinned||{});
     details(v.id,[[msg("Ревизия"),v.revision],[msg("Псевдонимы"),v.aliases],

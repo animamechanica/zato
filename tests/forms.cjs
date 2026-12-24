@@ -422,7 +422,7 @@ async function run(page) {
   await page.keyboard.press('Escape');
   await nav('nodes');
   await page.locator('tbody .more').first().click();
-  await page.getByText('Проверить demo/chat@r1',{exact:true}).click();
+  await page.getByRole('button',{name:'Проверить demo/chat@r1',exact:true}).click();
   await page.check('#probeSSE');
   await page.keyboard.press('Escape');
   await click('action');

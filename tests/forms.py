@@ -229,7 +229,7 @@ def main():
         ) as (data, admin, op, path):
             sink.mode = "ok"
             if args.layout:
-                run_browser(args, admin, data, op, None, Path(__file__).with_name("layout.cjs"))
+                run_browser(args, admin, data, op, None, Path(__file__).with_name("layout.cjs"), timeout=180)
                 return
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"

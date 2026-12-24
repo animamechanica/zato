@@ -1060,5 +1060,20 @@
   "Увеличьте лимит группы или уменьшите параллельность узла.": "Augmentez la limite du groupe ou réduisez le nombre de requêtes simultanées du nœud.",
   "Для резерва нужно хотя бы два места в группе.": "La réservation nécessite au moins deux places dans le groupe.",
   "Изменятся лимиты маршрутов": "Limites des routes à modifier",
-  "Лимит ниже, чем у узла": "Limite inférieure à celle du nœud"
+  "Лимит ниже, чем у узла": "Limite inférieure à celle du nœud",
+  "Группы": "Groupes",
+  "Новая группа": "Nouveau groupe",
+  "Название группы": "Nom du groupe",
+  "Создать группу": "Créer le groupe",
+  "Удалить группу": "Supprimer le groupe",
+  "Группа удалена": "Groupe supprimé",
+  "Резерв": "Réservé à",
+  "Перенести узлы сюда": "Déplacer des nœuds ici",
+  "Общий лимит": "Limite partagée",
+  "Все узлы группы делят этот лимит одновременных запросов.": "Tous les nœuds du groupe partagent cette limite de requêtes simultanées.",
+  "Выбранные узлы покинут свои группы при сохранении.": "À l’enregistrement, les nœuds sélectionnés quitteront leur groupe actuel.",
+  "Резерв задан в конфигурации сервера.": "La réservation est définie dans la configuration du serveur.",
+  "Дождитесь завершения запросов на переносимых узлах.": "Attendez la fin des requêtes en cours sur les nœuds sélectionnés.",
+  "Шлюз обновляется. Повторите сохранение через минуту.": "La passerelle est en cours de mise à jour. Réessayez d’enregistrer dans une minute.",
+  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "La limite du groupe doit être au moins égale à celle du nœud {node} ({min})."
 }

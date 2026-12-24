@@ -1060,5 +1060,20 @@
   "Увеличьте лимит группы или уменьшите параллельность узла.": "Aumenta el límite del grupo o reduce la concurrencia del nodo.",
   "Для резерва нужно хотя бы два места в группе.": "Se necesitan al menos dos plazas en el grupo para reservar una.",
   "Изменятся лимиты маршрутов": "Límites de rutas por actualizar",
-  "Лимит ниже, чем у узла": "Por debajo del límite del nodo"
+  "Лимит ниже, чем у узла": "Por debajo del límite del nodo",
+  "Группы": "Grupos",
+  "Новая группа": "Nuevo grupo",
+  "Название группы": "Nombre del grupo",
+  "Создать группу": "Crear grupo",
+  "Удалить группу": "Eliminar grupo",
+  "Группа удалена": "Grupo eliminado",
+  "Резерв": "Reserva para",
+  "Перенести узлы сюда": "Mover nodos aquí",
+  "Общий лимит": "Límite compartido",
+  "Все узлы группы делят этот лимит одновременных запросов.": "Todos los nodos del grupo comparten este límite de solicitudes simultáneas.",
+  "Выбранные узлы покинут свои группы при сохранении.": "Al guardar, los nodos seleccionados saldrán de sus grupos actuales.",
+  "Резерв задан в конфигурации сервера.": "La reserva se define en la configuración del servidor.",
+  "Дождитесь завершения запросов на переносимых узлах.": "Espera a que terminen las solicitudes activas en los nodos seleccionados.",
+  "Шлюз обновляется. Повторите сохранение через минуту.": "La puerta de enlace se está actualizando. Vuelve a guardar en un minuto.",
+  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "El límite del grupo no puede ser inferior al del nodo {node} ({min})."
 }

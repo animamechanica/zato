@@ -40,6 +40,53 @@ async function checkLanguagePreferences(browser){
   await page.close();
 }
 
+async function checkGroups(browser){
+  const page=await browser.newPage({locale:'ru-RU',reducedMotion:'reduce'});
+  page.setDefaultTimeout(6000);
+  const group=id=>page.locator('table.groups tr').filter({has:page.getByText(id,{exact:true})});
+  const save=async()=>{
+    await page.fill('#reason','Test shared capacity');
+    await page.click('#submit');
+    await page.waitForSelector('#panel',{state:'hidden'});
+  };
+  await page.goto(admin+'/#groups');
+  await page.fill('#token',op);
+  await page.press('#token','Enter');
+  await group('shared').waitFor();
+  await page.click('#action');
+  await page.fill('#groupName','studio');
+  await page.check('#moveNodes input');
+  await page.fill('#groupLimit','4');
+  await page.fill('#reserveFor','demo');
+  await save();
+  assert.match(await group('studio').innerText(),/a-01/);
+  await page.click('nav a[href="#nodes"]');
+  await page.locator('.nodes .more').first().click();
+  assert.equal(await page.innerText('#nodeGroup'),'studio');
+  assert.equal(await page.innerText('.nodeModels button'),'Проверить');
+  await page.click('#nodeGroup');
+  assert.equal(await page.inputValue('#groupLimit'),'4');
+  assert.equal(await page.inputValue('#reserveFor'),'demo');
+  assert.equal(await page.locator('#removeGroup').count(),0);
+  await page.fill('#groupLimit','1');
+  await page.fill('#reason','Test');
+  await page.click('#submit');
+  await page.waitForSelector('#feedback:not([hidden])');
+  await page.fill('#reserveFor','');
+  await save();
+  await page.click('nav a[href="#groups"]');
+  await group('shared').click();
+  await page.click('#moveNodes summary');
+  await page.check('#moveNodes input');
+  await save();
+  await group('studio').click();
+  await page.click('#removeGroup');
+  await save();
+  assert.equal(await page.locator('.groups tbody tr').count(),1);
+  assert.match(await group('shared').innerText(),/a-01/);
+  await page.close();
+}
+
 function fixture(data){
   data.keys=[{tenant:'local-private',id:'zk_'+'a'.repeat(32),policy},
     {tenant:'upstream-testing',id:'zk_'+'b'.repeat(32),expires:2000000000,
@@ -48,6 +95,7 @@ function fixture(data){
       policy:{...policy,models:ids.slice(2),providers:['home','studio','scoring']}}];
   data.nodes=nodeNames.map((id,i)=>({...data.nodes[0],id,provider:['studio','home','scoring','studio','sample-cloud','mini-pc'][i],
     capacity_group:id,state:i===1?'closed':'ready',external:i===4,discovery:{changes:i===2?10:0}}));
+  data.groups=nodeNames.map((id,i)=>({id,limit:10,reserve_for:i?'studio-client':null}));
   data.models=ids.map((id,i)=>({...data.models[0],id,aliases:aliases[i],revision:'r'.repeat(64),
     offers:data.models[0].offers.map(offer=>({...offer,node:'speech'}))}));
   data.requests=ids.map((model,i)=>({model,id:'request-'+i,at:1750000000000,node:nodeNames[i%nodeNames.length],
@@ -70,6 +118,9 @@ async function checkInspector(page,check){
   assert.deepEqual(motions,['opacity','transform']);
   await page.evaluate(()=>Promise.all(document.querySelector('#panel').getAnimations().map(a=>a.finished)));
   await check('ru-1340-inspect');
+  assert.equal(await page.locator('.nodeModels button').count(),ids.length);
+  assert(await page.locator('.nodeModels button').evaluateAll(buttons=>
+    buttons.every(b=>b.textContent==='Проверить'&&b.clientHeight<40&&b.scrollWidth<=b.clientWidth)));
   await page.click('#theme');
   const detail=page.locator('#detail');
   const title=page.locator('#panelTitle');
@@ -117,7 +168,7 @@ async function checkInspector(page,check){
   await page.click('#dismiss');
   await page.locator('#panel').waitFor({state:'hidden'});
   await page.setViewportSize({width:1340,height:700});
-  for(const section of ['overview','models','nodes','keys','requests','analytics']){
+  for(const section of ['overview','models','nodes','groups','keys','requests','analytics']){
     await page.click('nav a[href="#'+section+'"]');
     await page.waitForSelector('nav a[aria-current][href="#'+section+'"]');
     if(section==='analytics')await page.waitForSelector('#report:not([aria-busy]) .drill');
@@ -133,6 +184,7 @@ async function checkInspector(page,check){
   const browser=await require('playwright')[engine].launch();
   try{
     await checkLanguagePreferences(browser);
+    await checkGroups(browser);
     const page=await browser.newPage({locale:'ru-RU',reducedMotion:'reduce'});
     const failures=[];
     page.on('pageerror',e=>failures.push(e.message));
@@ -256,7 +308,7 @@ async function checkInspector(page,check){
         assert.equal(new URL(page.url()).hash,'#analytics');
         assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),lang);
       }
-      for(const section of ['keys','overview','nodes','models','requests','analytics']){
+      for(const section of ['keys','overview','nodes','groups','models','requests','analytics']){
         await page.click('nav a[href="#'+section+'"]');
         await page.waitForSelector('nav a[aria-current][href="#'+section+'"]');
         assert.equal(await page.locator('.app-header p').count(),0);
@@ -289,6 +341,12 @@ async function checkInspector(page,check){
           await page.setViewportSize({width,height:840});
           if(section==='analytics')await page.locator('.split').evaluate(e=>e.scrollIntoView({block:'center'}));
           await check(lang+'-'+width+'-'+section);
+          if(section==='groups'&&width===390){
+            await page.locator('.groups .more').first().click();
+            await page.click('#moveNodes summary');
+            await check(lang+'-390-group-form');
+            await page.keyboard.press('Escape');
+          }
           if(section==='keys'&&width===390){
             await page.click('#action');
             await page.press('#tenant','Enter');
@@ -329,6 +387,6 @@ async function checkInspector(page,check){
     assert.equal(await page.innerText('#pageTitle'),titles.ru);
     assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),langs.at(-1));
     assert.deepEqual(failures,[]);
-    console.log('PASS '+engine+' '+langs.join('/')+', long IDs, key details and all six screens');
+    console.log('PASS '+engine+' '+langs.join('/')+', groups, long IDs, key details and all seven screens');
   }finally{await browser.close()}
 })().catch(err=>{console.error(err.message);process.exit(1)});

@@ -1060,5 +1060,20 @@
   "Увеличьте лимит группы или уменьшите параллельность узла.": "Gruppenlimit erhöhen oder Parallelität des Knotens verringern.",
   "Для резерва нужно хотя бы два места в группе.": "Eine Reservierung erfordert mindestens zwei Plätze in der Gruppe.",
   "Изменятся лимиты маршрутов": "Geänderte Routenlimits",
-  "Лимит ниже, чем у узла": "Unter dem Knotenlimit"
+  "Лимит ниже, чем у узла": "Unter dem Knotenlimit",
+  "Группы": "Gruppen",
+  "Новая группа": "Neue Gruppe",
+  "Название группы": "Gruppenname",
+  "Создать группу": "Gruppe erstellen",
+  "Удалить группу": "Gruppe löschen",
+  "Группа удалена": "Gruppe gelöscht",
+  "Резерв": "Reserviert für",
+  "Перенести узлы сюда": "Knoten hierher verschieben",
+  "Общий лимит": "Gemeinsames Limit",
+  "Все узлы группы делят этот лимит одновременных запросов.": "Dieses Limit für gleichzeitige Anfragen gilt für alle Knoten der Gruppe zusammen.",
+  "Выбранные узлы покинут свои группы при сохранении.": "Beim Speichern verlassen die ausgewählten Knoten ihre bisherigen Gruppen.",
+  "Резерв задан в конфигурации сервера.": "Die Reservierung ist in der Serverkonfiguration festgelegt.",
+  "Дождитесь завершения запросов на переносимых узлах.": "Warten Sie, bis die laufenden Anfragen auf den ausgewählten Knoten abgeschlossen sind.",
+  "Шлюз обновляется. Повторите сохранение через минуту.": "Das Gateway wird aktualisiert. Versuchen Sie in einer Minute erneut zu speichern.",
+  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "Das Gruppenlimit darf nicht unter dem Limit des Knotens {node} liegen ({min})."
 }

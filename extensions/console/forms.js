@@ -96,6 +96,12 @@ function configureActions() {
   $('refreshModels').hidden=!!snapshot.stand||page!=='nodes'||!snapshot.nodes.some(n=>n.discovery);
   button.hidden=!!snapshot.stand;
   if(snapshot.stand)return;
+  if(page==='groups'){
+    $('test').hidden=true;
+    button.innerHTML=icon('plus')+msg("Новая группа");
+    button.onclick=()=>editGroup();
+    return;
+  }
   if(page==='analytics'){
     $('test').hidden=true;
     button.innerHTML=icon('reload')+msg("Сбросить фильтры");
@@ -155,7 +161,6 @@ function detailActions(section,item) {
   if(section==='nodes'){
     $('detail').insertAdjacentHTML('beforeend',discoveryButton(item));
     if(item.discovery)$('openInventory').onclick=()=>inventory(item);
-    modelChecks(item);
   }
   if(section==='models'){
     const ops=new Set(item.offers.filter(isApp).map(o=>o.operation));
@@ -266,6 +271,8 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
       await result;
     } catch(error) {
       if(!edit.isConnected)return;
+      if(error.code==='node_in_use')return feedback(msg("Дождитесь завершения запросов на переносимых узлах."));
+      if(error.code==='upgrade_in_progress')return feedback(msg("Шлюз обновляется. Повторите сохранение через минуту."));
       if(error.message==='409')return feedback(msg("Изменилось пространство векторов. Используйте новое имя модели и псевдоним."));
       if(error.message==='412')return complete(msg("Конфигурация изменилась. Проверьте её заново."));
       feedback(({400:msg("Проверьте значения полей и доступные модели."),404:msg("Объект больше недоступен. Обновите список.")})[error.message]||
@@ -601,6 +608,88 @@ function revoke(item) {
   $('reason').focus();
 }
 
+function reservationField(item){
+  return '<label id="reserveRow">'+msg("Последнее место для клиента")+
+    '<input id="reserveFor" list="ownerNames" maxlength="128" placeholder="'+msg("Без резерва")+'" value="'+esc(item.reserve_for||'')+'"'+(item.fixed_reserve?' disabled':'')+'>'+
+    '<datalist id="ownerNames">'+options([...new Set(snapshot.keys.map(k=>k.tenant))].map(k=>[k,k]))+'</datalist>'+
+    '<small>'+(item.fixed_reserve?msg("Резерв задан в конфигурации сервера."):msg("Резерв действует на всю группу. Очистите поле, чтобы снять его."))+'</small></label>';
+}
+function setReservation(values,limit){
+  if($('reserveFor').disabled)return true;
+  const owner=$('reserveFor').value.trim();
+  const error=owner&&limit===1?msg("Для резерва нужно хотя бы два места в группе."):
+    !/^[a-zA-Z0-9._-]*$/.test(owner)?msg("Латинские буквы, цифры, дефис, точка и подчёркивание."):'';
+  if(error){
+    if($('capacity'))$('capacity').open=true;
+    feedback(error,$('reserveFor'));
+    return false;
+  }
+  values.reserve_for=owner;
+  return true;
+}
+function editGroup(group){
+  const creating=!group, revision=snapshot.config.revision;
+  const members=snapshot.nodes.filter(n=>n.capacity_group===group?.id);
+  const others=snapshot.nodes.filter(n=>n.capacity_group!==group?.id);
+  const minimum=nodes=>Math.max(group?.fixed_reserve?2:1,...nodes.filter(n=>!n.inherits_limit).map(n=>n.max_inflight));
+  const reason=reasonField(msg("Например, изменение лимита"));
+  const title=creating?msg("Новая группа"):msg("Группа")+' · '+group.id;
+  const moveList=others.length?'<details id="moveNodes" class="inset"'+(creating?' open':'')+'><summary>'+
+    msg("Перенести узлы сюда")+'<span id="moveCount"></span></summary><div class="formGroup">'+
+    '<p class="help">'+msg("Выбранные узлы покинут свои группы при сохранении.")+'</p>'+
+    '<div class="pickList">'+others.map((n,i)=>'<label><input type="checkbox" value="'+i+'">'+
+      code(nodeLabel(n.id))+'<small>'+esc(n.capacity_group)+'</small></label>').join('')+'</div></div></details>':'';
+  form(title,'nodeGroups',
+    (creating?'<label>'+msg("Название группы")+'<input id="groupName" autofocus required maxlength="128" placeholder="gpu-1"></label>':'')+
+    '<div class="formGroup">'+stepper('groupLimit',msg("Общий лимит"),group?.limit??1,65535,minimum(members))+
+    '<p class="help">'+msg("Все узлы группы делят этот лимит одновременных запросов.")+'</p>'+
+    '<p class="help" id="groupMinimum" role="status" hidden></p></div>'+
+    (members.length?'<div class="inset groupMembers"><div><h3>'+msg("Узлы")+' · '+members.length+'</h3><small>'+msg("В работе")+'</small></div>'+
+      members.map(n=>'<div>'+code(nodeLabel(n.id))+'<span>'+(n.inherits_limit?'<small>'+msg("Авто")+'</small> ':'')+n.inflight+' / '+
+        (n.inherits_limit?'<span data-inherit></span>':n.max_inflight)+'</span></div>').join('')+'</div>':'')+
+    moveList+reservationField(group||{})+reason+
+    (!creating&&!members.length&&!group.fixed_reserve?'<button id="removeGroup" type="button" class="secondary bad">'+icon('stop')+msg("Удалить группу")+'</button>':''),
+    creating?msg("Создать группу"):msg("Сохранить"),async()=>{
+      const id=creating?$('groupName').value.trim():group.id;
+      if(creating&&!/^[a-zA-Z0-9._-]+$/.test(id))
+        return feedback(msg("Латинские буквы, цифры, дефис, точка и подчёркивание."),$('groupName'));
+      if(creating&&snapshot.groups.some(g=>g.id===id))
+        return feedback(msg("Имя уже занято. Выберите другое."),$('groupName'));
+      const values={action:creating?'create':'update',id,limit:$('groupLimit').valueAsNumber,
+        add_nodes:selected().map(n=>n.id),reason:readReason()};
+      if(!values.reason||!setReservation(values,values.limit))return;
+      await api(admin+'groups',values,revision);
+      await complete(msg("Настройки сохранены"));
+    });
+  const selected=()=>Array.from(document.querySelectorAll('#moveNodes input:checked'),el=>others[el.value]);
+  function update(){
+    const added=selected(), limit=$('groupLimit'), all=[...members,...added];
+    limit.min=minimum(all);
+    const floor=all.find(n=>!n.inherits_limit&&n.max_inflight===Number(limit.min));
+    const hint=$('groupMinimum');
+    hint.hidden=Number(limit.min)===1;
+    hint.textContent=floor?msg("Лимит группы не может быть ниже лимита узла {node} ({min}).").replace('{min}',limit.min).replace('{node}',()=>floor.id):
+      msg("Для резерва нужно хотя бы два места в группе.");
+    hint.classList.toggle('warn',limit.valueAsNumber<Number(limit.min));
+    if(creating&&!limit.dataset.manual)limit.value=Math.max(Number(limit.min),...added.map(n=>n.max_inflight));
+    if($('moveCount'))$('moveCount').textContent=added.length?' · '+added.length:'';
+    if($('removeGroup'))$('removeGroup').hidden=!!added.length;
+    document.querySelectorAll('#edit [data-inherit]').forEach(el=>el.textContent=limit.value||'—');
+    $('reserveRow').hidden=limit.valueAsNumber<2&&!$('reserveFor').value;
+  }
+  $('groupLimit').oninput=e=>{e.target.dataset.manual='1';update()};
+  if($('moveNodes'))$('moveNodes').onchange=update;
+  update();
+  if($('removeGroup'))$('removeGroup').onclick=()=>{
+    form(msg("Удалить группу"),'stop',code(group.id)+reason,msg("Удалить"),async()=>{
+      const reason=readReason();
+      if(!reason)return;
+      await api(admin+'groups',{action:'delete',id:group.id,reason},revision);
+      await complete(msg("Группа удалена"));
+    },{danger:true});
+    $('cancel').onclick=()=>editGroup(group);
+  };
+}
 async function editNode(item) {
   const url=admin+'deployments/'+encodeURIComponent(item.id)+'/settings';
   const revision=snapshot.config.revision;
@@ -648,10 +737,7 @@ async function editNode(item) {
     '<div class="formGroup">'+stepper('groupLimit',msg("Группа")+' '+esc(item.capacity_group),item.max_allowed,65535,groupMin)+
     '<p class="help">'+(peers.length?msg("Общий лимит одновременных запросов для узлов")+' '+esc([item,...peers].map(n=>n.id).join(', ')):
       msg("В группе один узел. При необходимости лимит вырастет вместе с ним."))+'</p>'+
-    '<label id="reserveRow">'+msg("Последнее место для клиента")+
-      '<input id="reserveFor" list="ownerNames" maxlength="128" placeholder="'+msg("Без резерва")+'" value="'+esc(item.reserve_for||'')+'"'+(item.fixed_reserve?' disabled':'')+'>'+
-      '<datalist id="ownerNames">'+options([...new Set(snapshot.keys.map(k=>k.tenant))].map(k=>[k,k]))+'</datalist>'+
-      '<small>'+msg("Резерв действует на всю группу. Очистите поле, чтобы снять его.")+'</small></label>'+
+    reservationField(item)+
     routes.map((o,i)=>stepper('routeLimit'+i,esc(o.label),o.limit,65535)).join('')+
     '</div></details><p id="capacityHint" class="help" role="status" hidden></p>'+
     '<label class="switchRow"><input type="checkbox" role="switch" id="nodeEnabled"'+(wasOff?'':' checked')+'>'+
@@ -674,15 +760,7 @@ async function editNode(item) {
         return n===o.limit?[]:[[o.id,n]];
       });
       if(changed.length)values.offer_limits=Object.fromEntries(changed);
-      if(!item.fixed_reserve){
-        values.reserve_for=$('reserveFor').value.trim();
-        if(values.reserve_for&&group===1){
-          $('capacity').open=true;
-          return feedback(msg("Для резерва нужно хотя бы два места в группе."),$('reserveFor'));
-        }
-        if(!/^[a-zA-Z0-9._-]*$/.test(values.reserve_for))
-          return feedback(msg("Латинские буквы, цифры, дефис, точка и подчёркивание."),$('reserveFor'));
-      }
+      if(!setReservation(values,group))return;
       await api(url,values,revision);
       await complete(draining&&!wasOff?msg("Узел выведен из работы"):msg("Настройки узла сохранены"));
     });
@@ -1223,14 +1301,21 @@ function requestTools(r) {
   }
   copyText(msg("Скопировать квитанцию"),[r.id,new Date(r.at).toISOString(),r.model||'—',r.outcome,'r'+r.revision].join(' · '));
 }
-function modelChecks(node) {
+function nodeModels(node,models,list) {
   const revision=snapshot.config.revision;
-  for(const model of snapshot.models){
+  const entries=list.querySelector('dd');
+  if(!models.length)entries.textContent='—';
+  for(const model of models){
+    const row=document.createElement('div');
+    row.innerHTML=code(model.id);
+    entries.append(row);
     const offer=model.offers.find(o=>o.node===node.id&&isChat(o));
-    if(!offer)continue;
+    if(snapshot.stand||!offer)continue;
     const button=document.createElement('button');
-    button.className='ui-button secondary';
-    button.textContent=msg("Проверить")+" "+model.id;
+    button.type='button';
+    button.className='ui-button ghost sm';
+    button.innerHTML=icon('pulse')+msg("Проверить");
+    button.setAttribute('aria-label',msg("Проверить")+" "+model.id);
     button.onclick=()=>{
       const rows=snapshot.requests.filter(r=>r.node===node.id&&r.operation==='check.chat'&&r.model===model.id);
       const history=rows.slice(0,5).map(r=>'<p>'+esc(time(r.at))+' · '+esc(r.check_mode)+' · '+esc(r.outcome)+'</p>').join('');
@@ -1243,7 +1328,7 @@ function modelChecks(node) {
           await complete(data.outcome==='ok'?msg("Модель ответила, ID совпал"):msg("Проверка не пройдена ·")+" "+data.outcome);
         });
     };
-    $('detail').append(button);
+    (models.length===1?list.querySelector('dt'):row).append(button);
   }
 }
 
@@ -1449,7 +1534,7 @@ function addServer(values={}){
     msg("Получить модели"),async()=>{
       const node=$('serverId').value.trim(),origin=$('serverUrl').value.trim(),key=$('serverKey').value.trim();
       if(!/^[a-z][a-z0-9._-]{0,63}$/.test(node))return feedback(msg("Начните со строчной латинской буквы. Допустимы a–z, цифры, точка, дефис и подчёркивание."),$('serverId'));
-      if(snapshot.nodes.some(n=>[n.id,n.provider,n.capacity_group].includes(node)))return feedback(msg("Имя уже занято. Выберите другое."),$('serverId'));
+      if(snapshot.nodes.some(n=>[n.id,n.provider].includes(node))||snapshot.groups.some(g=>g.id===node))return feedback(msg("Имя уже занято. Выберите другое."),$('serverId'));
       if(!/^https?:\/\/[^/?#@\s]+(?:\/v1)?\/?$/.test(origin))return feedback(msg("Укажите адрес без пароля и параметров, с /v1 или без него."),$('serverUrl'));
       const external=$('serverPolicy').value==='external';
       if(external&&kind!=='zato'&&!origin.startsWith('https://'))return feedback(msg("Для внешнего сервера нужен HTTPS."),$('serverUrl'));
