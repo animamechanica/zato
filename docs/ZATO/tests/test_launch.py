@@ -45,7 +45,7 @@ class LaunchTests(unittest.TestCase):
             'status', 'config', 'config/validate', 'config/activate', 'connect',
             'discovery', 'route-preview', 'logging', 'analytics', 'deployments',
             'deployments/{id}/settings', 'deployments/{id}/drain', 'keys',
-            'keys/{id}/revoke')})
+            'keys/{id}/settings', 'keys/{id}/revoke')})
         self.assertTrue(all(path.startswith('/admin/v1/') for path in api['paths']))
         schema.pop('$schema')
         self.assertEqual(api['components']['schemas']['KeyPolicy'], schema)
