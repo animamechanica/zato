@@ -151,7 +151,7 @@ fn maintenance_keeps_only_the_last_730_calendar_days() {
         by_day,
         by_day - 1,
     ]
-    .map(|at| (at, json!({"at":at, "id":"test"})));
+    .map(|at| crate::usage::Encoded::restored(json!({"at":at,"id":"test"})));
     storage::write(&mut db, &rows, false, clock, true).unwrap();
     assert_eq!(
         intervals(&db),

@@ -1,15 +1,15 @@
 //! Lossy operational events. Never persist bodies or use these for billing.
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     io::Write,
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
         mpsc::{SyncSender, sync_channel},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ pub fn stderr_enabled() -> bool {
 }
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
-static LOG: LazyLock<SyncSender<Value>> = LazyLock::new(|| {
+static LOG: LazyLock<SyncSender<String>> = LazyLock::new(|| {
     let (writer, reader) = sync_channel(4096);
     std::thread::spawn(move || {
         for event in reader {
@@ -51,6 +51,26 @@ pub struct Usage {
 }
 
 impl Usage {
+    fn source(&self) -> &'static str {
+        if self.from_timings {
+            "timings"
+        } else if self.service.contains_key("tts_characters") {
+            "gateway"
+        } else if self.service.contains_key("diarized_segments") {
+            if self.service.keys().any(|k| !k.starts_with("diarized_")) {
+                "mixed"
+            } else {
+                "gateway"
+            }
+        } else if self.prompt_tokens.is_some()
+            || self.completion_tokens.is_some()
+            || !self.service.is_empty()
+        {
+            "provider"
+        } else {
+            "unknown"
+        }
+    }
     pub fn from_chat(raw: &Value) -> Self {
         Self::generated(
             raw,
@@ -439,74 +459,10 @@ fn timing_fields(header: &str, separator: char) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Bounded, process-local summary for the operator. No payloads or credentials.
-#[derive(Clone, Default)]
-pub struct Recent {
-    rows: Arc<Mutex<VecDeque<Value>>>,
-    pub history: Option<crate::history::History>,
-}
-
-impl Recent {
-    pub fn snapshot(&self) -> Vec<Value> {
-        let mut rows = self.rows.lock().unwrap();
-        let cutoff = crate::history::now().saturating_sub(86_400_000);
-        rows.retain(|row| row["at"].as_i64().is_some_and(|at| at >= cutoff));
-        rows.iter().cloned().collect()
-    }
-
-    pub fn with_history(history: crate::history::History) -> Self {
-        Self {
-            rows: Arc::new(Mutex::new(history.restore().unwrap_or_default())),
-            history: Some(history),
-        }
-    }
-
-    /// Incorporate requests completed by a draining worker without losing
-    /// local requests that have not yet reached the history writer.
-    pub fn catch_up(&self) {
-        if let Some(history) = &self.history
-            && let Ok(saved) = history.restore()
-        {
-            let mut rows = self.rows.lock().unwrap();
-            for row in saved {
-                if !rows.iter().any(|r| r["id"] == row["id"]) {
-                    rows.push_back(row);
-                }
-            }
-            rows.make_contiguous()
-                .sort_by_key(|r| std::cmp::Reverse(r["at"].as_i64()));
-            rows.truncate(50);
-        }
-    }
-
-    fn record(&self, event: &Value) {
-        let row = json!({
-            "id":event["request_id"], "at":event["timestamp_ms"],
-            "operation":event["operation"], "model":event["requested_model"], "resolved":event["model"],
-            "model_revision":event["model_revision"], "generations":event["generations"],
-            "node":event["deployment"], "code":event["http_status"],
-            "outcome":event["outcome"], "ms":event["duration_ms"],
-            "tenant":event["tenant_id"], "key_id":event["key_id"], "app":event["app"],
-            "headers_ms":event["headers_ms"], "ttfb_ms":event["ttfb_ms"], "ttft_ms":event["ttft_ms"],
-            "gateway_ms":event["gateway_ms"], "upstream_ms":event["upstream_ms"],
-            "gateway_ttft_ms":event["gateway_ttft_ms"],
-            "gateway_stream_ms":event["gateway_stream_ms"], "sse_events":event["sse_events"],
-            "provider":event["provider"], "usage_source":event["usage_source"],
-            "input_bytes":event["input_bytes"], "output_bytes":event["output_bytes"],
-            "output_limit":event["output_limit"], "output_limit_exceeded":event["output_limit_exceeded"],
-            "attempts":event["attempts"], "usage":event["usage"],
-            "context_chars":event["context_chars"],"revision":event["config_revision"],"task_id":event["task_id"],"check_mode":event["check_mode"]
-        });
-        if let Some(history) = &self.history {
-            history.record(&row);
-        }
-        let mut rows = self.rows.lock().unwrap();
-        if rows.len() == 50 {
-            rows.pop_back();
-        }
-        rows.push_front(row);
-    }
-}
+mod recent;
+pub(crate) use recent::Encoded;
+pub use recent::Recent;
+use recent::RecentRecord;
 
 /// Time spent in transport calls. The upload stream shares its counter with
 /// the trace. Count partial waits even if a timeout or disconnect drops them.
@@ -539,6 +495,95 @@ impl WaitTime {
     }
 }
 
+#[derive(Serialize)]
+struct Context {
+    instructions: usize,
+    messages: usize,
+}
+
+#[derive(Default, Serialize)]
+struct TraceMeta {
+    operation: String,
+    profile: String,
+    route: String,
+    request_id: String,
+    config_revision: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_limit: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_chars: Option<Context>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_mode: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tenant_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generations: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requested_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deployment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upstream_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headers_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ttfb_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ttft_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gateway_ttft_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    close_code: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel_requested: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel_confirmed: Option<Option<bool>>,
+}
+
+#[derive(Serialize)]
+struct TraceEvent<'a> {
+    service: &'static str,
+    #[serde(flatten)]
+    meta: &'a TraceMeta,
+    event: &'a str,
+    timestamp_ms: i64,
+    outcome: &'a str,
+    duration_ms: u128,
+    attempts: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attempt_id: Option<usize>,
+    http_status: Option<u16>,
+    output_bytes: usize,
+    usage: &'a Usage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_limit_exceeded: Option<bool>,
+    usage_complete: bool,
+    usage_source: &'static str,
+    dropped_events: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gateway_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upstream_ms: Option<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sse_events: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gateway_stream_ms: Option<f64>,
+}
+
 pub struct Trace {
     recent: Recent,
     pub id: Uuid,
@@ -549,7 +594,7 @@ pub struct Trace {
     sse_start_us: Option<u128>,
     sse_events: Option<u64>,
     first_token: bool,
-    meta: Value,
+    meta: TraceMeta,
     attempt: Option<Instant>,
     attempts: usize,
     finished: bool,
@@ -603,31 +648,38 @@ impl Trace {
             status: None,
             bytes: 0,
             usage: Usage::default(),
-            meta: json!({
-              "service":"zato","operation":operation,"profile":profile,
-              "route":path,"request_id":id.to_string(),"config_revision":revision
-            }),
+            meta: TraceMeta {
+                operation: operation.into(),
+                profile: profile.into(),
+                route: path.into(),
+                request_id: id.to_string(),
+                config_revision: revision,
+                ..Default::default()
+            },
         };
         trace.emit("request_started", "started");
         trace
     }
     pub fn output_limit(&mut self, limit: &Value) {
-        self.meta["output_limit"] = limit.clone();
+        self.meta.output_limit = limit.as_u64();
     }
     pub fn context(&mut self, system: usize, messages: usize) {
-        self.meta["context_chars"] = json!({"instructions":system,"messages":messages});
+        self.meta.context_chars = Some(Context {
+            instructions: system,
+            messages,
+        });
     }
     pub fn check_mode(&mut self, stream: bool) {
-        self.meta["app"] = json!("zato-check");
-        self.meta["check_mode"] = json!(if stream { "sse" } else { "json" });
+        self.meta.app = Some("zato-check".to_owned());
+        self.meta.check_mode = Some(if stream { "sse" } else { "json" });
     }
     pub fn task(&mut self, id: Uuid) {
-        self.meta["task_id"] = json!(id.to_string());
+        self.meta.task_id = Some(id.to_string());
     }
     pub fn identify(&mut self, tenant: &str, key: &str, app: String) {
-        self.meta["app"] = Value::String(app);
-        self.meta["tenant_id"] = json!(tenant);
-        self.meta["key_id"] = json!(key);
+        self.meta.app = Some(app);
+        self.meta.tenant_id = Some(tenant.to_owned());
+        self.meta.key_id = Some(key.to_owned());
     }
     pub fn elapsed(&self) -> std::time::Duration {
         self.started.elapsed()
@@ -667,10 +719,10 @@ impl Trace {
     }
 
     pub fn model_revision(&mut self, model: Option<&crate::registry::Model>) {
-        self.meta["model_revision"] = json!(model.map(|m| &m.revision));
+        self.meta.model_revision = model.map(|m| m.revision.clone());
     }
     pub fn generations(&mut self, count: usize) {
-        self.meta["generations"] = json!(count);
+        self.meta.generations = Some(count);
     }
     pub fn attempt(
         &mut self,
@@ -682,19 +734,19 @@ impl Trace {
     ) {
         self.attempt = Some(Instant::now());
         self.attempts += 1;
-        self.meta["requested_model"] = json!(requested);
-        self.meta["model"] = json!(model);
-        self.meta["provider"] = json!(provider);
-        self.meta["deployment"] = json!(deployment);
-        self.meta["input_bytes"] = json!(input);
+        self.meta.requested_model = Some(requested.to_owned());
+        self.meta.model = Some(model.to_owned());
+        self.meta.provider = Some(provider.to_owned());
+        self.meta.deployment = Some(deployment.to_owned());
+        self.meta.input_bytes = Some(input);
     }
     pub fn headers(&mut self, status: u16) {
-        self.meta["upstream_status"] = json!(status);
-        self.meta["headers_ms"] = json!(self.started.elapsed().as_millis());
+        self.meta.upstream_status = Some(status);
+        self.meta.headers_ms = Some(self.started.elapsed().as_millis());
     }
     pub fn record(&mut self, n: usize) {
         if self.bytes == 0 && n > 0 {
-            self.meta["ttfb_ms"] = json!(self.started.elapsed().as_millis());
+            self.meta.ttfb_ms = Some(self.started.elapsed().as_millis());
         }
         self.bytes += n;
     }
@@ -707,15 +759,15 @@ impl Trace {
         if token && !self.first_token {
             self.first_token = true;
             let now = Instant::now();
-            self.meta["ttft_ms"] = json!(now.duration_since(self.started).as_millis());
-            self.meta["gateway_ttft_ms"] = json!(self.gateway_time(now).as_micros() as f64 / 1000.);
+            self.meta.ttft_ms = Some(now.duration_since(self.started).as_millis());
+            self.meta.gateway_ttft_ms = Some(self.gateway_time(now).as_micros() as f64 / 1000.);
         }
         self.sse_events = events;
         self.stream_outcome = terminal;
     }
     pub fn websocket_end(&mut self, input: usize, code: u16, outcome: &str) {
-        self.meta["input_bytes"] = json!(input);
-        self.meta["close_code"] = json!(code);
+        self.meta.input_bytes = Some(input);
+        self.meta.close_code = Some(code);
         self.finish(101, outcome)
     }
     pub fn retry(&mut self) {
@@ -741,74 +793,39 @@ impl Trace {
         if event != "request_finished" && !stderr_enabled() {
             return;
         }
-        let end = Instant::now();
-        let mut v = self.meta.clone();
-        v["event"] = json!(event);
-        v["timestamp_ms"] = json!(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-        );
-        v["outcome"] = json!(outcome);
-        v["duration_ms"] = json!(
-            end.duration_since(self.attempt.unwrap_or(self.started))
-                .as_millis()
-        );
-        v["attempts"] = json!(self.attempts);
-        if self.attempt.is_some() {
-            v["attempt_id"] = json!(self.attempts);
-        }
-        v["http_status"] = json!(self.status);
-        v["output_bytes"] = json!(self.bytes);
-        v["usage"] = json!(self.usage);
-        if let (Some(limit), Some(actual)) =
-            (v["output_limit"].as_u64(), self.usage.completion_tokens)
-            && !self.usage.from_timings
-        {
-            v["output_limit_exceeded"] = json!(actual > limit);
-        }
-        v["usage_complete"] = json!(self.usage.complete);
-        v["usage_source"] = json!(if self.usage.from_timings {
-            "timings"
-        } else if self.usage.service.contains_key("tts_characters") {
-            "gateway"
-        } else if self.usage.service.contains_key("diarized_segments") {
-            if self
-                .usage
-                .service
-                .keys()
-                .any(|k| !k.starts_with("diarized_"))
-            {
-                "mixed"
-            } else {
-                "gateway"
-            }
-        } else if self.usage.prompt_tokens.is_some()
-            || self.usage.completion_tokens.is_some()
-            || !self.usage.service.is_empty()
-        {
-            "provider"
-        } else {
-            "unknown"
-        });
-        v["dropped_events"] = json!(DROPPED.load(Ordering::Relaxed));
+        let row = RecentRecord::new(self, Instant::now(), outcome);
         if event == "request_finished" {
-            let gateway_us = self.gateway_time(end).as_micros();
-            v["gateway_ms"] = json!(gateway_us as f64 / 1000.);
-            v["upstream_ms"] = json!(
-                (self.attempts > 0)
-                    .then(|| self.upstream_wait.elapsed().as_micros() as f64 / 1000.)
-            );
-            if let (Some(start), Some(count)) = (self.sse_start_us, self.sse_events)
-                && count > 0
-            {
-                v["sse_events"] = json!(count);
-                v["gateway_stream_ms"] = json!(gateway_us.saturating_sub(start) as f64 / 1000.);
-            }
-            self.recent.record(&v);
+            self.recent.record(&row);
         }
-        if stderr_enabled() && LOG.try_send(v).is_err() {
+        if !stderr_enabled() {
+            return;
+        }
+        let finished = event == "request_finished";
+        let line = TraceEvent {
+            service: "zato",
+            meta: &self.meta,
+            event,
+            timestamp_ms: row.at,
+            outcome,
+            duration_ms: row.ms,
+            attempts: self.attempts,
+            attempt_id: self.attempt.map(|_| self.attempts),
+            http_status: self.status,
+            output_bytes: self.bytes,
+            usage: &self.usage,
+            output_limit_exceeded: row.output_limit_exceeded,
+            usage_complete: self.usage.complete,
+            usage_source: row.usage_source,
+            dropped_events: DROPPED.load(Ordering::Relaxed),
+            gateway_ms: finished.then_some(row.gateway_ms),
+            upstream_ms: finished.then_some(row.upstream_ms),
+            sse_events: row.sse_events.filter(|_| finished),
+            gateway_stream_ms: row.gateway_stream_ms.filter(|_| finished),
+        };
+        if LOG
+            .try_send(serde_json::to_string(&line).expect("trace event"))
+            .is_err()
+        {
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -823,8 +840,8 @@ impl Drop for Trace {
                 self.end(outcome);
                 return;
             }
-            self.meta["cancel_requested"] = json!(self.attempt.is_some());
-            self.meta["cancel_confirmed"] = Value::Null;
+            self.meta.cancel_requested = Some(self.attempt.is_some());
+            self.meta.cancel_confirmed = Some(None);
             self.end(if self.status.is_some() {
                 "incomplete"
             } else {
@@ -837,6 +854,7 @@ impl Drop for Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn gateway_time_excludes_upload_retries_and_downstream_idle() {
@@ -888,17 +906,23 @@ mod tests {
     fn operator_history_is_bounded_and_only_includes_public_identifiers() {
         let recent = Recent::default();
         for i in 1..=51 {
-            recent.record(
-                &json!({"request_id": i, "timestamp_ms":crate::history::now(), "key_id":"public-id",
-                "tenant_id":"demo", "secret":"hidden", "payload":"hidden"}),
+            let mut t = Trace::begin(
+                Uuid::from_u128(i),
+                1,
+                recent.clone(),
+                "chat",
+                "hidden-profile",
+                "/hidden-path",
             );
+            t.identify("demo", "public-id", "app".into());
+            t.finish(200, "ok");
         }
         let rows = recent.snapshot();
         assert_eq!(rows.len(), 50);
-        assert_eq!(rows[0]["id"], 51);
+        assert_eq!(rows[0]["id"], Uuid::from_u128(51).to_string());
         assert_eq!(rows[0]["key_id"], "public-id");
         assert_eq!(rows[0]["tenant"], "demo");
-        assert_eq!(rows[49]["id"], 2);
+        assert_eq!(rows[49]["id"], Uuid::from_u128(2).to_string());
         assert!(!json!(rows).to_string().contains("hidden"));
     }
 

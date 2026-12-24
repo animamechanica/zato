@@ -25,7 +25,7 @@ use std::{
 use storage::{DAY, HOUR, MAX_ROWS};
 
 const MAX_BYTES: usize = 16 * 1024;
-type Entry = (i64, Value);
+type Entry = Arc<crate::usage::Encoded>;
 
 enum Message {
     Flush(SyncSender<()>),
@@ -189,22 +189,25 @@ impl History {
         history
     }
 
-    pub fn record(&self, row: &Value) {
-        if let Some(at) = timestamp(row)
-            && row.to_string().len() <= MAX_BYTES
-        {
+    #[cfg(test)]
+    fn record(&self, row: &Value) {
+        if timestamp(row).is_some() {
+            self.enqueue(&crate::usage::Encoded::restored(row.clone()));
+        } else {
+            self.dropped.record(now());
+        }
+    }
+
+    pub(crate) fn enqueue(&self, row: &Entry) {
+        if row.body.len() <= MAX_BYTES {
             if let Some(e) = &self.exporter {
                 e.record(row);
             }
-            if self
-                .queue
-                .try_send(Message::Request((at, row.clone())))
-                .is_ok()
-            {
+            if self.queue.try_send(Message::Request(row.clone())).is_ok() {
                 return;
             }
         }
-        self.dropped.record(timestamp(row).unwrap_or_else(now));
+        self.dropped.record(row.at);
     }
 
     /// Wait for earlier local batches only. Never wait for the remote exporter.
@@ -395,8 +398,8 @@ fn worker(
         if !batch.is_empty() || maintenance || (leader && !node_only) {
             let config = *settings.read().unwrap();
             if storage::write(&mut db, &batch, config.local, clock, maintenance).is_err() {
-                for (at, _) in &batch {
-                    dropped.record(*at);
+                for row in &batch {
+                    dropped.record(row.at);
                 }
             } else {
                 hour = clock / HOUR;

@@ -221,20 +221,21 @@ fn prune(db: &Connection, now: i64, local: bool) -> Result<()> {
 
 pub(super) fn write(
     db: &mut Connection,
-    rows: &[(i64, Value)],
+    rows: &[super::Entry],
     local: bool,
     clock: i64,
     maintenance: bool,
 ) -> Result<()> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Aggregate before taking the writer lock. Detail storage remains opt-in.
     let mut batch = Batch::new();
-    for (at, row) in rows {
-        add(&mut batch, *at, row);
-        if local {
-            tx.execute(
-                "INSERT INTO requests(at,body) VALUES(?1,?2)",
-                params![at, row.to_string()],
-            )?;
+    for row in rows {
+        add(&mut batch, row.at, row.value());
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if local {
+        let mut put = tx.prepare_cached("INSERT INTO requests(at,body) VALUES(?1,?2)")?;
+        for row in rows {
+            put.execute(params![row.at, row.body])?;
         }
     }
     store(&tx, MINUTE, batch)?;

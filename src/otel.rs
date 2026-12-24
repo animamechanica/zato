@@ -48,7 +48,7 @@ impl State {
 #[derive(Clone)]
 pub struct Exporter {
     destination: Url,
-    queue: mpsc::Sender<(u64, Value)>,
+    queue: mpsc::Sender<(u64, Arc<crate::usage::Encoded>)>,
     state: Arc<State>,
 }
 
@@ -99,7 +99,7 @@ impl Exporter {
         });
     }
 
-    pub fn record(&self, row: &Value) {
+    pub(crate) fn record(&self, row: &Arc<crate::usage::Encoded>) {
         let n = self.state.generation.load(Acquire);
         if n & 1 == 0 {
             return;
@@ -168,7 +168,7 @@ async fn worker(
     url: Url,
     bearer: Option<HeaderValue>,
     state: Arc<State>,
-    mut rx: mpsc::Receiver<(u64, Value)>,
+    mut rx: mpsc::Receiver<(u64, Arc<crate::usage::Encoded>)>,
 ) {
     let mut batch = Vec::with_capacity(BATCH);
     while rx.recv_many(&mut batch, BATCH).await > 0 {
@@ -186,7 +186,7 @@ async fn worker(
         let records = batch
             .drain(..)
             .filter(|(n, _)| *n == generation)
-            .filter_map(|(_, row)| log_record(&row))
+            .filter_map(|(_, row)| log_record(row.value()))
             .collect::<Vec<_>>();
         let count = records.len() as u64;
         state.dropped.fetch_add(size as u64 - count, Relaxed);
@@ -508,7 +508,7 @@ mod tests {
             queue,
             state: Arc::default(),
         };
-        let row = json!({"at":100,"code":200,"outcome":"ok"});
+        let row = crate::usage::Encoded::restored(json!({"at":100,"code":200,"outcome":"ok"}));
         exporter.record(&row);
         assert!(!exporter.enabled() && rx.is_empty());
         exporter.set_enabled(true);
