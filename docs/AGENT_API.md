@@ -118,6 +118,22 @@ for row in catalog["offers"]:
    lists provider-specific names. Match the complete name first. The part
    before a slash can belong to the model ID itself.
 
+### How ZATO picks a node
+
+Permissions, privacy, capabilities, pins and available slots constrain
+every choice. Use a provider-qualified model or `X-Zato-Provider` to stay
+with one provider, or `X-Zato-Deployment` for one deployment. A
+`provider.order` list gives preference to the named providers. Unlisted
+providers stay eligible after them. Use `provider.only` for an allowlist.
+
+Among equally preferred candidates, ZATO minimizes the busiest fraction
+of the offer, node and shared group limits. If the group is the bottleneck,
+the less loaded node wins a tie. Equal loads rotate by least recent
+selection. A route preview reads the same counters without taking a turn.
+When conversation affinity is enabled, a valid `X-Zato-Conversation` UUID
+keeps Chat and Responses on a stable eligible replica instead. A full or
+unavailable node is still excluded. No selection policy enables a retry.
+
 The next example sends synthetic text to the first ready private Chat
 offer. Filter by `model` and `provider` if the task requires a particular
 backend. This call consumes node resources.

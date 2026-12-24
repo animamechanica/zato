@@ -50,6 +50,7 @@ const RETEST_DELAY: Duration = Duration::from_secs(30);
 pub struct Probe {
     pub check: Option<Check>,
     pub last_error: Option<Check>,
+    pub last_selected: Option<Instant>,
     failures: u8,
     cooldown: Option<Instant>,
     contracts: Vec<Failure>,

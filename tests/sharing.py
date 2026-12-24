@@ -169,13 +169,15 @@ def main():
             assert tool("receipt", data, file, res.headers["X-Request-ID"])["outcome"] == "ok"
             call(data, receipt, other, status=404)
             assert call(admin, CONSOLE, op)["requests"][0]["task_id"] == task
-            own, response = request(data, ROUTE, owner, chat("pause", stream=True))
+            own, response = request(data, ROUTE, owner, chat("pause", stream=True),
+                                    {"X-Zato-Deployment": "a-01"})
             assert response.readline().startswith(b"data:")
             call(data, ROUTE, other, chat())
             a.release.set()
             assert b"[DONE]" in response.read()
             own.close()
-            conn, res = request(data, ROUTE, token, chat("cancel", stream=True))
+            conn, res = request(data, ROUTE, token, chat("cancel", stream=True),
+                                {"X-Zato-Deployment": "a-01"})
             assert res.status == 200 and res.readline().startswith(b"data:")
             assert call(data, ROUTE, other, chat(), 429)["error"]["code"] == "tenant_limit"
             call(data, ROUTE, third, chat(), 503)

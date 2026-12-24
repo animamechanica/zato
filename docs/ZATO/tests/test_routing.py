@@ -66,6 +66,22 @@ class SelectionTests(unittest.TestCase):
     def test_default_one_attempt(self):
         self.assertEqual(len(self.choose()), 1)
 
+    def test_load_compares_fractions_after_order_and_pins(self):
+        counts = {'home-ollama-01.chat': 1, 'private-vllm-01.chat': 1}
+        self.deployment('home-ollama-01')['offerings'][0]['limits']['max_inflight'] = 2
+        self.assertEqual(self.choose(inflight=counts)[0].provider, 'private-lab')
+        for control in (dict(order=('home',)), dict(provider_pin='home'),
+                        dict(deployment_pin='home-ollama-01')):
+            self.assertEqual(self.choose(replace(self.chat, **control), inflight=counts)[0].provider, 'home')
+        counts['private-vllm-01.chat'] = 3
+        self.assertEqual(self.choose(inflight=counts)[0].provider, 'home')
+
+    def test_busy_sibling_and_shared_node(self):
+        counts = {'home-ollama-01.responses': 1}
+        self.assertEqual(self.choose(inflight=counts)[0].provider, 'private-lab')
+        self.deployment('private-vllm-01')['capacity_group'] = 'home-shared'
+        self.assertEqual(self.choose(inflight=counts)[0].provider, 'private-lab')
+
     def test_explicit_fallback_plan_same_model(self):
         plan = self.choose(replace(self.chat, allow_fallbacks=True))
         self.assertEqual(len(plan), 2)

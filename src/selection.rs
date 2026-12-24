@@ -71,6 +71,7 @@ pub struct Observations {
     pub node_limits: HashMap<String, usize>,
     pub states: HashMap<String, String>,
     pub inflight: HashMap<String, usize>,
+    pub last_selected: HashMap<String, std::time::Instant>,
 }
 
 pub struct Candidate<'a> {
@@ -228,11 +229,22 @@ pub fn rank<'a>(
         *groups.entry(&d.capacity_group).or_insert(0usize) +=
             d.offerings.iter().map(count).sum::<usize>();
     }
+    let group_usage = |d: &Deployment| {
+        let group = &d.capacity_group;
+        let used = obs.groups.get(group).copied().unwrap_or(groups[group]);
+        let mut limit = r.capacity_groups.get(group).copied().unwrap_or_default();
+        if limit > 1 && obs.reserved.contains(group) && !obs.owner_busy.contains(group) {
+            limit -= 1;
+        }
+        (used, limit)
+    };
     let mut candidates = Vec::new();
     let mut rejected = Vec::new();
     for d in &r.deployments {
         let pid = &d.provider;
         let provider = r.provider(pid).ok_or("invalid_provider_selection")?;
+        let (shared, capacity) = group_usage(d);
+        let group_full = shared >= capacity;
         let node_full = obs
             .node_limits
             .get(&d.id)
@@ -289,27 +301,7 @@ pub fn rank<'a>(
                     .is_some_and(|(n, max)| n > max)
             {
                 "input_size"
-            } else if obs
-                .groups
-                .get(&d.capacity_group)
-                .copied()
-                .unwrap_or(groups[&d.capacity_group])
-                >= {
-                    let n = r
-                        .capacity_groups
-                        .get(&d.capacity_group)
-                        .copied()
-                        .unwrap_or(0);
-                    if n > 1
-                        && obs.reserved.contains(&d.capacity_group)
-                        && !obs.owner_busy.contains(&d.capacity_group)
-                    {
-                        n - 1
-                    } else {
-                        n
-                    }
-                }
-            {
+            } else if group_full {
                 "group_capacity"
             } else if node_full {
                 "node_capacity"
@@ -328,13 +320,41 @@ pub fn rank<'a>(
             });
         }
     }
-    candidates.sort_by_key(|item| {
+    // Eligible limits are bounded by the group (at most 65535 slots).
+    // 32 fractional bits distinguish all such ratios, including exact ties.
+    let load = |used: usize, slots: usize| ((used as u64) << 32) / slots as u64;
+    candidates.sort_by_cached_key(|item| {
         let d = item.deployment;
+        let balance = q.affinity.is_none().then(|| {
+            let (shared, capacity) = group_usage(d);
+            let used = obs
+                .nodes
+                .get(&d.id)
+                .copied()
+                .unwrap_or_else(|| d.offerings.iter().map(count).sum());
+            let slots = obs
+                .node_limits
+                .get(&d.id)
+                .copied()
+                .unwrap_or(capacity)
+                .min(capacity);
+            let node = load(used, slots).max(load(
+                count(item.offer),
+                item.offer.limits.max_inflight.min(slots),
+            ));
+            // A common GPU bottleneck must not mask a less busy sibling.
+            (
+                node.max(load(shared, capacity)),
+                node,
+                obs.last_selected.get(&d.id),
+            )
+        });
         (
             c.order
                 .iter()
                 .position(|v| *v == d.provider)
                 .unwrap_or(c.order.len()),
+            balance,
             &d.provider,
             q.affinity
                 .as_ref()

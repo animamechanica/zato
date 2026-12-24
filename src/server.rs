@@ -293,6 +293,11 @@ impl Server {
             owner_busy: live.counts.owners.keys().cloned().collect(),
             states,
             inflight: live.counts.offers.clone(),
+            last_selected: live
+                .probes
+                .iter()
+                .filter_map(|(id, probe)| probe.last_selected.map(|at| (id.clone(), at)))
+                .collect(),
             nodes: live.counts.nodes.clone(),
             node_limits: self
                 .activation
@@ -524,10 +529,12 @@ impl Server {
         };
         let mut permit = self.claim(&mut live, &target, Some(&identity.tenant_id))?;
         permit.sse = sse;
-        permit.trial = live
-            .probes
-            .get(&target.deployment.id)
-            .is_some_and(Probe::blocked);
+        if let Some(probe) = live.probes.get_mut(&target.deployment.id) {
+            permit.trial = probe.blocked();
+            if !explicit && q.affinity.is_none() && q.deployment_pin.is_none() {
+                probe.last_selected = Some(std::time::Instant::now());
+            }
+        }
         Ok((target, permit))
     }
 

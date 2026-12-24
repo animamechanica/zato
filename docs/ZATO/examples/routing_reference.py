@@ -7,6 +7,7 @@ Python 3.11+. Run tests from vault root: python -m unittest discover -s tests -v
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any, Mapping
 
 
@@ -124,11 +125,12 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
         raise RouteError('invalid_provider_selection')
 
     counts = inflight or {}
-    groups = {}
+    groups, nodes = {}, {}
     for d in registry['deployments']:
         group = d['capacity_group']
-        groups[group] = groups.get(group, 0) + sum(
-            counts.get(o['id'], 0) for o in d['offerings'])
+        nodes[d['id']] = sum(counts.get(o['id'], 0) for o in d['offerings'])
+        groups[group] = groups.get(group, 0) + nodes[d['id']]
+    load = {}
     candidates: list[Candidate] = []
     rejected: list[str] = []
     private_only = policy.private_only or request.private_only
@@ -175,12 +177,19 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
             if reason:
                 rejected.append(f"{offer['id']}:{reason}")
                 continue
+            group = deployment['capacity_group']
+            capacity = registry['capacity_groups'][group]
+            node = max(Fraction(nodes[deployment['id']], capacity),
+                       Fraction(counts.get(offer['id'], 0),
+                                min(capacity, offer['limits']['max_inflight'])))
+            load[offer['id']] = (max(node, Fraction(groups[group], capacity)), node)
             candidates.append(Candidate(pid, deployment['id'], offer['id'], model_id,
                                         offer['upstream_model'], deployment['capacity_group']))
     if not candidates:
         raise RouteError('no_eligible_offering', tuple(rejected))
     preference = {pid: index for index, pid in enumerate(request.order)}
-    candidates.sort(key=lambda c: (preference.get(c.provider, len(preference)),
+    # A cold snapshot has no live selection history or conversation affinity.
+    candidates.sort(key=lambda c: (preference.get(c.provider, len(preference)), load[c.offering],
                                    c.provider, c.deployment, c.offering))
     # A deployment pin can still have more than one approved equivalent offering;
     # choose one and prohibit switching. No retry plan across pinned deployments.

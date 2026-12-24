@@ -185,9 +185,10 @@ def circuit(fault, stream=False):
         def first():
             return call(admin, CONSOLE, owner)["nodes"][0]
         a.fault = fault
+        preference = {"order": ["a"], "allow_fallbacks": True}
         for n in range(3):
             if stream:
-                conn, res = request(url, ROUTE, key, chat(stream=True, provider={"allow_fallbacks": True}))
+                conn, res = request(url, ROUTE, key, chat(stream=True, provider=preference))
                 try:
                     res.read()
                     raise AssertionError("broken stream completed")
@@ -198,7 +199,7 @@ def circuit(fault, stream=False):
                 finally:
                     conn.close()
             else:
-                call(url, ROUTE, key, chat(provider={"allow_fallbacks": True}), 502)
+                call(url, ROUTE, key, chat(provider=preference), 502)
             assert len(a.calls) == n + 1 and not b.calls
             assert first()["state"] == ("unavailable" if n == 2 else "ready")
         assert first()["last_error"]["result"] == (

@@ -275,7 +275,7 @@ def access(data, admin, op, a, b):
 def streaming(data, admin, op, key, restricted, a, b):
     token = key["secret"]
     conn, response = request(data, ROUTE, token, chat(
-        "pause", stream=True, stream_options={"include_usage": True}))
+        "pause", stream=True, stream_options={"include_usage": True}, provider={"order": ["a"]}))
     assert response.status == 200 and response.headers["Content-Type"] == "text/event-stream"
     assert "ёж" in response.readline().decode()
     assert not a.release.is_set()
@@ -294,7 +294,7 @@ def streaming(data, admin, op, key, restricted, a, b):
 
 
 def failure_paths(data, token, a, b):
-    controls = {"allow_fallbacks": True}
+    controls = {"allow_fallbacks": True, "order": ["a"]}
     before = len(b.calls)
     for prompt in ("drop", "redirect", "failed", "invalid"):
         n = len(a.calls)
@@ -323,7 +323,7 @@ def failure_paths(data, token, a, b):
 def deadline(data, token, a, b):
     before = len(a.calls), len(b.calls)
     start = time.monotonic()
-    payload = chat("stall", provider={"allow_fallbacks": True})
+    payload = chat("stall", provider={"allow_fallbacks": True, "order": ["a"]})
     conn, response = request(data, ROUTE, token, payload, timeout=37)
     assert response.status == 504
     assert json.loads(response.read())["error"]["code"] == "upstream_timeout"
@@ -335,12 +335,13 @@ def deadline(data, token, a, b):
 
 def fallback(data, token, a, b):
     # Broken responses and client disconnects no longer count as successes.
-    assert call(data, ROUTE, token, chat())["model"] == "a-internal"
+    primary = chat(provider={"order": ["a"]})
+    assert call(data, ROUTE, token, primary)["model"] == "a-internal"
     a.shutdown()
     a.server_close()
     before = len(b.calls)
-    call(data, ROUTE, token, chat(), 502)
-    payload = chat(provider={"allow_fallbacks": True})
+    call(data, ROUTE, token, primary, 502)
+    payload = chat(provider={"allow_fallbacks": True, "order": ["a"]})
     call(data, ROUTE, token, payload, 502, {"X-Zato-Deployment": "a-01"})
     assert len(b.calls) == before
     call(data, ROUTE, token, payload)
