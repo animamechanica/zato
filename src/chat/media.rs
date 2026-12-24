@@ -138,8 +138,15 @@ struct File<'a> {
 }
 
 fn base64(data: &str) -> Result<(), Fault> {
-    if data.is_empty() || STANDARD.decode(data).is_err() {
+    if data.is_empty() {
         return Err(INVALID);
+    }
+    // Bound the temporary decoded bytes. Only the final quartet may be padded.
+    let mut chunks = data.as_bytes().chunks(16 * 1024).peekable();
+    while let Some(chunk) = chunks.next() {
+        if (chunks.peek().is_some() && chunk.contains(&b'=')) || STANDARD.decode(chunk).is_err() {
+            return Err(INVALID);
+        }
     }
     Ok(())
 }

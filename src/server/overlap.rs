@@ -12,6 +12,8 @@ use std::{
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Counts {
     pub global: usize,
+    #[serde(default)]
+    pub buffers: [usize; 2],
     pub tenants: HashMap<String, usize>,
     pub keys: HashMap<String, usize>,
     pub offers: HashMap<String, usize>,

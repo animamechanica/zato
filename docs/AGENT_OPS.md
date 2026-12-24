@@ -62,6 +62,23 @@ schedules and capacity still apply. No background generation is sent.
 Only a validated result clears that failure. State is local to the
 running process.
 
+## Large payloads
+
+The global limit is 64 concurrent requests. JSON bodies over 1 MiB also
+share a 32 MiB input budget. Send `Content-Length` when known. A chunked
+upload reserves the route maximum before reading. Large buffered responses
+share a separate 64 MiB budget. Two 32 MiB responses can be active, including
+bytes held for slow readers. The budgets are shared during upgrades between
+versions supporting them. They count wire bytes. Process memory also includes
+parsed values, serialization, connections and runtime allocations.
+
+Use `limits.max_output_bytes` on an offer to reduce the buffered JSON cap.
+The gateway ceiling is 1 MiB for ordinary JSON and 32 MiB for images,
+diarization and Chat media output. TTS has a separate streaming cap.
+HTTP 503 with `buffer_capacity` means the gateway rejected the request
+before dispatch. Reduce concurrent large transfers or wait for capacity.
+Small requests remain subject to normal key, group and node limits.
+
 ## Choose a startup mode
 
 - `./zato start state` reads `state/master.key` and `state/control.db`.

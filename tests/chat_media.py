@@ -85,6 +85,7 @@ def run(root, a, b):
                      dict(IMAGE,image_url=dict(url="https://user:pass@media.invalid")),
                      dict(IMAGE,image_url=dict(IMAGE["image_url"],detail="invalid")),
                      dict(AUDIO,input_audio=dict(data="!!!",format="wav")),
+                     dict(AUDIO,input_audio=dict(data="A"*16380+"YQ==YQ==",format="wav")),
                      dict(AUDIO,input_audio=dict(data=BLOB,format="unknown")),
                      dict(VIDEO,video_url=dict(url="data:video/mp4;base64,")),
                      dict(FILE,file=dict(file_id="other-tenant")),

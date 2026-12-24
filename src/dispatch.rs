@@ -3,7 +3,7 @@ use crate::{
     chat::Chat,
     health::Verdict,
     http::{Fault, TIMEOUT, UNAVAILABLE, UPSTREAM, content_type, single},
-    server::{Permit, Shared},
+    server::{Permit, Shared, buffer::Output},
     stream::Kind,
     text::{self, Embeddings, Responses},
 };
@@ -37,6 +37,7 @@ pub enum Reply {
     Switch(Box<crate::websocket::Upgrade>),
     Json {
         body: Value,
+        buffer: Output,
         fingerprint: Option<axum::http::HeaderValue>,
         outcome: &'static str,
     },
@@ -62,6 +63,8 @@ pub async fn send(
         let d = target.deployment;
         let o = target.offer;
         let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
+        // A capacity refusal must happen before the billable POST.
+        let buffer = s.output_buffer(q, o)?;
         let request = s.upstreams[&d.id]
             .routed(&binding.path, s.gateway_id, &q.hops, o)?
             .header("x-request-id", trace.id.to_string())
@@ -204,7 +207,7 @@ pub async fn send(
         }
         let reply = match response_kind(payload, o, &upstream, stream, trace) {
             Ok(Some(kind)) => return Ok(Reply::Stream(upstream, permit, kind)),
-            Ok(None) => decode_json(s, q, payload, o, upstream, trace).await,
+            Ok(None) => decode_json(s, q, payload, o, upstream, trace, buffer).await,
             Err(error) => Err(error),
         };
         let verdict = match &reply {
@@ -273,6 +276,7 @@ async fn decode_json(
     o: &Offer,
     upstream: reqwest::Response,
     trace: &mut Trace,
+    buffer: Output,
 ) -> Result<Reply, Fault> {
     let timings: Vec<_> = upstream
         .headers()
@@ -293,15 +297,7 @@ async fn decode_json(
     } else {
         None
     };
-    let image = matches!(payload, Payload::Image(_));
-    let media_output =
-        matches!(payload, Payload::Chat(_)) && q.features.iter().any(|f| f.starts_with("output_"));
-    let limit = if image || media_output || o.operation == crate::audio::DIARIZE {
-        32 * 1024 * 1024
-    } else {
-        1024 * 1024
-    };
-    let bytes = read_response(upstream, trace, limit).await?;
+    let bytes = read_response(upstream, trace, buffer.limit).await?;
     let mut body = if let Payload::Image(i) = payload {
         i.response(&bytes)?
     } else if decision {
@@ -309,6 +305,7 @@ async fn decode_json(
     } else {
         serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?
     };
+    drop(bytes);
     if let Some(fp) = fingerprint
         && body
             .get("output_fingerprint")
@@ -379,6 +376,7 @@ async fn decode_json(
     }
     Ok(Reply::Json {
         body,
+        buffer,
         fingerprint: fingerprint
             .map(|fp| fp.parse())
             .transpose()

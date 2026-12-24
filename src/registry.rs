@@ -308,8 +308,6 @@ impl Bundle {
             for o in &mut d.offerings {
                 if o.operation == "audio.speak" {
                     o.limits.max_output_bytes.get_or_insert(MAX_SPEECH_BYTES);
-                } else if o.limits.max_output_bytes.is_some() {
-                    return Err("max_output_bytes requires audio.speak".into());
                 }
                 if o.operation != "audio.speak" && o.limits.max_input_chars.is_some() {
                     return Err("max_input_chars requires audio.speak".into());
@@ -457,6 +455,12 @@ impl Bundle {
                     }
                 }
                 let op = self.binding(d, o).ok_or("unsupported app profile")?;
+                if o.operation != "audio.speak"
+                    && o.limits.max_output_bytes.is_some()
+                    && !matches!(op.response.as_str(), "json" | "json-or-sse")
+                {
+                    return Err("max_output_bytes requires audio.speak or buffered JSON".into());
+                }
                 let mut matches = self.routes.iter().filter(|b| b.matches(o)).peekable();
                 if matches.peek().is_none() {
                     return Err("no public route for offering".into());

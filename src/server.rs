@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 use tokio::net::TcpListener;
+pub(crate) mod buffer;
 mod groups;
 mod overlap;
 #[cfg(unix)]
@@ -182,6 +183,7 @@ struct Live {
 
 enum Scope {
     Global,
+    Buffer(buffer::Pool, usize),
     Key(String, String),
     Offer(String, String, String, bool),
 }
@@ -232,6 +234,7 @@ impl Scope {
     fn release(&self, live: &mut Live) {
         match self {
             Scope::Global => live.counts.global -= 1,
+            Scope::Buffer(pool, bytes) => live.counts.buffers[*pool as usize] -= bytes,
             Scope::Key(id, t) => {
                 release(&mut live.counts.keys, id);
                 release(&mut live.counts.tenants, t);

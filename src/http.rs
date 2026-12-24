@@ -223,6 +223,7 @@ impl IntoResponse for Fault {
                 "result_expired"=>"Срок хранения результата истёк. Повтор с тем же ключом не запустит генерацию.",
                 "music_daily_limit"=>"Исчерпаны запуски музыки до 00:00 UTC.",
                 "output_limit"=>"Уменьшите max_tokens или max_output_tokens до предела из /api/v1/catalog.",
+                "buffer_capacity"=>"Занята память для крупных запросов. Повторите позже.",
                 "outside_hours"=>"Вне часов доступа. Проверьте расписание в /api/v1/catalog.",
                 "operation_forbidden"=>"Операция недоступна с этим ключом.",
                 "model_not_found"=>"Выберите модель из /api/v1/catalog.",
@@ -595,6 +596,7 @@ async fn inference(
                 crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
             return Ok((dispatch::Reply::Switch(Box::new(switch)), global, key));
         }
+        let _input = s.input_buffer(route, req.headers())?;
         let req = track_upload(&trace, req);
         if route.response == "native-job" {
             let response =
@@ -648,13 +650,14 @@ async fn inference(
         Ok((
             dispatch::Reply::Json {
                 body,
+                buffer,
                 fingerprint,
                 outcome,
             },
             _global,
             _key,
         )) => {
-            let mut response = Json(body).into_response();
+            let mut response = buffer.response(body);
             if let Some(fp) = fingerprint {
                 response
                     .headers_mut()

@@ -237,8 +237,7 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 268435456,
-                      "default": 268435456,
-                      "description": "Maximum audio.speak response body in bytes."
+                      "description": "Limit for audio.speak or buffered JSON. Can only reduce the route ceiling. Does not limit SSE duration."
                     },
                     "max_input_chars": {
                       "type": "integer",

@@ -377,7 +377,9 @@ Receipts exclude model output.
 | 429, 503 | Check concurrency, schedule, availability and fallbacks.   |
 | 502, 504 | Record request ID and time. Check provider health.         |
 
-Also inspect `error.code`. For `key_limit`, free a slot on the key. For
+Also inspect `error.code`. For `buffer_capacity`, reduce concurrent large
+uploads or media responses. This rejection happens before dispatch.
+For `key_limit`, free a slot on the key. For
 `tenant_limit`, check the client's other keys. For `outside_hours`, check
 `next_open`. For `upgrade_in_progress`, wait for handover and recheck the
 revision. For 508 `routing_loop`, inspect the path between gateways.
