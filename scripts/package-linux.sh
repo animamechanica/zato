@@ -8,11 +8,17 @@ out=target/$name
 mkdir -p "$out/docs/ZATO/examples/api"
 sh scripts/package-agent-docs.sh
 install -m 644 target/llms-full.txt "$out/llms-full.txt"
+install -m 644 LICENSE "$out/LICENSE"
 install -m 755 target/release/zato "$out/zato"
 install -m 644 docs/QUICKSTART.md "$out/QUICKSTART.md"
 (cd "$out" && sha256sum zato > zato.sha256 && sha256sum -c zato.sha256)
 # Use an explicit allowlist even when reusing an existing output directory.
-set -- "$name/zato" "$name/zato.sha256" "$name/QUICKSTART.md" "$name/llms-full.txt"
+set -- "$name/LICENSE" "$name/zato" "$name/zato.sha256" "$name/QUICKSTART.md" "$name/llms-full.txt"
+for license in manrope-OFL.txt nunito-OFL.txt
+do
+    install -m 644 "ui/fonts/$license" "$out/$license"
+    set -- "$@" "$name/$license"
+done
 while IFS= read -r file
 do
     install -m 644 "$file" "$out/$file"
