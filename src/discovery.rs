@@ -29,7 +29,7 @@ use std::{
 use zato::registry::revision_family as family;
 use zato::{
     auth::DiscoveryMode as Mode,
-    registry::{Bundle, CHAT, Deployment, EMBED, Offer, RESPONSES},
+    registry::{Bundle, CHAT, Deployment, EMBED, Offer, RESPONSES, TokenHints},
 };
 
 const CONFLICT: Fault = Fault(412, "revision_conflict");
@@ -45,6 +45,7 @@ struct Scan {
     checked: i64,
     ids: BTreeSet<String>,
     profiles: HashMap<String, Vec<String>>,
+    tokens: HashMap<String, TokenHints>,
     media: HashMap<String, Vec<String>>,
     audio_info: HashMap<String, audio::Info>,
     audio: HashMap<String, &'static str>,
@@ -132,7 +133,7 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
             .any(|o| supported(o) && o.operation == CHAT && &o.upstream_model == *old);
         rows.push(
             json!({"id":old,"status":status,"gated":gated,"next":next,"chat":chat,"vectors":vectors&&!chat,
-                   "media":scan.media.get(next.unwrap_or(old))}),
+                   "token_hints":scan.tokens.get(next.unwrap_or(old)), "media":scan.media.get(next.unwrap_or(old))}),
         );
     }
     let bases: HashSet<_> = scan.ids.iter().filter_map(|id| family(id)).collect();
@@ -166,7 +167,7 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
             "new"
         };
         rows.push(json!({
-            "id":id,"status":status,"profiles":profiles,"audio":scan.audio.get(id),"audio_info":scan.audio_info.get(id),"media":scan.media.get(id),
+            "id":id,"status":status,"profiles":profiles,"audio":scan.audio.get(id),"audio_info":scan.audio_info.get(id),"media":scan.media.get(id),"token_hints":scan.tokens.get(id),
             "linked":existing.map(|(node,model)|json!({"node":node,"model":model})),
             "vectors":vectors && profiles.iter().any(|p|p==EMBED),
             "chat":profiles.iter().any(|p|p==CHAT)&&d.offerings.iter().any(|o|supported(o)&&o.operation==CHAT)
@@ -174,7 +175,73 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
     }
     rows
 }
+// Do not infer the output allowance from the context window or a probe.
+fn advertised_tokens(row: &Value) -> TokenHints {
+    let count = |names: &[&str]| {
+        [
+            row,
+            &row["top_provider"],
+            &row["capabilities"],
+            &row["meta"],
+        ]
+        .into_iter()
+        .find_map(|source| {
+            names.iter().find_map(|&name| {
+                std::num::NonZeroU32::new(u32::try_from(source[name].as_u64()?).ok()?)
+            })
+        })
+    };
+    TokenHints {
+        context: count(&[
+            "context_length",
+            "context_window",
+            "max_context_tokens",
+            "max_context_length",
+            "max_model_len",
+            "n_ctx",
+        ]),
+        output: count(&["max_output_tokens", "max_completion_tokens"]),
+    }
+}
+
 impl Cache {
+    // Catalog and console only. No lookups on the inference path.
+    pub fn provider_tokens(
+        &self,
+        d: &Deployment,
+        o: &Offer,
+    ) -> (TokenHints, Option<std::num::NonZeroU32>) {
+        let scans = self.scans.lock().unwrap();
+        let scan = scans.get(&d.id).filter(|s| s.checked != 0);
+        if let Some(relay) = &o.relay {
+            if let Some(row) = scan
+                .and_then(|s| s.capabilities.get(&o.upstream_model))
+                .and_then(|rows| rows.iter().find(|row| relay::same(o, row)))
+            {
+                return (relay::hints(row), relay::output_limit(row));
+            }
+            return (o.provider_tokens, relay.output_limit);
+        }
+        let hints = scan
+            .and_then(|s| s.tokens.get(&o.upstream_model))
+            .copied()
+            .unwrap_or(o.provider_tokens);
+        (hints, None)
+    }
+
+    pub fn describe_tokens(&self, row: &mut Value, d: &Deployment, o: &Offer) {
+        if matches!(o.operation.as_str(), CHAT | RESPONSES) {
+            let (detected, peer) = self.provider_tokens(d, o);
+            row["token_hints"] = json!(TokenHints {
+                context: o.token_hints.context.or(detected.context),
+                output: o.token_hints.output.or(detected.output),
+            });
+            if let Some(limit) = peer {
+                row["peer_output_limit"] = json!(limit);
+            }
+        }
+    }
+
     pub fn carry(&self, bundle: &Bundle, state: &zato::auth::Activation) -> Self {
         let mut cache = Self::default();
         for d in &bundle.registry.deployments {
@@ -314,6 +381,7 @@ async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault>
         catalog
             .profiles
             .insert(id.to_owned(), connect::profiles(row, upstream.external));
+        catalog.tokens.insert(id.to_owned(), advertised_tokens(row));
         catalog
             .media
             .insert(id.to_owned(), crate::chat::media::advertised(row));
@@ -516,7 +584,7 @@ pub async fn handle(
                 &id,
                 if vectors { None } else { prev.as_deref() },
                 vectors,
-                &inv.media[&id],
+                &inv,
             )
             .await?;
             return Ok(Json(json!({"digest":digest})));
@@ -591,8 +659,7 @@ pub async fn poll(app: Runtime) {
                     continue;
                 }
                 let result = async {
-                    let digest =
-                        prepare(&app, &s, d, &next, Some(&prev), false, &inv.media[&next]).await?;
+                    let digest = prepare(&app, &s, d, &next, Some(&prev), false, &inv).await?;
                     app.clone()
                         .publish(String::new(), s.revision, Change::Sync(digest))
                         .await

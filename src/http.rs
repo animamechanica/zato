@@ -228,7 +228,9 @@ impl IntoResponse for Fault {
                 "key_limit"=>"Заняты все места ключа. Завершите запрос или подождите.",
                 "result_expired"=>"Срок хранения результата истёк. Повтор с тем же ключом не запустит генерацию.",
                 "music_daily_limit"=>"Исчерпаны запуски музыки до 00:00 UTC.",
-                "output_limit"=>"Уменьшите max_tokens или max_output_tokens до предела из /api/v1/catalog.",
+                "context_length_exceeded"=>"The provider rejected the request because it exceeds the model context window.",
+                "invalid_max_tokens"=>"The provider rejected the requested output token count.",
+                "output_limit"=>"Use one positive output token count within the client output_limit in /api/v1/catalog.",
                 "buffer_capacity"=>"Занята память для крупных запросов. Повторите позже.",
                 "provider_rate_limited"=>"Провайдер ограничил частоту запросов. Подождите перед новым запросом.",
                 "provider_unavailable"=>"Провайдер временно недоступен.",
@@ -407,6 +409,7 @@ async fn models(
                               "ready":probe.state()=="ready" && !obs.missing.contains(&o.id) && obs.states.get(&d.id).is_some_and(|v|v=="ready") && next==Some(at),
                               "probe_age":probe.age(),"next_open":next,
                               "until":s.sharing.windows.get(&d.id).and_then(|w|w.until)});
+                            s.discovery.describe_tokens(&mut row, d, o);
                             if p.gateway {
                                 let route=s.bundle.route(o).ok_or(UNAVAILABLE)?;
                                 row["relay"]=json!({"deployment":d.id,"response_model":o.response_model()});
@@ -559,13 +562,41 @@ pub fn requirements(h: &HeaderMap, route: &Binding) -> Result<selection::Request
     })
 }
 
-pub fn capped(value: &mut Option<u32>, cap: Option<u32>) -> Result<(), Fault> {
-    if let Some(max) = cap
-        && *value.get_or_insert(max) > max
-    {
-        return Err(Fault(400, "output_limit"));
+pub fn token_value(value: &serde_json::Value) -> bool {
+    value.is_null() || value.is_i64() || value.is_u64()
+}
+
+/// Only an explicit tenant budget can supply a missing value. Otherwise
+/// leave the requested spelling, value and engine defaults untouched.
+pub fn apply_output_policy(
+    q: &mut selection::Request,
+    cap: Option<u32>,
+) -> Result<Option<u32>, Fault> {
+    let Some(max) = cap else { return Ok(None) };
+    let fields: &[&str] = match q.operation.as_str() {
+        CHAT => &["max_tokens", "max_completion_tokens"],
+        RESPONSES => &["max_output_tokens"],
+        _ => return Ok(None),
+    };
+    let mut provided = false;
+    for &field in fields {
+        if let Some(value) = q.values.get(field) {
+            if provided
+                || value
+                    .as_u64()
+                    .is_none_or(|n| !(1..=u64::from(max)).contains(&n))
+            {
+                return Err(Fault(400, "output_limit"));
+            }
+            provided = true;
+        }
     }
-    Ok(())
+    if provided {
+        return Ok(None);
+    }
+    q.values.insert(fields[0].into(), json!(max));
+    q.parameters.insert(fields[0].into());
+    Ok(Some(max))
 }
 
 async fn inference(
@@ -672,6 +703,7 @@ async fn inference(
             && let Some(limit) = q
                 .values
                 .get("max_tokens")
+                .or_else(|| q.values.get("max_completion_tokens"))
                 .or_else(|| q.values.get("max_output_tokens"))
         {
             trace.output_limit(limit);

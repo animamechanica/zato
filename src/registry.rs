@@ -112,8 +112,21 @@ impl From<RegistryData> for Registry {
             by_route: HashMap::new(),
             data,
         };
-        for (di, d) in registry.data.deployments.iter().enumerate() {
-            for (oi, o) in d.offerings.iter().enumerate() {
+        for (di, d) in registry.data.deployments.iter_mut().enumerate() {
+            for (oi, o) in d.offerings.iter_mut().enumerate() {
+                // Older signed bundles included probe budgets as parameter domains.
+                // Normalize once at load time, without changing the signed document.
+                let fields: &[&str] = match o.operation.as_str() {
+                    CHAT => &["max_tokens", "max_completion_tokens"],
+                    RESPONSES => &["max_output_tokens"],
+                    _ => &[],
+                };
+                for &field in fields {
+                    o.domains.remove(field);
+                    if !o.parameters.iter().any(|p| p == field) {
+                        o.parameters.push(field.into());
+                    }
+                }
                 registry.offers.insert(o.id.clone(), (di, oi));
                 registry
                     .by_model
@@ -183,12 +196,27 @@ pub struct Credential {
 
 #[derive(Deserialize, PartialEq)]
 pub struct Relay {
+    pub output_limit: Option<std::num::NonZeroU32>,
     pub deployment: String,
     pub response_model: String,
 }
 
+/// Advisory only. Neither value participates in admission or routing.
+#[derive(Clone, Copy, Default, Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TokenHints {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<std::num::NonZeroU32>,
+}
+
 #[derive(Deserialize, PartialEq)]
 pub struct Offer {
+    #[serde(default)]
+    pub token_hints: TokenHints,
+    #[serde(default)]
+    pub provider_tokens: TokenHints,
     pub audio_response_model: Option<String>,
     pub relay: Option<Relay>,
     pub id: String,
@@ -396,6 +424,13 @@ impl Bundle {
         // Interpret old bundles without rewriting their signed documents.
         for d in &mut registry.deployments {
             for o in &mut d.offerings {
+                for (key, domain) in &o.domains {
+                    if !o.parameters.contains(key)
+                        || matches!(domain,Domain::Range{min,max} if min>max)
+                    {
+                        return Err("invalid parameter domain".into());
+                    }
+                }
                 if o.operation == "audio.speak" {
                     o.limits.max_output_bytes.get_or_insert(MAX_SPEECH_BYTES);
                 }
@@ -540,16 +575,15 @@ impl Bundle {
             }
             check_origin(d)?;
             for o in &d.offerings {
+                if !matches!(o.operation.as_str(), CHAT | RESPONSES)
+                    && (o.token_hints != TokenHints::default()
+                        || o.provider_tokens != TokenHints::default())
+                {
+                    return Err("token hints require a text generation operation".into());
+                }
                 if o.audio_response_model.is_some() && (o.operation != SPEAKER || o.relay.is_some())
                 {
                     return Err("invalid speaker response identity".into());
-                }
-                for (key, domain) in &o.domains {
-                    if !o.parameters.contains(key)
-                        || matches!(domain,Domain::Range{min,max} if min>max)
-                    {
-                        return Err("invalid parameter domain".into());
-                    }
                 }
                 let m = r.model(&o.model).ok_or("unknown offering model")?;
                 if !m.operations.contains(&o.operation)

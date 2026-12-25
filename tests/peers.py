@@ -9,6 +9,7 @@ import media
 import subprocess
 import tempfile
 from uuid import uuid4
+from unittest.mock import patch
 
 from activation import serve, change, CONFIG
 from core import ADMIN, CONSOLE, KEYS, call, chat, gateway, issue, request, wait_until
@@ -43,8 +44,13 @@ def test(root, leaf, other):
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
     def multimodal(registry, routes, bindings):
         registry["deployments"][0]["offerings"][0]["features"].append("input_image")
+        registry["deployments"][0]["offerings"][0]["token_hints"] = {"context": 8192}
         text(registry, routes, bindings)
-    with gateway(b, {"a": leaf}, extra=multimodal) as (down, admin_b, owner, log):
+    policy_file = root / "sharing.json"
+    policy_file.write_text(json.dumps({"tenants": {"test": {"output": 70000}}}))
+    with ExitStack() as services:
+        with patch.dict(os.environ, ZATO_SHARING_FILE=str(policy_file)):
+            down, admin_b, owner, log = services.enter_context(gateway(b, {"a": leaf}, extra=multimodal))
         def grant(models=MODELS, **kw):
             return issue(admin_b, owner, providers=["a"], models=models,
                          operations=OPS, gateway=True, **kw)
@@ -95,14 +101,20 @@ def test(root, leaf, other):
             visible = call(data, CAT, key)
             assert len(visible["offers"]) == 3
             row = next(r for r in visible["offers"] if r["operation"] == "llm.chat")
-            assert "sse" in row["features"] and row["domains"]["max_tokens"]["max"] == 32
+            assert "sse" in row["features"] and "max_tokens" not in row["domains"]
             assert row["max_input_bytes"] == 4096
+            assert row["token_hints"] == {"context": 8192}
+            assert visible["output_limit"] is None and row["peer_output_limit"] == 70000
             assert "input_image" in row["features"]
             parts = [dict(type="image_url", image_url=dict(url="data:image/png;base64,YQ=="))]
             call(data, ROUTE, key, chat(parts, model="remote/"+MODEL))
             assert leaf.calls[-1][2]["messages"][0]["content"] == parts
-            body = chat(model="remote/"+MODEL)
+            body = chat(model="remote/"+MODEL, max_tokens=65537)
             assert call(data, ROUTE, key, body)["model"] == "a-internal"
+            assert leaf.calls[-1][2]["max_tokens"] == 65537
+            error = call(data, ROUTE, key, dict(body, max_tokens=70001), 400)
+            assert error["error"]["code"] == "output_limit"
+            assert call(admin_b, CONSOLE, owner)["requests"][0]["outcome"] == "output_limit"
             assert not any(name.lower() in ["x-zato-path","x-zato-target","authorization"]
                            for name in leaf.calls[-1][1])
             conn, res = request(data, ROUTE, key, dict(body, stream=True))

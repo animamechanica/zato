@@ -105,8 +105,8 @@ deployments:
   - id: home-ollama-01.chat
     model: demo/chat-small@r1-q4
     operation: llm.chat
-    domains:
-      max_tokens: {min: 1, max: 4096}
+    token_hints: {context: 32768, output: 4096}
+    domains: {}
     profile: openai.chat.v1
     upstream_model: local-chat
     parameters:
@@ -156,8 +156,8 @@ deployments:
   - id: private-vllm-01.chat
     model: demo/chat-small@r1-q4
     operation: llm.chat
-    domains:
-      max_tokens: {min: 1, max: 4096}
+    token_hints: {context: 32768, output: 4096}
+    domains: {}
     profile: openai.chat.v1
     upstream_model: served-chat
     parameters:

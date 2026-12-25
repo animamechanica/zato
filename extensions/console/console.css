@@ -279,6 +279,12 @@ dd {text-align:right;font:13px/1.6 var(--font-mono);overflow-wrap:anywhere}
 #nodeGroup:hover code {text-decoration:underline}
 #nodeGroup svg {width:15px;height:15px;color:var(--muted-foreground)}
 .nodeModels dt,.nodeModels dd>div {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.modelHints {display:grid;min-width:0;gap:3px}
+.tokenAdvice {white-space:pre-line;overflow-wrap:anywhere}
+.tokenNotes,#tokenSettings {display:block;overflow-wrap:anywhere}
+.tokenNotes summary {cursor:pointer;font-weight:750}
+.tokenNotes p,.tokenNotes fieldset {margin-top:10px}
+.tokenNotes legend {font:600 13px/1.5 var(--font-mono)}
 .nodeModels button.ui-button {flex:none;white-space:nowrap;gap:5px;padding-inline:6px;--button-icon:16px}
 .nodeModels dd>div+div {border-top:1px solid var(--border-subtle);padding-top:4px}
 label,legend {display:grid;min-width:0;gap:6px;font:720 15px/1.45 var(--font-sans)}

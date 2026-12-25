@@ -95,7 +95,7 @@ def main():
         def extra(registry, routes, bindings):
             registry["capacity_groups"]["shared"] = 2
             registry["providers"][0].update(public_owner="team", label="http://internal")
-            registry["deployments"][1]["offerings"][0]["domains"]["max_tokens"]["max"] = 24
+            registry["deployments"][1]["offerings"][0]["token_hints"] = {"output": 24}
         with patch.dict(os.environ, ZATO_SHARING_FILE=str(rules)), gateway(
                 root, {"a": a, "b": b}, extra=extra) as (data, admin, op, _):
             key = issue(admin, op)
@@ -113,11 +113,11 @@ def main():
             assert [r["owner"] for r in rows] == ["team", "b"]
             assert all(r["observation"] == "fresh" and r["streaming"] for r in rows)
             assert all("relay" not in r and "deployment" not in r for r in rows)
-            assert rows[0]["domains"] != rows[1]["domains"]
+            assert [r["token_hints"] for r in rows] == [{}, {"output": 24}]
             restricted = issue(admin, op, providers=["b"])
             limited = call(data, "/api/v1/catalog", restricted["secret"])
             assert [r["owner"] for r in limited["offers"]] == ["b"]
-            assert limited["offers"][0]["domains"] == rows[1]["domains"]
+            assert limited["offers"][0]["token_hints"] == rows[1]["token_hints"]
             plan = call(admin, PREVIEW, op, dict(PLAN, key_id=restricted["key_id"]))
             assert plan["selected"] == "b.chat"
             file = root / "guest.key"

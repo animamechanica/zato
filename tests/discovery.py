@@ -108,6 +108,7 @@ def test(root, a):
         assert all(r["status"] != "changed" for r in do("scan")["rows"])
         rev = do("mode", mode="auto")["revision"]
         a.catalog = models("demo", NEW, "other")
+        a.catalog["data"][1]["context_length"] = 8192
     with serve(root, db, env) as (admin, data):
         for _ in range(90):
             if call(admin, CONFIG, op)["digest"] != digest:
@@ -119,6 +120,7 @@ def test(root, a):
         wait_until(lambda: call(admin, ADMIN + "/deployments", op)[0]["state"] == "ready")
         call(data, ROUTE, key, chat())
         assert a.calls[-1][2]["model"] == NEW
+        assert call(data, "/api/v1/catalog", key)["offers"][0]["token_hints"] == {"context": 8192}
         assert do("view")["summary"]["mode"] == "auto"
         assert call(admin, ADMIN + "/console/packages", op)["previous"] == digest
         rev = change(admin, op, rev, CONFIG + "/activate", dict(digest=digest))["revision"]

@@ -43,12 +43,15 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(self.choose(replace(self.chat, model='demo/chat-small@r1-q4')),
                          self.choose())
 
-    def test_range_requires_declared_typed_value(self):
-        chat = replace(self.chat, parameters=self.chat.parameters | {'max_tokens'})
-        for value in (1, 4096):
-            self.assertTrue(self.choose(replace(chat, values={'max_tokens': value})))
-        for value in (0, 4097, True, None, '8'):
-            self.err('no_eligible_offering', replace(chat, values={'max_tokens': value}))
+    def test_legacy_token_domains_are_advisory(self):
+        for node in self.r['deployments']:
+            for offer in node['offerings']:
+                if offer['operation'] == 'llm.chat':
+                    offer['domains'] = {'max_tokens': {'min': 1, 'max': 4096}}
+        for field in ('max_tokens', 'max_completion_tokens'):
+            chat = replace(self.chat, parameters=self.chat.parameters | {field})
+            for value in (0, 1, 4096, 4097, 10000000):
+                self.assertEqual(self.choose(replace(chat, values={field: value})), self.choose())
         self.err('undeclared_parameter_value', replace(self.chat, values={'unknown': 1}))
 
     def test_enum_filters_before_provider_preference(self):

@@ -174,7 +174,16 @@ pub(super) fn check_sync(db: &Connection, next: &Bundle, state: &Activation) -> 
             if edit.replace(change).is_some_and(|prior| prior != change) {
                 return Err(Error::Conflict);
             }
-            registry["deployments"][i]["offerings"][j]["upstream_model"] = json!(o.upstream_model);
+            let changed = &mut registry["deployments"][i]["offerings"][j];
+            changed["upstream_model"] = json!(o.upstream_model);
+            // Only refresh typed provider metadata on this exact revision change.
+            // Operator hints and all routing policy must still compare equal.
+            if next.document["registry.yaml"]["deployments"][i]["offerings"][j]
+                .get("provider_tokens")
+                .is_some()
+            {
+                changed["provider_tokens"] = json!(o.provider_tokens);
+            }
         }
     }
     let (_, model, id) = edit.ok_or(Error::Conflict)?;

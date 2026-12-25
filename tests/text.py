@@ -33,6 +33,7 @@ def text(registry, routes, bindings):
         ["float", "base64"])
     registry["models"][-1].update(output_fingerprint=FINGERPRINT)
     for node in registry["deployments"]:
+        node["offerings"][-2]["domains"] = {"max_output_tokens": {"min": 1, "max": 512}}
         node["offerings"][-1].update(output_fingerprint=FINGERPRINT,
             domains=dict(dimensions=dict(min=2, max=2), encoding_format=["float", "base64"]))
 
@@ -114,7 +115,7 @@ def exercise(root, app):
             assert error["error"]["code"] == "stateless_only"
         for changes in (dict(store=None), dict(input=[]), dict(input=[{"type": "item_reference"}]),
                         dict(input=[dict(role="user", content=[{"type": "input_file"}])]),
-                        dict(tools=[]), dict(max_output_tokens=0)):
+                        dict(tools=[]), dict(max_output_tokens=1.5)):
             call(data, RESPONSES, token, dict(REPLY, **changes), 400)
         for changes in (dict(input=[]), dict(input=[1]), dict(input=[""]*2),
                         dict(input=["a"]*33), dict(dimensions=1), dict(encoding_format="f16"),
@@ -146,6 +147,11 @@ def exercise(root, app):
         assert app.calls[-1][2] == dict(model="respond-internal", input=MARKER, store=False)
         call(data, RESPONSES, token, dict(REPLY, input=[dict(role="user", content=MARKER)],
              instructions="ok", store=False, max_output_tokens=32))
+        for value in (None, 0, -1, 513, 2**33):
+            call(data, RESPONSES, token, dict(REPLY, max_output_tokens=value))
+            assert app.calls[-1][2]["max_output_tokens"] == value
+            if value in (None, 0, -1):
+                assert last()["output_limit_exceeded"] is None
         limited = call(data, RESPONSES, token, dict(REPLY, input="limit"))
         assert limited["status"] == "incomplete" and last()["outcome"] == "incomplete"
         c, r = request(data, RESPONSES, token, dict(REPLY, input="limit", stream=True))

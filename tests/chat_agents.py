@@ -81,7 +81,8 @@ def run(root, app):
         offer = call(data, "/api/v1/catalog", token)["offers"][0]
         assert offer["max_input_bytes"] == 8388608
         assert set(args).issubset(offer["parameters"])
-        assert offer["domains"]["max_tokens"]["max"] == 32768
+        assert offer["token_hints"] == {"output": 32768}
+        assert "max_tokens" not in offer["domains"]
         first = chat(**args, max_tokens=32768, provider=dict(only=["a"]))
         first["messages"][0]["content"] = [dict(type="text", text="lookup")]
         assistant = call(data, ROUTE, token, first)["choices"][0]["message"]
@@ -103,17 +104,30 @@ def run(root, app):
         call(data, ROUTE, token, modern)
         assert app.calls[-1]["max_completion_tokens"] == 32768
         assert "max_tokens" not in app.calls[-1]
+        sampling = dict(temperature=2.5, top_p=1.1, frequency_penalty=-3.0, presence_penalty=3.0,
+                        stop=["a", "b", "c", "d", "e"])
+        call(data, ROUTE, token, chat(**sampling))
+        assert all(app.calls[-1][k] == v for k, v in sampling.items())
+        for options in ({}, {"max_tokens": None}, {"max_tokens": -1}, {"max_completion_tokens": 0},
+                        {"max_tokens": 2**33}, {"max_completion_tokens": 32769},
+                        {"max_completion_tokens": 1, "max_tokens": 2}):
+            body = chat()
+            del body["max_tokens"]
+            call(data, ROUTE, token, dict(body, **options))
+            assert {k: v for k, v in app.calls[-1].items() if k.startswith("max_")} == options
         small = call(admin, ADMIN + "/keys", op, dict(
             tenant_id="small", expires_at=None, policy=dict(POLICY, providers=["a"])))
         n = len(app.calls)
         for bad in (chat(unknown=True), chat(tools="invalid"), chat(tool_choice="sometimes"),
-                    chat(reasoning_effort={}), chat(max_tokens=32769),
-                    chat(max_completion_tokens=1), dict(modern, max_completion_tokens=32769),
+                    chat(reasoning_effort={}), chat(max_tokens=False),
+                    dict(modern, max_completion_tokens="17"),
                     chat(messages=[dict(role="user", content=None)]),
                     chat(messages=[dict(role="tool", content="ok")]),
                     chat(messages=[dict(RESULT, role="system")]),
                     chat(messages=[dict(ASSISTANT, tool_calls=[])])):
             call(data, ROUTE, token, bad, 400)
+        for payload in (chat(max_tokens=None), chat(max_tokens=-1), chat(max_tokens=0), chat(max_completion_tokens=15)):
+            assert call(data, ROUTE, small["secret"], payload, 400)["error"]["code"] == "output_limit"
         for param in ("max_tokens", "max_completion_tokens"):
             body = chat()
             del body["max_tokens"]

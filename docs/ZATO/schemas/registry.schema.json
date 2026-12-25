@@ -1,5 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "tokenHints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "context": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "output": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+      }
+    }
+  },
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -193,6 +203,7 @@
                   "required": ["deployment", "response_model"],
                   "properties": {
                     "deployment": {"type":"string","pattern":"^[a-z][a-z0-9._-]{0,79}$"},
+                    "output_limit": {"type":"integer","minimum":1,"maximum":4294967295},
                     "response_model": {"type":"string","minLength":1,"maxLength":256}
                   }
                 },
@@ -265,6 +276,8 @@
                 "approved": {
                   "type": "boolean"
                 },
+                "token_hints": { "$ref": "#/$defs/tokenHints" },
+                "provider_tokens": { "$ref": "#/$defs/tokenHints" },
                 "domains": {
                   "type": "object",
                   "additionalProperties": {

@@ -88,14 +88,16 @@ def handler(data, admin, op):
                         or args["profile"] != PLAN["profile"] or args["features"] != []
                         or not isinstance(args["parameters"], dict)):
                     raise ValueError
-                limit = args["parameters"]["max_tokens"]
-                if (type(limit) is not int or not 1 <= limit <= 1000000
-                        or args["parameters"] != {"messages": None, "max_tokens": limit}):
+                limit = args["parameters"].get("max_tokens")
+                if args["parameters"] != {"messages": None} and (
+                        type(limit) is not int or args["parameters"] != {"messages": None, "max_tokens": limit}):
                     raise ValueError
             except (ValueError, KeyError):
                 return self.send(b"", status=400)
             key = keys[args["key_id"]]
             body = chat("Local test", model=args["model"], max_tokens=limit)
+            if limit is None:
+                del body["max_tokens"]
             try:
                 if self.path == PREVIEW:
                     query = dict(args, key_id=key["key_id"], input_bytes=len(json.dumps(body)))

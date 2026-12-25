@@ -240,14 +240,13 @@ def access(data, admin, op, a, b):
     issue(admin, op, 400, providers=["hidden"])
     plan = dict(PLAN, key_id=key["key_id"])
     assert call(admin, PREVIEW, op, plan)["selected"] == "a.chat"
-    bad = dict(plan, parameters={"max_tokens": 33})
-    preview = call(admin, PREVIEW, op, bad)
-    assert preview["selected"] is None
-    assert [r["reason"] for r in preview["rejected"]] == ["parameter_value"] * 2
+    for field in ("max_tokens", "max_completion_tokens"):
+        preview = call(admin, PREVIEW, op, dict(plan, parameters={field: 10000001}))
+        assert preview["selected"] == "a.chat"
     assert not a.calls and not b.calls
     assert {m["id"] for m in call(data, MODELS, token)["data"]} == {MODEL, ALIAS}
     call(data, ROUTE, token, chat(model="invisible"), 404)
-    for payload in [chat(max_tokens=33), chat(max_tokens=None), chat(unknown=True),
+    for payload in [chat(max_tokens=1.5), chat(max_tokens="33"), chat(unknown=True),
                     chat(stream_options={"include_usage": True}),
                     chat(provider={"require_parameters": False})]:
         call(data, ROUTE, token, payload, 400)
@@ -366,8 +365,10 @@ def sdk(data, token, b):
             b.release.set()
             tail = list(events)
             assert tail[-1].usage.total_tokens == 14
+        client.chat.completions.create(**chat(max_tokens=10000001))
+        assert b.calls[-1][2]["max_tokens"] == 10000001
         try:
-            client.chat.completions.create(**chat(max_tokens=99))
+            client.chat.completions.create(**chat(messages=[]))
         except openai.BadRequestError as e:
             assert e.code == "invalid_request" and e.request_id
         else:

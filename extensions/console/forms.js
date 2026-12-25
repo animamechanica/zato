@@ -193,8 +193,10 @@ function detailActions(section,item) {
   else $('detail').append(button);
 }
 function stepper(id,label,value,max,min=1) {
+  const attrs=max==null?'placeholder="'+msg("Авто")+'" aria-describedby="'+(id==='tokens'?'chatHints':'previewHints')+'"':
+    'min="'+min+'" max="'+max+'" required';
   return '<div class="formGroup numeric"><label for="'+id+'">'+label+'</label>'+
-    '<div class="number"><input type="number" id="'+id+'" min="'+min+'" max="'+max+'" required value="'+value+'">'+
+    '<div class="number"><input type="number" id="'+id+'" '+attrs+' value="'+value+'">'+
     "<button type=\"button\" data-step=\"-1\" aria-label=\""+msg("Уменьшить")+"\">"+icon('minus')+'</button>'+
     "<button type=\"button\" data-step=\"1\" aria-label=\""+msg("Увеличить")+"\">"+icon('plus')+'</button></div></div>';
 }
@@ -244,6 +246,7 @@ function form(title,glyph,body,submit,handler,{danger=false,note=''}={}) {
     error.textContent=field.type==='checkbox'?msg('Подтвердите выбор.'):
       field.validity.patternMismatch?msg('Латинские буквы, цифры, дефис, точка и подчёркивание.'):
       field.validity.typeMismatch?msg('Проверьте адрес.'):
+      field.type==='number'&&!field.max?msg("Укажите целое число."):
       field.type==='number'?msg('Введите целое число от {min} до {max}.')
         .replace('{min}',field.min).replace('{max}',field.max):msg('Заполните поле.');
     clearFieldError();
@@ -705,7 +708,14 @@ async function editNode(item) {
   if(!loading.isConnected||$('panel').hidden)return;
   if(info.revision!==revision||!snapshot.nodes.includes(item))
     return complete(msg("Конфигурация изменилась. Откройте настройки заново."));
-  const chat=info.offerings.some(o=>['llm.chat','llm.responses'].includes(o.operation));
+  const chat=info.offerings.some(generatesText);
+  const textOffers=info.offerings.filter(o=>o.approved&&generatesText(o));
+  const fields=[['context',msg("Контекст")],['output',msg("Макс. ответ")]];
+  const tokenFields=textOffers.map((o,i)=>
+    '<fieldset><legend>'+esc(o.model)+' · '+textOperations[o.operation][0]+'</legend><div class="fields">'+
+    fields.map(([field,label])=>'<label>'+label+'<input type="number" min="1" max="4294967295" id="'+field+i+
+      '" placeholder="'+(o.provider_tokens[field]??'—')+'" value="'+(o.token_hints[field]??'')+'"></label>').join('')+
+    '</div></fieldset>').join('');
   const models=[...new Set(info.offerings.map(o=>o.upstream_model))];
   const wasOff=item.draining??(item.state==='draining');
   const peers=snapshot.nodes.filter(n=>n.id!==item.id&&n.capacity_group===item.capacity_group);
@@ -740,6 +750,9 @@ async function editNode(item) {
     reservationField(item)+
     routes.map((o,i)=>stepper('routeLimit'+i,esc(o.label),o.limit,65535)).join('')+
     '</div></details><p id="capacityHint" class="help" role="status" hidden></p>'+
+    (tokenFields?'<details class="inset tokenNotes" id="tokenSettings"><summary>'+msg("Токены по моделям")+
+      '</summary><p class="help">'+msg("Значения только для справки. Оставьте поле пустым, чтобы использовать данные провайдера.")+
+      '</p>'+tokenFields+'</details>':'')+
     '<label class="switchRow"><input type="checkbox" role="switch" id="nodeEnabled"'+(wasOff?'':' checked')+'>'+
     "<span>"+msg("Принимать новые запросы")+"<small>"+msg("Текущие потоки завершатся в обычном режиме.")+"</small></span></label>"+
     '<p class="warn" id="drainWarning" hidden></p>'+
@@ -760,6 +773,14 @@ async function editNode(item) {
         return n===o.limit?[]:[[o.id,n]];
       });
       if(changed.length)values.offer_limits=Object.fromEntries(changed);
+      const edits=textOffers.flatMap((o,i)=>{
+        const hints=Object.fromEntries(fields.flatMap(([field])=>{
+          const input=$(field+i);
+          return input.value?[[field,input.valueAsNumber]]:[];
+        }));
+        return fields.some(([field])=>hints[field]!==o.token_hints[field])?[[o.id,hints]]:[];
+      });
+      if(edits.length)values.token_hints=Object.fromEntries(edits);
       if(!setReservation(values,group))return;
       await api(url,values,revision);
       await complete(draining&&!wasOff?msg("Узел выведен из работы"):msg("Настройки узла сохранены"));
@@ -1023,8 +1044,9 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       options(modes.map(op=>[op,textOperations[op][0]]),startMode)+'</select></label>'+
     "<label>"+msg("Модель")+"<select id=\"chatModel\"></select><small id=\"modelHint\" hidden></small></label>"+
     "<div class=\"fields\"><label>"+msg("Узел")+"<select id=\"deployment\"></select></label>"+
-    stepper('tokens',msg("Лимит токенов"),limit||96,1000000)+
+    stepper('tokens',msg("Лимит токенов"),limit??'')+
     "<label id=\"dimensionRow\" hidden>"+msg("Размерность")+"<input id=\"dimension\" readonly></label></div>"+
+    '<p class="help tokenAdvice" id="chatHints" aria-live="polite"></p>'+
     '<label id="chatExternal" class="switchRow" hidden><input type="checkbox" role="switch" id="sendOutside">'+
       "<span>"+msg("Внешняя обработка")+"<small id=\"chatDestination\"></small></span></label>"+
     "<label>"+msg("Сообщение")+"<textarea id=\"prompt\" rows=\"3\" placeholder=\""+msg("Введите сообщение для модели…")+"\" required></textarea></label>"+
@@ -1043,7 +1065,8 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
       if(!$('sendOutside').checked)headers['X-Zato-Policy']='private-only';
       if($('deployment').value)headers['X-Zato-Deployment']=$('deployment').value;
       const op=$('apiMode').value, input=$('prompt').value, model=$('chatModel').value;
-      const max=$('tokens').valueAsNumber;
+      const max=op!=='text.embed'&&$('tokens').value?$('tokens').valueAsNumber:undefined;
+      if(max!==undefined&&!Number.isSafeInteger(max))return feedback(msg("Укажите целое число."),$('tokens'));
       const body=op==='llm.chat'?{model,max_tokens:max,messages:[{role:'user',content:input}]}:
         op==='llm.responses'?{model,input,max_output_tokens:max,store:false}:{model,input};
       let maxBytes;
@@ -1081,7 +1104,11 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
             502:msg("Узел вернул ошибку."),503:msg("Нет свободных подходящих узлов."),504:msg("Узел не ответил вовремя."),
             508:msg("Обнаружен цикл или превышен лимит в четыре шлюза.")};
           $('response').hidden=true;
-          feedback('HTTP '+res.status+' · '+(errors[res.status]||msg("Ошибка запроса.")));
+          const reason=(await res.json().catch(()=>null))?.error?.code;
+          const note=reason==='context_length_exceeded'?msg("Запрос не помещается в контекст модели."):
+            reason==='invalid_max_tokens'?msg("Провайдер отклонил запрошенное число токенов."):
+            reason==='output_limit'?msg("Превышен лимит клиента."):errors[res.status];
+          feedback('HTTP '+res.status+' · '+(note||msg("Ошибка запроса.")));
           return;
         }
         const data=await res.json();
@@ -1182,11 +1209,13 @@ function openChat(key='',model='',limit,expectedKey='',allowed=Object.keys(textO
     $('sendOutside').required=external.length>0&&available.every(o=>o.external);
     $('sendOutside').checked=false;
     $('chatDestination').textContent=msg("Запрос, вложения и IP клиента могут получить")+" "+external.join(', ')+'.';
-    const ranges=available.map(o=>o.tokens).filter(Boolean);
-    const input=$('tokens');
-    input.min=ranges.length?Math.min(...ranges.map(r=>r[0])):1;
-    input.max=ranges.length?Math.max(...ranges.map(r=>r[1])):1000000;
-    input.value=Math.max(Number(input.min),Math.min(Number(input.max),input.valueAsNumber||96));
+    const hints=$('chatHints');
+    $('dataKey').oninput=()=>{
+      const id=expectedKey||secretFrom($('dataKey').value).split('.')[0];
+      hints.textContent=embed?'':tokenAdvice(available,snapshot.keys.find(k=>k.id===id),selected);
+      hints.hidden=!hints.textContent;
+    };
+    $('dataKey').oninput();
   }
   function chooseMode(id){
     const choices=[...routesFor($('apiMode').value).keys()].map(name=>[name,name]);
@@ -1236,11 +1265,10 @@ function connectionCard(item,inline=false){
   }
   function build(){
     const policy=item.policy;
-    const rows=snapshot.models.filter(m=>policy.models.includes(m.id)).flatMap(m=>
-      m.offers.filter(o=>policy.operations.includes(o.operation)&&policy.providers.includes(o.provider)&&
-        (!policy.private_only||(!o.external&&o.processing_chain_private))).map(o=>
+    const rows=snapshot.models.flatMap(m=>
+      m.offers.filter(o=>allowedBy(policy,m,o)).map(o=>
         [m.aliases[0]||m.id,o.operation,o.provider,o.external||!o.processing_chain_private?msg("внешняя обработка"):msg("частная обработка"),
-          o.tokens?msg("токены")+" "+o.tokens.join('–'):''].filter(Boolean).join(' · ')));
+          generatesText(o)?nodeLabel(o.node)+' · '+tokenSummary(o):''].filter(Boolean).join(' · ')));
     const limits=item.limits||{};
     const text=[...(policy.gateway?[msg('Для другого ZATO')]:[]),...new Set(rows),
       ...(limits.parallel?[msg("Одновременно у клиента —")+" "+limits.parallel]:[]),
@@ -1307,7 +1335,9 @@ function nodeModels(node,models,list) {
   if(!models.length)entries.textContent='—';
   for(const model of models){
     const row=document.createElement('div');
-    row.innerHTML=code(model.id);
+    const tips=model.offers.filter(o=>o.node===node.id&&generatesText(o))
+      .map(o=>'<small class="help">'+textOperations[o.operation][0]+' · '+esc(tokenSummary(o))+'</small>').join('');
+    row.innerHTML=tips?'<div class="modelHints">'+code(model.id)+tips+'</div>':code(model.id);
     entries.append(row);
     const offer=model.offers.find(o=>o.node===node.id&&isChat(o));
     if(snapshot.stand||!offer)continue;
@@ -1401,6 +1431,7 @@ function inventory(node,initial='view'){
             '<button type="button" class="ui-button secondary" data-link="'+i+'">'+
               (r.status==='linked'?msg("Подключить здесь"):msg("Подключить"))+'</button>':'';
           let hint=r.linked?'<small>'+msg("Уже подключена на узле")+' '+code(r.linked.node)+' · '+code(r.linked.model)+'</small>':'';
+          if(r.token_hints?.context||r.token_hints?.output)hint+='<small>'+esc(tokenSummary(r))+'</small>';
           if(r.peer)hint=peerDetails(r);
           if(manual&&!r.peer){
             const reason=r.audio?msg("Для анализа речи нужен частный узел."):
@@ -1710,7 +1741,10 @@ function chooseModel(card,models,revision,back,single=false){
     $('charsRow').hidden=$('probeChars').disabled=op.value!=='audio.speak';
     $('voiceRow').hidden=$('probeVoice').disabled=op.value!=='audio.speak';
     $('streamRow').hidden=op.value!=='llm.chat';
-    $('linkHint').textContent=({'llm.chat':msg("Тестовый запрос «Reply with pong.» с лимитом 512 токенов. Публикация на следующем шаге."),
+    const selected=list.find(r=>r.id===model.value);
+    const hint=selected?.token_hints;
+    $('linkHint').textContent=({'llm.chat':(hint?.context||hint?.output?tokenSummary(selected)+'. ':'')+
+      msg("Тестовый запрос «Reply with pong.» с лимитом 512 токенов. Публикация на следующем шаге."),
       'text.embed':msg("Проверим размерность, одиночный текст и пакет. Для новой модели нужен отдельный индекс."),
       'audio.speak':msg("Укажите ID голоса на сервере. Проверим синтез слова Hello в WAV."),
       'audio.diarize':msg("Проверим разметку говорящих на двух секундах тишины."),
@@ -1804,10 +1838,9 @@ function peerDetails(row){
   const aliases=(row.aliases||[]).map(esc).join(', ');
   return (aliases?'<small>'+aliases+'</small>':'')+
     (row.capabilities||[]).map(o=>{
-      const tokens=o.domains?.max_tokens||o.domains?.max_output_tokens;
       const title=textOperations[o.operation]?.[0]||appTypes[o.operation]?.label||o.operation;
       const lines=[title,...(o.features||[]).map(f=>f==='sse'?'SSE':f),
-        tokens?.max?msg('токены')+' '+tokens.min+'–'+tokens.max:'',
+        generatesText(o)?tokenSummary(o):'',
         o.domains?.dimensions?msg('Размерность')+' '+o.domains.dimensions.min:'',
         !o.private?msg('Внешняя обработка'):'',
         !o.supported?msg('Только в каталоге'):!o.ready?msg('Сейчас недоступна'):'',

@@ -58,9 +58,15 @@ class Candidate:
     capacity_group: str
 
 
+TOKEN_FIELDS = {
+    'llm.chat': {'max_tokens', 'max_completion_tokens'},
+    'llm.responses': {'max_output_tokens'},
+}
+
+
 def supports_values(offer: Mapping[str, Any], request: Request) -> bool:
     for name, domain in offer.get('domains', {}).items():
-        if name not in request.parameters:
+        if name in TOKEN_FIELDS.get(request.operation, ()) or name not in request.parameters:
             continue
         value = request.values.get(name)
         if isinstance(domain, list):
@@ -160,7 +166,7 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
                 reason = 'not_ready'
             elif offer['profile'] != request.profile:
                 reason = 'profile'
-            elif not request.parameters <= set(offer['parameters']):
+            elif not request.parameters <= set(offer['parameters']) | TOKEN_FIELDS.get(request.operation, set()):
                 reason = 'parameters'
             elif not supports_values(offer, request):
                 reason = 'parameter_value'

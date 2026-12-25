@@ -250,7 +250,6 @@
   "Предпросмотр не отправляет запрос модели.": "La vista previa no envía una solicitud al modelo.",
   "Отправить тест": "Enviar prueba",
   "Открыть чат": "Abrir chat",
-  "Укажите целое число от 1 до 1 000 000.": "Introduce un entero entre 1 y 1,000,000.",
   "Проверяем доступ…": "Comprobando acceso…",
   "Другой провайдер": "Proveedor diferente",
   "Закрыт ключом": "Bloqueado por clave",
@@ -673,7 +672,6 @@
   "Без истории. Шлюз передаёт store=false.": "Sin historial. La puerta de enlace envía store=false.",
   "Введите текст для векторизации…": "Introduce texto para incrustar…",
   "Как подключиться": "Guía de conexión",
-  "токены": "tokens",
   "Одновременно у клиента —": "Solicitudes concurrentes por cliente —",
   "Предел ответа Chat и Responses —": "Límite de salida de Chat y Responses —",
   "Параллельных запросов ключа —": "Solicitudes concurrentes por clave —",
@@ -1086,5 +1084,14 @@
   "Ошибки Realtime": "Errores de Realtime",
   "Разрывы Realtime": "Desconexiones de Realtime",
   "Фоновые задания вытеснены": "Tareas en segundo plano interrumpidas",
-  "Сейчас в Realtime": "Conexiones activas"
+  "Сейчас в Realtime": "Conexiones activas",
+  "Лимит клиента": "Límite del cliente",
+  "Макс. ответ": "Salida máx.",
+  "Лимит другого ZATO": "Límite del otro ZATO",
+  "Токены по моделям": "Tokens por modelo",
+  "Значения только для справки. Оставьте поле пустым, чтобы использовать данные провайдера.": "Solo como referencia. Deja el campo en blanco para usar el valor del proveedor.",
+  "Укажите целое число.": "Introduce un número entero.",
+  "Превышен лимит клиента.": "Se superó el límite del cliente.",
+  "Запрос не помещается в контекст модели.": "La solicitud supera la ventana de contexto del modelo.",
+  "Провайдер отклонил запрошенное число токенов.": "El proveedor rechazó la cantidad de tokens solicitada."
 }

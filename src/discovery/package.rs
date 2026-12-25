@@ -42,15 +42,10 @@ pub(super) async fn extend_chat(
         entry["limits"]["max_input_bytes"] = json!(size);
     }
     if let Some(max) = max_tokens {
-        let min = match o.domains.get("max_tokens") {
-            None => 1,
-            Some(zato::registry::Domain::Range { min, .. }) => *min,
-            _ => return Err(INVALID),
-        };
-        if max == 0 || i64::from(max) < min {
+        if max == 0 {
             return Err(INVALID);
         }
-        entry["domains"]["max_tokens"] = json!({"min":min,"max":max});
+        entry["token_hints"]["output"] = json!(max);
     }
     probe(s, d, o, &o.upstream_model).await?;
     finish(app, s, doc, HashSet::from([o.id.clone()]), None).await
@@ -183,7 +178,7 @@ pub(super) async fn prepare(
     id: &str,
     prev: Option<&str>,
     vectors: bool,
-    media: &[String],
+    inventory: &Scan,
 ) -> Result<String, Fault> {
     let registry = &s.bundle.registry;
     let mut doc = s.bundle.document.clone();
@@ -279,7 +274,9 @@ pub(super) async fn prepare(
         offer["model"] = json!(model);
         offer["upstream_model"] = json!(id);
         if !vectors {
-            crate::chat::media::configure(&mut offer, media)?;
+            offer.as_object_mut().ok_or(INVALID)?.remove("token_hints");
+            offer["provider_tokens"] = json!(inventory.tokens[id]);
+            crate::chat::media::configure(&mut offer, &inventory.media[id])?;
         }
         if let Some(n) = width {
             offer["parameters"] = json!(["input", "dimensions", "encoding_format"]);
@@ -293,8 +290,9 @@ pub(super) async fn prepare(
     } else {
         for o in offers.iter_mut().filter(|o| o["model"] == model) {
             o["upstream_model"] = json!(id);
+            o["provider_tokens"] = json!(inventory.tokens[id]);
             if o["operation"] == CHAT {
-                crate::chat::media::configure(o, media)?;
+                crate::chat::media::configure(o, &inventory.media[id])?;
             }
         }
     }

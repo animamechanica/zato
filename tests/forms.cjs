@@ -346,6 +346,13 @@ async function run(page) {
   await page.selectOption('#chatModel','a/chat/default');
   assert.equal(await page.locator('#deployment option').count(),2);
   await page.selectOption('#deployment','a-01');
+  assert.equal(await page.inputValue('#tokens'),'');
+  assert.match((await page.innerText('#chatHints')).replace(/\s/g,''),/262144.*8192/);
+  await page.fill('#tokens','10000001');
+  await page.selectOption('#deployment','');
+  assert.equal(await page.inputValue('#tokens'),'10000001');
+  assert(await page.locator('#tokens').evaluate(i=>i.checkValidity()));
+  await shot('chat-token-hints');
   await page.fill('#tokens','1');
   const picture={name:'illustration.png',mimeType:'image/png',buffer:Buffer.from('PNG')};
   await page.setInputFiles('#chatFiles',{...picture,buffer:Buffer.alloc(4096)});
@@ -415,6 +422,8 @@ async function run(page) {
   assert.equal(await page.locator('#run').count(),0);
   await page.selectOption('#model','a/demo/chat@r1');
   await shown('#plan .ok');
+  await page.fill('#limit','10000001');
+  await shown('#plan .ok');
   await shot('preview');
   await page.selectOption('#simulation','node:a-01');
   await page.locator('#plan').getByText(/нет маршрута/).waitFor();
@@ -423,6 +432,7 @@ async function run(page) {
   await shown('#toChat:enabled');
   await click('toChat');
   assert.equal(await page.inputValue('#chatModel'),'a/demo/chat@r1');
+  assert.equal(await page.inputValue('#tokens'),'10000001');
   await page.setInputFiles('#dataFile',await file.path());
   await page.waitForFunction(()=>document.getElementById('dataKey').value.startsWith('zk_'));
   await storage(true);
@@ -502,6 +512,9 @@ async function run(page) {
   await page.getByText('Скопировать без ключа',{exact:true}).waitFor();
   await page.keyboard.press('Escape');
   await page.locator('tbody .more').first().click();
+  await page.click('#detail .tokenNotes summary');
+  assert.match((await page.innerText('#detail .tokenNotes')).replace(/\s/g,''),/262144.*8192/);
+  await shot('key-tokens-390');
   await click('editKey');
   assert.equal(await page.inputValue('#parallel'),'2');
   assert.equal(await page.inputValue('#expiry'),'keep');
@@ -565,6 +578,14 @@ async function run(page) {
   await click('manage');
   await page.fill('#nodeName','Демо · Чат');
   await page.fill('#nodeTimeout','12');
+  await page.click('#tokenSettings summary');
+  assert.equal(await page.getAttribute('#context0','placeholder'),'262144');
+  await page.fill('#output0','12345');
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#tokenSettings').evaluate(e=>e.scrollIntoView({block:'center'}));
+  await shot('tokens-390');
+  await page.setViewportSize({width:1366,height:800});
+  await page.click('#tokenSettings summary');
   assert(await page.isEnabled('#nodeLimit'));
   await page.fill('#nodeLimit','10');
   assert.equal(await page.inputValue('#groupLimit'),'10');
@@ -590,6 +611,10 @@ async function run(page) {
   await shown('#nodeName');
   assert.equal(await page.inputValue('#nodeName'),'Демо · Чат');
   assert.equal(await page.inputValue('#nodeTimeout'),'12');
+  assert.equal(await page.inputValue('#output0'),'12345');
+  await page.click('#tokenSettings summary');
+  await page.fill('#output0','');
+  await page.click('#tokenSettings summary');
   assert.equal(await page.inputValue('#nodeLimit'),'10');
   assert.equal(await page.inputValue('#routeLimit0'),'10');
   assert(!await page.isChecked('#nodeEnabled'));
@@ -720,6 +745,9 @@ async function run(page) {
   await click('submit');
   await shown('#view .empty');
   await nav('models');
+  await page.locator('tr[data-section=models]').first().locator('.more').click();
+  assert.match((await page.innerText('#detail')).replace(/\s/g,''),/262144.*8192/);
+  await dismissPanel();
   await page.locator('tr[data-section=models]').last().locator('.more').click();
   assert.match(await page.innerText('#detail'),/sha256:a{64}/);
   await shot('space-390');

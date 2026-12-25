@@ -75,8 +75,8 @@ fn reject_invalid_bundles_before_publication() {
         ),
         (
             "registry.yaml",
-            "max_tokens: {min: 1",
-            "max_tokens: {min: 10000",
+            "domains: {}",
+            "domains: {temperature: {min: 10, max: 1}}",
             "parameter domain",
         ),
         (

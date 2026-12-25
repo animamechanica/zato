@@ -21,12 +21,14 @@ class Failing(Engine):
         self.send_response(status)
         for value in delays:
             self.send_header("Retry-After", value)
+        self.send_header("Content-Type", "application/json")
         self.send_header("X-Should-Retry", "true")
         self.send_header("X-Zato-Provider-Error", "provider_configuration_error")
         for name in ("Location", "Set-Cookie", "X-Request-ID", "WWW-Authenticate"):
             self.send_header(name, "sensitive-marker")
         self.end_headers()
-        self.wfile.write(b'{"error":{"code":"invalid_key","message":"sensitive-marker"}}')
+        self.wfile.write(json.dumps({"error": dict(getattr(self.server, "detail", {"code": "invalid_key"}),
+                                                   message="sensitive-marker")}).encode())
 
 
 CASES = (
@@ -46,9 +48,11 @@ CASES = (
 )
 
 
-def check(raw, status, code, peer, path=ROUTE, delays=("17",)):
+def check(raw, status, code, peer, path=ROUTE, delays=("17",), detail=None):
     with backend(handler=Failing) as app, chain(app, path, peer) as (data, admin, op, key, model):
         app.failure = raw, delays
+        if detail:
+            app.detail = detail
         before = len(app.calls)
         body = (chat(model=model, stream=True) if path == ROUTE
                 else dict(model=model, input="hello", stream=True))
@@ -113,6 +117,9 @@ if __name__ == "__main__":
     for relay in (False, True):
         for case in CASES:
             check(*case, relay)
+        check(400, 400, "context_length_exceeded", relay, detail={"code": "context_length_exceeded"})
+        check(400, 400, "context_length_exceeded", relay, detail={"type": "exceed_context_size_error"})
+        check(422, 422, "invalid_max_tokens", relay, RESPONSES, detail={"param": "max_output_tokens"})
         check(429, 429, "provider_rate_limited", relay, RESPONSES)
         check(503, 503, "provider_unavailable", relay, delays=("5", "6"))
         print("PASS sanitized HTTP errors, Retry-After, health, Chat/Responses SSE,",

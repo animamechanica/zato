@@ -227,7 +227,11 @@ paths:
                   items:
                     enum: [input_image, input_audio, input_video, input_file,
                       output_audio, output_image, output_video, remote_media]
-                max_tokens: {type: integer, minimum: 1, maximum: 4294967295}
+                max_tokens:
+                  type: integer
+                  minimum: 1
+                  maximum: 4294967295
+                  description: Optional advisory output hint for the Chat offer.
                 max_input_bytes: {type: integer, minimum: 1, maximum: 8388608}
                 mode: {enum: [manual, notify, auto]}
                 id: {type: string}
@@ -1547,6 +1551,13 @@ components:
       minimum: 1
       maximum: 30
       description: Seconds to wait for upstream Chat and Responses headers.
+    TokenHints:
+      type: object
+      additionalProperties: false
+      description: Optional token counts for display only.
+      properties:
+        context: {type: integer, minimum: 1, maximum: 4294967295}
+        output: {type: integer, minimum: 1, maximum: 4294967295}
     DeploymentDetails:
       type: object
       additionalProperties: false
@@ -1572,6 +1583,10 @@ components:
             type: object
             additionalProperties: false
             properties:
+              id: {type: string}
+              approved: {type: boolean}
+              token_hints: {$ref: '#/components/schemas/TokenHints'}
+              provider_tokens: {$ref: '#/components/schemas/TokenHints'}
               model:
                 type: string
                 minLength: 1
@@ -1584,7 +1599,7 @@ components:
               profile:
                 type: string
                 minLength: 1
-            required: [model, upstream_model, operation, profile]
+            required: [id, approved, model, upstream_model, operation, profile]
       required: [id, app, base_url, auth_mode, revision, offerings]
     Window:
       type: object
@@ -1605,6 +1620,10 @@ components:
           minimum: 1
           maximum: 65535
           description: Shared concurrency for this capacity group. Omit to preserve.
+        token_hints:
+          type: object
+          description: Each approved text offer ID replaces its manual hints. An empty object for an ID restores provider values.
+          additionalProperties: {$ref: '#/components/schemas/TokenHints'}
         offer_limits:
           type: object
           additionalProperties: {type: integer, minimum: 1, maximum: 65535}

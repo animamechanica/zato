@@ -1,6 +1,6 @@
 //! Direct Chat Completions. Routing sees parameter names and scalar constraints,
 //! never the tool schemas, arguments, user identifiers or conversation bodies.
-use crate::http::{Fault, INVALID, capped, present};
+use crate::http::{Fault, INVALID, present};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -152,20 +152,15 @@ fn function(v: &Value) -> bool {
 }
 
 fn valid(name: &str, value: &Value, stream: bool) -> bool {
-    let range = |min, max| value.as_f64().is_some_and(|n| (min..=max).contains(&n));
     match name {
-        "max_tokens" | "max_completion_tokens" => value
-            .as_u64()
-            .is_some_and(|n| (1..=u32::MAX as u64).contains(&n)),
-        "temperature" => range(0., 2.),
-        "top_p" => range(0., 1.),
-        "frequency_penalty" | "presence_penalty" => range(-2., 2.),
-        "seed" => value.is_i64(),
+        "max_tokens" | "max_completion_tokens" => crate::http::token_value(value),
+        "temperature" | "top_p" | "frequency_penalty" | "presence_penalty" => value.is_number(),
+        "seed" => value.is_i64() || value.is_u64(),
         "stop" => {
             value.is_string()
                 || value
                     .as_array()
-                    .is_some_and(|a| (1..=4).contains(&a.len()) && a.iter().all(Value::is_string))
+                    .is_some_and(|a| a.iter().all(Value::is_string))
         }
         "user" | "reasoning_effort" => value.as_str().is_some_and(|s| !s.is_empty()),
         "parallel_tool_calls" => value.is_boolean(),
@@ -237,38 +232,10 @@ impl Chat {
                 q.values.insert(name.clone(), value.clone());
             }
         }
-        apply_limit(q, cap)?;
-        if !self.options.contains_key("max_completion_tokens")
-            && let Some(n) = q.values.get("max_tokens")
-        {
-            self.options.insert("max_tokens".into(), n.clone());
+        if let Some(limit) = crate::http::apply_output_policy(q, cap)? {
+            self.options.insert("max_tokens".into(), json!(limit));
         }
         q.parameters.extend(q.values.keys().cloned());
         Ok((system, other))
     }
-}
-
-// Both spellings consume one budget. Require the modern spelling to be
-// advertised too, but enforce the original domain in both previews and calls.
-pub fn apply_limit(q: &mut Request, cap: Option<u32>) -> Result<(), Fault> {
-    let old = q.values.get("max_tokens");
-    let new = q.values.get("max_completion_tokens");
-    if old.is_some() && new.is_some() {
-        return Err(INVALID);
-    }
-    let mut limit = old
-        .or(new)
-        .map(|v| {
-            v.as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| *n > 0)
-                .ok_or(INVALID)
-        })
-        .transpose()?;
-    capped(&mut limit, cap)?;
-    if let Some(n) = limit {
-        q.values.insert("max_tokens".into(), json!(n));
-        q.parameters.insert("max_tokens".into());
-    }
-    Ok(())
 }

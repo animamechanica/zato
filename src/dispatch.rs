@@ -215,7 +215,15 @@ pub async fn send(
         if upstream.status() != 200 {
             let mut error =
                 crate::http::provider::Rejection::from_response(&upstream, o.relay.is_some());
-            if matches!(error.status, 429 | 503)
+            if matches!(error.status, 400 | 413 | 422)
+                && matches!(payload, Payload::Chat(_) | Payload::Responses(_))
+            {
+                if let Some(fault) =
+                    crate::http::provider::token_error(upstream, o.relay.is_some()).await
+                {
+                    error.fault = fault;
+                }
+            } else if matches!(error.status, 429 | 503)
                 && matches!(payload, Payload::Multipart(_) | Payload::Analysis(_))
                 && !s.upstreams[&d.id].external
                 && let Some(fault) = crate::audio::scheduler_error(upstream).await

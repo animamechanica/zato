@@ -166,10 +166,8 @@ def invoke(offer, path, fields):
 
 
 offer = route("llm.chat")
-bounds = offer["domains"].get("max_tokens", {})
-limit = min(512, catalog.get("output_limit") or 512, bounds.get("max", 512))
-if limit < bounds.get("min", 1):
-    raise RuntimeError("Model minimum exceeds the client limit")
+# Small client-selected budget for this smoke test.
+limit = min(64, catalog.get("output_limit") or 64, offer.get("peer_output_limit") or 64)
 message = {"role": "user", "content": "Reply with pong."}
 answer, rid = invoke(offer, "/v1/chat/completions",
                      {"messages": [message], "max_tokens": limit})
@@ -178,8 +176,7 @@ print(rid, answer["choices"][0]["finish_reason"])
 
 Read the generated text from `choices[0].message.content`. A finish reason
 of `length` means the output hit the limit. Check the remaining budget
-before generating again. If the model lacks `max_tokens`, choose a
-compatible profile. Keep key restrictions and `private-only` in place
+before generating again. Keep key restrictions and `private-only` in place
 when troubleshooting a rejection.
 
 ## Chat Completions attachments
@@ -282,11 +279,28 @@ test, use synthetic inputs and a function without side effects.
 4. Send the history including tool results to the same route. Enforce
    step and resource budgets in the client.
 
-Send at most one of `max_tokens` and `max_completion_tokens`. Both limit
-output. For the latter, check that `parameters` includes both names.
-Respect the shared `domains.max_tokens` and client `output_limit`. On new
-direct Chat routes, the probe's output length does not cap later responses.
-The model's context limit covers prompt and generation. `max_input_bytes`
+### Output budgets and context
+
+For Chat choose the spelling the engine supports, `max_tokens` or
+`max_completion_tokens`. For Responses use `max_output_tokens`. ZATO
+forwards integers and explicit nulls unchanged. Omit the field for the
+engine default. The engine also checks sampling ranges and the number
+of stop strings for Chat. Route capabilities still apply.
+ZATO skips legacy token domains in routing and preview, including on
+previously published routes. The size of a probe never caps generation.
+
+* `offers[].token_hints.context` estimates the total context window in
+  tokens. Allow room for the prompt, tools, history and generation.
+* `offers[].token_hints.output` is the advertised or operator-supplied
+  maximum generated tokens. Both hints are optional. A missing value is
+  unknown. ZATO neither tokenizes the prompt nor clips requests to hints.
+* A non-null catalog `output_limit` is an explicit tenant policy.
+  Supply one positive value up to this limit. Omission supplies the
+  configured budget and excess returns HTTP 400 `output_limit`.
+  A relay can also report `peer_output_limit`, enforced by the peer.
+  Check each offer separately when choosing a provider.
+
+`max_input_bytes`
 covers the entire JSON body, including schemas and history. Chat accepts
 at most 8 MiB. The provider receives `user`, so keep secrets and personal
 data out of that field.
@@ -416,7 +430,9 @@ provider errors with local messages. Inspect the machine-readable code.
 | 503 | 503 | `preempted` | Private audio work yielded to interactive traffic. Reschedule without consuming a failure attempt. |
 | 503 | 503 | `provider_unavailable` | Check availability before new work. |
 | 408, 504 | 504 | `upstream_timeout` | Check whether the provider completed the request. |
-| 400, 413, 422 | 502 | `upstream_contract_error` | Check model parameters and provider size limits. |
+| 400, 413, 422 | unchanged | `context_length_exceeded` | Shorten the prompt or reduce requested output. |
+| 400, 413, 422 | unchanged | `invalid_max_tokens` | Check the selected engine’s output parameter and value. |
+| Other 400, 413, 422 | 502 | `upstream_contract_error` | Check model parameters and provider size limits. |
 | 401, 403 | 502 | `provider_configuration_error` | Ask the operator to check the node credential and permissions. |
 | Other unexpected responses | 502 | `upstream_error` | Report the request ID to the operator. |
 
@@ -659,7 +675,8 @@ To expand a published direct Chat route, get the offer ID from
 }
 ```
 
-Both example limits are optional. Omit a limit to keep its current value.
+Both fields are optional. `max_input_bytes` controls admission. For
+compatibility, `max_tokens` here sets the advisory output hint only.
 On a new connection, ZATO reads `input_modalities` and `output_modalities`
 from `architecture` or the `/v1/models` entry itself. The provider declares
 these capabilities. On an existing route, `action=scan` reports them in
@@ -751,6 +768,19 @@ To lower it to one, clear any editable reservation first or in the
 same request. A fixed reservation requires at least two slots.
 Use `offer_limits` to change individual approved routes on this node.
 Omitted route limits and key policies stay unchanged.
+
+To edit token hints, read `GET deployments/{id}/settings`. Each approved
+Chat or Responses entry has an `id`, a `provider_tokens` object from
+discovery and a `token_hints` object of manual overrides. The console
+and client catalog show the combined hints, with manual values taking
+precedence per field. In the settings POST include, for example,
+`"token_hints": {"local.chat": {"context": 131072, "output": 8192}}`.
+Each entry replaces that offer’s overrides. Use `{"local.chat": {}}`
+as the map to return to provider values. Omitted offers stay unchanged.
+The change creates a validated package like a route capacity edit.
+A provider scan reads positive integer fields such as `context_length`,
+`max_model_len`, `max_output_tokens` and `max_completion_tokens`.
+It makes no inference calls to measure these values.
 
 For example, given an enabled node with no display name, a 30-second
 timeout and an approved offer named `local.chat`, send this body to

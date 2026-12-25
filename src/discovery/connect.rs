@@ -354,7 +354,7 @@ pub async fn connect(
         let models = catalog
             .ids
             .iter()
-            .map(|id| json!({"id":id,"profiles":catalog.profiles[id],"media":catalog.media[id],"audio_info":catalog.audio_info.get(id)}))
+            .map(|id| json!({"id":id,"profiles":catalog.profiles[id],"media":catalog.media[id],"token_hints":catalog.tokens[id],"audio_info":catalog.audio_info.get(id)}))
             .collect::<Vec<_>>();
         return Ok(Json(json!({"models":models})));
     };
@@ -420,6 +420,7 @@ pub async fn connect(
     match operation {
         CHAT => {
             test_chat(up, endpoint, &id, q.stream).await?;
+            offer["provider_tokens"] = json!(catalog.tokens[&id]);
             offer["parameters"] = json!(crate::chat::parameters(q.stream));
             offer["limits"]["max_input_bytes"] = json!(crate::chat::MAX_BYTES);
             if q.stream {

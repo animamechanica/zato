@@ -78,19 +78,21 @@ pub(super) async fn inventory(up: &Upstream, expected: &str) -> Result<Scan, Fau
             row["max_output_bytes"] = json!(zato::registry::MAX_SPEECH_BYTES);
         }
         row["max_inflight"] = json!(row["max_inflight"].as_u64().ok_or(UPSTREAM)?.min(limit));
-        if matches!(op, CHAT | RESPONSES)
-            && let Some(max) = body["output_limit"].as_u64()
-        {
-            let param = if op == CHAT {
-                "max_tokens"
-            } else {
-                "max_output_tokens"
-            };
-            let domain = &mut row["domains"][param];
-            if domain.is_null() {
-                *domain = json!({"min":1,"max":max})
-            } else {
-                domain["max"] = json!(domain["max"].as_u64().ok_or(UPSTREAM)?.min(max));
+        if matches!(op, CHAT | RESPONSES) {
+            row["relay"]
+                .as_object_mut()
+                .ok_or(UPSTREAM)?
+                .remove("output_limit");
+            if let Some(max) = [
+                body["output_limit"].as_u64(),
+                row["peer_output_limit"].as_u64(),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            {
+                row["relay"]["output_limit"] = json!(max);
+                row["peer_output_limit"] = json!(max);
             }
         }
         let rows = scan.capabilities.entry(model.into()).or_default();
@@ -115,7 +117,15 @@ pub(super) async fn inventory(up: &Upstream, expected: &str) -> Result<Scan, Fau
     Ok(scan)
 }
 
-fn same(o: &Offer, row: &Value) -> bool {
+pub(super) fn hints(row: &Value) -> TokenHints {
+    serde_json::from_value(row["token_hints"].clone()).unwrap_or_default()
+}
+
+pub(super) fn output_limit(row: &Value) -> Option<std::num::NonZeroU32> {
+    serde_json::from_value(row["relay"]["output_limit"].clone()).ok()
+}
+
+pub(super) fn same(o: &Offer, row: &Value) -> bool {
     row["supported"] == true
         && row["max_input_chars"] == json!(o.limits.max_input_chars)
         && row["max_output_bytes"] == json!(o.limits.max_output_bytes)
@@ -292,9 +302,12 @@ impl Import<'_> {
                 if !row["max_audio_seconds"].is_null() {
                     limits["max_audio_seconds"] = row["max_audio_seconds"].clone();
                 }
-                let offer = json!({"id":id,"model":public,"upstream_model":model,"operation":op,"profile":profile,
+                let mut offer = json!({"id":id,"model":public,"upstream_model":model,"operation":op,"profile":profile,
                     "parameters":row["parameters"],"features":row["features"],"domains":row["domains"],
                     "limits":limits,"output_fingerprint":row["output_fingerprint"],"relay":row["relay"],"approved":true});
+                if matches!(op, CHAT | RESPONSES) {
+                    offer["provider_tokens"] = json!(hints(row));
+                }
                 let o: Offer = serde_json::from_value(offer.clone()).map_err(|_| UPSTREAM)?;
                 if matches!(op, CHAT | RESPONSES | EMBED) {
                     probe(self.up, s.gateway_id, &o, path).await?;
@@ -341,6 +354,11 @@ async fn probe(up: &Upstream, here: uuid::Uuid, o: &Offer, path: &str) -> Result
         }
         _ => 32,
     };
+    let tokens = o
+        .relay
+        .as_ref()
+        .and_then(|r| r.output_limit)
+        .map_or(tokens, |n| tokens.min(i64::from(n.get())));
     let mut verified = false;
     for extra in [false, true] {
         let mut body = json!({"model":id});

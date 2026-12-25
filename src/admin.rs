@@ -88,27 +88,20 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
             let mut offers = Vec::new();
             let mut providers = BTreeSet::new();
             for (d,o) in r.offerings(&m.id,None).filter(|(d,o)|d.enabled && o.approved) {
-                    let limit = if o.operation == zato::registry::RESPONSES {
-                        "max_output_tokens"
-                    } else {
-                        "max_tokens"
-                    };
-                    let tokens = match o.domains.get(limit) {
-                        Some(zato::registry::Domain::Range { min, max }) => Some([min, max]),
-                        _ => None,
-                    };
                     let provider = r.provider(&d.provider);
                     let external = provider.is_some_and(|p| p.data_policy == "external");
                     providers.insert(&d.provider);
-                    offers.push(json!({
-                        "id":o.id, "node":d.id, "provider":d.provider, "tokens":tokens,
+                    let mut row = json!({
+                        "id":o.id, "node":d.id, "provider":d.provider,
                         "external":external, "operation":o.operation, "profile":o.profile,
                         "processing_chain_private":provider.is_some_and(|p|p.processing_chain_private),
                         "dimensions":o.dimensions(), "parameters":o.parameters,
                         "domains":o.domains, "max_input_bytes":o.limits.max_input_bytes,
                         "max_output_bytes":o.limits.max_output_bytes,"max_audio_seconds":o.limits.max_audio_seconds,"max_input_chars":o.limits.max_input_chars,
                         "features":o.features, "limit":o.limits.max_inflight
-                    }));
+                    });
+                    s.discovery.describe_tokens(&mut row, d, o);
+                    offers.push(row);
             }
             let aliases: Vec<_> = r
                 .aliases
@@ -402,6 +395,7 @@ async fn drain(
         settings: None,
         group_limit: None,
         offer_limits: BTreeMap::new(),
+        token_hints: BTreeMap::new(),
         reserve_for: None,
     };
     let s = app.publish(bearer(&h)?, rev, change).await?;
@@ -423,10 +417,18 @@ async fn node_details(
         .offerings
         .iter()
         .map(|o| {
-            json!({
-                "model":o.model, "upstream_model":o.upstream_model,
-                "operation":o.operation, "profile":o.profile
-            })
+            let mut row = json!({
+                "id":o.id, "model":o.model, "upstream_model":o.upstream_model,
+                "operation":o.operation, "profile":o.profile, "approved":o.approved
+            });
+            if matches!(
+                o.operation.as_str(),
+                zato::registry::CHAT | zato::registry::RESPONSES
+            ) {
+                row["token_hints"] = json!(o.token_hints);
+                row["provider_tokens"] = json!(s.discovery.provider_tokens(d, o).0);
+            }
+            row
         })
         .collect();
     Ok(Json(json!({
@@ -442,6 +444,8 @@ struct EditNode {
     group_limit: Option<usize>,
     #[serde(default)]
     offer_limits: BTreeMap<String, usize>,
+    #[serde(default)]
+    token_hints: BTreeMap<String, zato::registry::TokenHints>,
     #[serde(default)]
     name: String,
     draining: bool,
@@ -473,6 +477,7 @@ async fn edit_node(
             reserve_for,
             group_limit,
             offer_limits,
+            token_hints,
             name,
             draining,
             max_inflight,
@@ -488,6 +493,7 @@ async fn edit_node(
         reserve_for,
         group_limit,
         offer_limits,
+        token_hints,
         settings: Some(NodeSettings {
             name,
             max_inflight,
@@ -745,19 +751,7 @@ fn apply_limit(
         .tenants
         .get(&identity.tenant_id)
         .and_then(|t| t.output);
-    if q.operation == zato::registry::CHAT {
-        return crate::chat::apply_limit(q, cap);
-    }
-    if q.operation == zato::registry::RESPONSES
-        && let Some(max) = cap
-    {
-        let field = "max_output_tokens";
-        let v = q.values.entry(field.into()).or_insert(json!(max));
-        if v.as_u64().is_none_or(|n| n > max as u64) {
-            return Err(Fault(400, "output_limit"));
-        }
-        q.parameters.insert(field.into());
-    }
+    crate::http::apply_output_policy(q, cap)?;
     Ok(())
 }
 

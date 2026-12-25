@@ -66,6 +66,8 @@ def test(root, app, peer):
         service.scans = 0
         service.wrong = False
         service.catalog = models("a-internal","tiny","vec","choice")
+        service.catalog["data"][1].update(context_length=262144, max_output_tokens=-1,
+                                          top_provider=dict(max_completion_tokens=17))
         service.catalog["data"][1]["architecture"] = dict(
             input_modalities=["text", "image", "video", "bogus", "remote_media"],
             output_modalities=["audio", "text"])
@@ -101,6 +103,7 @@ def test(root, app, peer):
         post(dict(card,window=dict(days=[],start=0,end=10)),400)
         assert post(card)["models"][1]["profiles"]==["decision.evaluate"]
         tiny = next(m for m in post(card)["models"] if m["id"] == "tiny")
+        assert tiny["token_hints"] == dict(context=262144, output=17)
         assert tiny["media"] == ["input_image", "input_video", "output_audio"]
         before=peer.scans
         for name in ("chat/default","demo/chat@r1","a/chat/default"):
@@ -118,12 +121,16 @@ def test(root, app, peer):
         key=issue(admin,op,providers=["peer"],models=["tiny"])["secret"]
         assert call(data,ROUTE,key,chat(model="tiny"))["model"]=="tiny"
         row = call(data, "/api/v1/catalog", key)["offers"][0]
+        assert row["token_hints"] == tiny["token_hints"]
         assert "max_tokens" not in row["domains"] and row["max_input_bytes"] == 8388608
         assert {"tools", "reasoning_effort", "user", "stream_options"} <= set(row["parameters"])
         assert set(row["features"]) == {"sse", *tiny["media"]}
         assert {"audio", "modalities"} <= set(row["parameters"])
         call(data, ROUTE, key, chat(model="tiny", max_tokens=32768, reasoning_effort="low"))
         assert peer.calls[-1][2]["max_tokens"] == 32768
+        peer.catalog["data"][1].update(context_length=8192, top_provider={}, max_tokens=999)
+        post(dict(node="peer", action="scan"), path=ADMIN + "/discovery")
+        assert call(data, "/api/v1/catalog", key)["offers"][0]["token_hints"] == {"context": 8192}
         change_key=ADMIN+"/deployments/peer/key"
         second=secrets.token_hex(24)
         post(dict(key="zs_forbidden"),400,change_key)

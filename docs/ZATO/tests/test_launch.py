@@ -31,7 +31,7 @@ class LaunchTests(unittest.TestCase):
         self.reject('observed_state')
 
     def test_range_order(self):
-        self.offer['domains']['max_tokens']['min'] = 4097
+        self.offer['domains']['temperature'] = {'min': 10, 'max': 1}
         self.reject('empty parameter domain')
 
     def test_unknown_parameter(self):
@@ -166,7 +166,8 @@ class LaunchTests(unittest.TestCase):
         update = payload['example']
         jsonschema.validate(update, schema)
         jsonschema.validate({k: v for k, v in update.items() if k != 'name'}, schema)
-        for invalid in [dict(base_url='https://other.example'), dict(auth_mode='none'),
+        jsonschema.validate(update | {'token_hints': {'a.chat': {'output': 512}, 'a.respond': {}}}, schema)
+        for invalid in [dict(token_hints={'a.chat': {'context': 0}}), dict(base_url='https://other.example'), dict(auth_mode='none'),
                         dict(name='я'*81), dict(name='node\n'), dict(reason=' '),
                         dict(max_inflight=0), dict(timeout_secs=31), dict(draining=1)]:
             with self.subTest(invalid=invalid), self.assertRaises(jsonschema.ValidationError):
@@ -175,7 +176,7 @@ class LaunchTests(unittest.TestCase):
         details = path['get']['responses']['200']['content']['application/json']
         schema = details['schema'] | {'components': api['components']}
         node = {k: self.first[k] for k in ('id', 'app', 'base_url')}
-        fields = ('model', 'upstream_model', 'operation', 'profile')
+        fields = ('id', 'approved', 'model', 'upstream_model', 'operation', 'profile')
         node.update(auth_mode=self.first['auth']['mode'], revision=3,
                     offerings=[{k: self.offer[k] for k in fields}])
         jsonschema.validate(node, schema)

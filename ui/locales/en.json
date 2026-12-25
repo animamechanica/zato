@@ -250,7 +250,6 @@
   "Предпросмотр не отправляет запрос модели.": "Preview does not send a request to the model.",
   "Отправить тест": "Send test",
   "Открыть чат": "Open chat",
-  "Укажите целое число от 1 до 1 000 000.": "Enter an integer from 1 to 1,000,000.",
   "Проверяем доступ…": "Checking access…",
   "Другой провайдер": "Different provider",
   "Закрыт ключом": "Blocked by key",
@@ -673,7 +672,6 @@
   "Без истории. Шлюз передаёт store=false.": "No history. Gateway sends store=false.",
   "Введите текст для векторизации…": "Enter text to embed…",
   "Как подключиться": "Connection guide",
-  "токены": "tokens",
   "Одновременно у клиента —": "Concurrent requests per client —",
   "Предел ответа Chat и Responses —": "Chat and Responses output limit —",
   "Параллельных запросов ключа —": "Concurrent requests per key —",
@@ -1086,5 +1084,14 @@
   "Ошибки Realtime": "Realtime errors",
   "Разрывы Realtime": "Realtime disconnects",
   "Фоновые задания вытеснены": "Background jobs preempted",
-  "Сейчас в Realtime": "Live connections"
+  "Сейчас в Realtime": "Live connections",
+  "Лимит клиента": "Client limit",
+  "Макс. ответ": "Max output",
+  "Лимит другого ZATO": "Peer ZATO limit",
+  "Токены по моделям": "Tokens by model",
+  "Значения только для справки. Оставьте поле пустым, чтобы использовать данные провайдера.": "For reference only. Leave a field blank to use the provider’s value.",
+  "Укажите целое число.": "Enter a whole number.",
+  "Превышен лимит клиента.": "Client limit exceeded.",
+  "Запрос не помещается в контекст модели.": "The request exceeds the model’s context window.",
+  "Провайдер отклонил запрошенное число токенов.": "The provider rejected the requested token count."
 }

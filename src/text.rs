@@ -59,7 +59,7 @@ pub struct Responses {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    max_output_tokens: Option<u32>,
+    max_output_tokens: Option<Value>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -125,7 +125,6 @@ pub async fn parse(
         Payload::Embeddings(e)
     } else {
         let (mut r, n) = read_json::<Responses>(req, MAX_JSON).await?;
-        crate::http::capped(&mut r.max_output_tokens, cap)?;
         if r.store || r.previous_response_id.is_some() {
             return Err(Fault(400, "stateless_only"));
         }
@@ -135,7 +134,11 @@ pub async fn parse(
                 !messages.is_empty() && messages.iter().all(Message::valid_role)
             }
         };
-        if !valid || r.max_output_tokens == Some(0) {
+        if !valid
+            || r.max_output_tokens
+                .as_ref()
+                .is_some_and(|value| !crate::http::token_value(value))
+        {
             return Err(INVALID);
         }
         q.input_bytes = n as i64;
@@ -146,8 +149,11 @@ pub async fn parse(
         if r.instructions.is_some() {
             q.parameters.insert("instructions".into());
         }
-        if let Some(max) = r.max_output_tokens {
-            q.values.insert("max_output_tokens".into(), json!(max));
+        if let Some(max) = &r.max_output_tokens {
+            q.values.insert("max_output_tokens".into(), max.clone());
+        }
+        if let Some(limit) = crate::http::apply_output_policy(q, cap)? {
+            r.max_output_tokens = Some(limit.into());
         }
         if let Some(stream) = r.stream {
             q.values.insert("stream".into(), json!(stream));

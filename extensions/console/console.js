@@ -25,6 +25,23 @@ const textOperations = {
 };
 const isText = offer => Object.hasOwn(textOperations,offer.operation);
 const isChat = offer => offer.operation==='llm.chat';
+const generatesText = o => isChat(o)||o.operation==='llm.responses';
+function tokenSummary(o){
+  const {context,output}=o.token_hints||{};
+  return [msg("Контекст")+' '+number(context),msg("Макс. ответ")+' '+number(output),
+    o.peer_output_limit?msg("Лимит другого ZATO")+' '+number(o.peer_output_limit):''].filter(Boolean).join(' · ');
+}
+function allowedBy(policy,model,o){
+  return policy.models.includes(model.id)&&policy.operations.includes(o.operation)&&policy.providers.includes(o.provider)&&
+    (!policy.private_only||(!o.external&&o.processing_chain_private));
+}
+function tokenAdvice(offers,key,model){
+  const visible=offers.filter(o=>generatesText(o)&&(!key||allowedBy(key.policy,model,o)));
+  const lines=visible.map(o=>tokenSummary(o));
+  const rows=new Set(lines).size===1?[lines[0]]:visible.map((o,i)=>nodeLabel(o.node)+' · '+lines[i]);
+  if(key?.limits?.output)rows.push(msg("Лимит клиента")+' '+number(key.limits.output));
+  return rows.join('\n');
+}
 const chatModels = () => snapshot.models.filter(m=>m.offers.some(isChat));
 // Literal names, including aliases with slashes, take precedence on the gateway.
 function routesFor(op) {
@@ -98,7 +115,7 @@ async function api(url, body, revision) {
     ?msg("Сессия завершена. Войдите снова."):token?msg("Ключ оператора недействителен."):'');
   if(!response.ok){
     const failure=new Error(String(response.status));
-    if(url===admin+'connect'||url===admin+'groups'||url.endsWith('/key'))failure.code=(await response.json().catch(()=>null))?.error?.code;
+    if(url===admin+'connect'||url===admin+'groups'||url===admin+'route-preview'||url.endsWith('/key'))failure.code=(await response.json().catch(()=>null))?.error?.code;
     throw failure;
   }
   return response.json();
@@ -471,14 +488,20 @@ function inspect(section,v) {
       ...v.offers.map(o=>[o.node+(o.external?" "+msg("· внешний"):''),!isText(o)?(isApp(o)?appTypes[o.operation].label+' · '+o.profile:o.operation):
         textOperations[o.operation][0]+' · '+(o.dimensions?o.dimensions+'D · '+o.features.join(', '):
           o.features.includes('sse')?msg("JSON и SSE"):'JSON')+
-          (o.operation==='llm.chat'?chatFileTypes(o.features).map(t=>' · '+t.label).join(''):'')])]);
+          (o.operation==='llm.chat'?chatFileTypes(o.features).map(t=>' · '+t.label).join(''):'')+
+          (generatesText(o)?' · '+tokenSummary(o):'')])]);
   }else if(section==='keys'){
     const p=v.policy;
+    const routes=snapshot.models.flatMap(m=>m.offers.filter(o=>generatesText(o)&&allowedBy(p,m,o))
+      .map(o=>[m.aliases[0]||m.id,nodeLabel(o.node),textOperations[o.operation][0],tokenSummary(o)].join(' · ')));
     details(keyName(v),[['ID',[v.id]],...(p.gateway?[[msg('Тип узла'),'ZATO']]:[]),[msg("Клиент"),v.tenant],
       [msg("Истекает"),v.expires?new Date(v.expires*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Бессрочно")],[msg("Модели"),p.models],
       [msg("Провайдеры"),p.providers.join(', ')],[msg("Операции"),p.operations.length>2?p.operations:p.operations.join(', ')],
       [msg("Частная сеть"),p.private_only?msg("Обязательна"):msg("По выбору")],[msg("Параллельных"),p.max_inflight],
+      ...(routes.length?[[msg("Лимит клиента"),v.limits?.output?number(v.limits.output)+' '+msg("ток."):msg("Нет")]]:[]),
       [msg("Резервный узел"),p.allow_fallbacks?msg("Разрешён"):msg("Запрещён")]]);
+    if(routes.length)$('detail').insertAdjacentHTML('beforeend','<details class="tokenNotes"><summary>'+
+      msg("Токены по моделям")+'</summary>'+routes.map(r=>'<p class="help">'+esc(r)+'</p>').join('')+'</details>');
   }else{
     const handshake=v.code===101?" "+msg("· подключение"):'';
     details(msg("Запрос ·")+" "+time(v.at),[['ID',v.id],[msg("Клиент"),v.tenant],[msg("Приложение"),appLabel(v.app)],
@@ -623,11 +646,12 @@ function testRoute() {
   const keys=chatKeys().map(k=>[k.id,keyName(k)]);
   const routes=routesFor('llm.chat');
   const models=[...routes.keys()].map(id=>[id,id]);
-  lastLimit??=Math.min(96,chatModels()[0].offers.find(isChat)?.tokens?.[1]||16);
+  if(snapshot.stand)lastLimit??=16;
   show(msg("Проверка маршрута"),
     "<label>"+msg("Модель")+"<select id=\"model\">"+options(models,selectedModel)+'</select></label>'+
     "<div class=\"fields\"><label>"+msg("Ключ доступа")+"<select id=\"grant\">"+options(keys,selectedKey)+'</select></label>'+
-    stepper('limit',msg("Лимит токенов"),lastLimit,1000000)+'</div>'+
+    stepper('limit',msg("Лимит токенов"),lastLimit??'')+'</div>'+
+    '<p class="help tokenAdvice" id="previewHints"></p>'+
     (snapshot.stand?'':"<label>"+msg("Сценарий")+"<select id=\"simulation\">"+options([['',msg("Текущая нагрузка")],
       ...snapshot.nodes.map(n=>['node:'+n.id,msg("Отключить")+" "+n.id]),
       ...[...new Set(snapshot.nodes.map(n=>n.capacity_group))].map(id=>['group:'+id,msg("Занять группу")+" "+id])],'')+'</select></label>')+
@@ -641,12 +665,14 @@ function testRoute() {
     const sequence=++planSequence;
     if(run)run.disabled=true;
     if($('toChat'))$('toChat').disabled=true;
-    if(!$('limit').checkValidity()){
-      plan.textContent=msg("Укажите целое число от 1 до 1 000 000.");
+    selectedKey=$('grant').value; selectedModel=$('model').value;
+    const route=routes.get(selectedModel);
+    $('previewHints').textContent=tokenAdvice(route.offers,snapshot.keys.find(k=>k.id===selectedKey),route.model);
+    if(!$('limit').checkValidity()||($('limit').value&&!Number.isSafeInteger($('limit').valueAsNumber))){
+      plan.textContent=msg("Укажите целое число.");
       return;
     }
-    selectedKey=$('grant').value; selectedModel=$('model').value;
-    lastLimit=$('limit').valueAsNumber;
+    lastLimit=$('limit').value?$('limit').valueAsNumber:undefined;
     const chat={model:selectedModel,max_tokens:lastLimit,messages:[{role:'user',content:'Local test'}]};
     payload={key_id:selectedKey,model:selectedModel,operation:'llm.chat',profile:'openai.chat.v1',
       parameters:{messages:null,max_tokens:lastLimit},features:[],
@@ -675,7 +701,7 @@ function testRoute() {
       if($('toChat'))$('toChat').disabled=!!scenario||!data.selected;
     } catch(e) {
       if(sequence!==planSequence)return;
-      plan.textContent=e.message==='404'?msg("Модель или ключ недоступны."):msg("Не удалось проверить маршрут.");
+      plan.textContent=e.code==='output_limit'?msg("Превышен лимит клиента."):e.message==='404'?msg("Модель или ключ недоступны."):msg("Не удалось проверить маршрут.");
     }
   }
   for(const control of controls)control.oninput=preview;

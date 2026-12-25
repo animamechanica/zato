@@ -25,7 +25,7 @@ pub(crate) mod upgrade;
 use overlap::{Counts, Overlap, count, merge};
 use zato::{
     auth::{Activation, Identity, Mutation, NodeSettings, Store},
-    registry::Bundle,
+    registry::{Bundle, TokenHints},
     selection::{self, Candidate, Observations, Request},
     usage::Recent,
 };
@@ -847,8 +847,12 @@ impl Runtime {
         group: &str,
         limit: usize,
         mut offers: BTreeMap<String, usize>,
+        mut hints: BTreeMap<String, TokenHints>,
     ) -> Result<Arc<Bundle>, Fault> {
-        if limit == old.bundle.registry.capacity_groups[group] && offers.is_empty() {
+        if limit == old.bundle.registry.capacity_groups[group]
+            && offers.is_empty()
+            && hints.is_empty()
+        {
             return Ok(old.bundle.clone());
         }
         let mut doc = old.bundle.document.clone();
@@ -861,14 +865,31 @@ impl Runtime {
             .find(|d| d["id"] == id)
             .ok_or(INVALID)?;
         for offer in node["offerings"].as_array_mut().ok_or(INVALID)? {
-            if let Some(value) = offers.remove(offer["id"].as_str().ok_or(INVALID)?) {
+            let offer_id = offer["id"].as_str().ok_or(INVALID)?;
+            let requested = hints.remove(offer_id);
+            if let Some(value) = offers.remove(offer_id) {
                 if offer["approved"] != true || !(1..=65535).contains(&value) {
                     return Err(INVALID);
                 }
                 offer["limits"]["max_inflight"] = json!(value);
             }
+            if let Some(value) = requested {
+                if offer["approved"] != true
+                    || !matches!(
+                        offer["operation"].as_str(),
+                        Some(zato::registry::CHAT | zato::registry::RESPONSES)
+                    )
+                {
+                    return Err(INVALID);
+                }
+                if value == TokenHints::default() {
+                    offer.as_object_mut().ok_or(INVALID)?.remove("token_hints");
+                } else {
+                    offer["token_hints"] = json!(value);
+                }
+            }
         }
-        if !offers.is_empty() {
+        if !offers.is_empty() || !hints.is_empty() {
             return Err(INVALID);
         }
         self.stage_capacity(old, doc).await
@@ -998,6 +1019,7 @@ impl Runtime {
                     settings,
                     group_limit,
                     offer_limits,
+                    token_hints,
                     reserve_for,
                 } => {
                     if !old.upstreams.contains_key(&id)
@@ -1036,7 +1058,7 @@ impl Runtime {
                     let bundle = match &settings {
                         Some(value) if !value.valid(limit) => return Err(INVALID),
                         Some(_) => {
-                            self.capacity_bundle(&old, &id, group, limit, offer_limits)
+                            self.capacity_bundle(&old, &id, group, limit, offer_limits, token_hints)
                                 .await?
                         }
                         None => old.bundle.clone(),
@@ -1060,6 +1082,8 @@ impl Runtime {
                     (prepared, activation, mutation)
                 }
             };
+            // Settings change capacity or hints, never the upstream identity.
+            let keep_inventory = matches!(&mutation, Mutation::Settings(..));
             let revision = old
                 .store
                 .activate_state(
@@ -1085,7 +1109,7 @@ impl Runtime {
                 recent: old.recent.clone(),
                 discovery: if let Some(id) = &rotated {
                     Arc::new(old.discovery.without(id))
-                } else if Arc::ptr_eq(&next.bundle, &old.bundle) {
+                } else if keep_inventory || Arc::ptr_eq(&next.bundle, &old.bundle) {
                     old.discovery.clone()
                 } else {
                     Arc::new(old.discovery.carry(&next.bundle, &activation))
@@ -1137,6 +1161,7 @@ pub enum Change {
         settings: Option<NodeSettings>,
         group_limit: Option<usize>,
         offer_limits: BTreeMap<String, usize>,
+        token_hints: BTreeMap<String, TokenHints>,
         reserve_for: Option<String>,
     },
 }

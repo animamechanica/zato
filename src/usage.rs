@@ -679,7 +679,8 @@ impl Trace {
         trace
     }
     pub fn output_limit(&mut self, limit: &Value) {
-        self.meta.output_limit = limit.as_u64();
+        // Zero can delegate to the engine. Only report positive budgets.
+        self.meta.output_limit = limit.as_u64().filter(|n| *n > 0);
     }
     pub fn context(&mut self, system: usize, messages: usize) {
         self.meta.context_chars = Some(Context {

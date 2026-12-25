@@ -47,7 +47,12 @@ def check_access(admin, data, op, token, rev, a):
                            offerings=details["offerings"])
     assert len(details["offerings"]) == 3
     for offer in details["offerings"]:
-        assert set(offer) == {"model", "upstream_model", "operation", "profile"}
+        base = {"id", "approved", "model", "upstream_model", "operation", "profile"}
+        assert set(offer) == (base if offer["operation"] == "text.embed"
+                              else base | {"token_hints", "provider_tokens"})
+    for hints in ({"a.chat": {"output": 0}}, {"b.chat": {"context": 32}},
+                  {"a.embed": {"output": 32}}, {"a.chat": {"bad": 2}}):
+        change(admin, op, rev, A, dict(EDIT, token_hints=hints), 400)
     call(data, A, op, status=404)
     call(admin, A, token, status=401)
     call(admin, A + "?extra=1", op, status=400)
@@ -203,6 +208,20 @@ def test(root, a, b):
         change(admin, op, active["revision"], CONFIG + "/activate", dict(digest=digest))
         preserved(admin, data, digest)
         change(admin, op, final["revision"], A, EDIT, 412)
+        hints = {"a.chat": {"context": 8192, "output": 4}, "a.respond": {"context": 16384}}
+        active = change(admin, op, call(admin, CONFIG, op)["revision"], A, dict(EDIT, token_hints=hints))
+    with serve(root, db, env) as (admin, data):
+        wait_until(lambda: call(admin, NODES, op)[0]["state"] == "ready")
+        settings = call(admin, A, op)["offerings"]
+        assert {o["id"]: o["token_hints"] for o in settings if "token_hints" in o} == hints
+        def catalog():
+            return {o["operation"]: o["token_hints"] for o in
+                    call(data, "/api/v1/catalog", grant["secret"])["offers"]}
+        assert catalog() == {"llm.chat": hints["a.chat"], "llm.responses": hints["a.respond"]}
+        call(data, ROUTE, grant["secret"], chat(max_tokens=16385))
+        assert a.calls[-1][2]["max_tokens"] == 16385
+        change(admin, op, active["revision"], A, dict(EDIT, token_hints={"a.chat": {}}))
+        assert catalog() == {"llm.chat": {}, "llm.responses": hints["a.respond"]}
 
 
 if __name__ == "__main__":

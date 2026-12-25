@@ -22,7 +22,7 @@ from text import FINGERPRINT, HEADER, Text, text
 class ConsoleApp(Text):
     def do_GET(self):
         if self.path == "/v1/models":
-            body = json.dumps(dict(data=[dict(id=name) for name in
+            body = json.dumps(dict(data=[dict(id=name,context_length=262144,max_output_tokens=8192) for name in
                 ["a-internal","new-model-sha256-"+"d"*64]])).encode()
         elif self.path == "/metrics":
             body = b"""llamacpp:requests_processing 1
@@ -61,6 +61,7 @@ gufo_request_queue_seconds_sum 0.1
 
 
 def chat_files(registry, routes, bindings):
+    registry["deployments"][0]["offerings"][0]["provider_tokens"] = dict(context=262144, output=8192)
     registry["deployments"][0]["offerings"][0]["features"].extend(
         ["input_image","input_audio","input_video","input_file"])
 

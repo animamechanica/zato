@@ -5,6 +5,53 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
+// Inspect only small JSON errors. Never copy provider-supplied messages or data.
+pub(crate) async fn error_body(mut response: reqwest::Response) -> Option<serde_json::Value> {
+    if !crate::http::content_type(response.headers(), "application/json")
+        || response.content_length().is_some_and(|n| n > 8192)
+    {
+        return None;
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if bytes.len() + chunk.len() <= 8192 => {
+                    bytes.extend_from_slice(&chunk)
+                }
+                Ok(None) => {
+                    return serde_json::from_slice(&bytes).ok();
+                }
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub async fn token_error(response: reqwest::Response, relay: bool) -> Option<Fault> {
+    let status = response.status().as_u16();
+    let body = error_body(response).await?;
+    let error = &body["error"];
+    let code = match error["code"].as_str() {
+        Some("output_limit") if relay => "output_limit",
+        Some("context_length_exceeded" | "context_window_exceeded") => "context_length_exceeded",
+        _ if error["type"] == "exceed_context_size_error" => "context_length_exceeded",
+        Some("max_tokens_exceeded" | "invalid_max_tokens") => "invalid_max_tokens",
+        _ if matches!(
+            error["param"].as_str(),
+            Some("max_tokens" | "max_completion_tokens" | "max_output_tokens")
+        ) =>
+        {
+            "invalid_max_tokens"
+        }
+        _ => return None,
+    };
+    Some(Fault(status, code))
+}
+
 const CONTRACT: Fault = Fault(502, "upstream_contract_error");
 const CONFIG: Fault = Fault(502, "provider_configuration_error");
 const CLASS: &str = "x-zato-provider-error";
