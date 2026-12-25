@@ -29,14 +29,18 @@ function showMetricTip(button){
 document.addEventListener('pointerover',e=>{
   if(e.pointerType!=='touch'&&e.target.matches('button.metric-label'))showMetricTip(e.target);
 });
+// Leaving an old card must not dismiss a different keyboard-focused tip.
+function hideMetricTip(button){
+  if(button.matches('button.metric-label')&&metricTip===button.nextElementSibling)showMetricTip();
+}
 document.addEventListener('pointerout',e=>{
-  if(e.pointerType!=='touch'&&e.target.matches('button.metric-label'))showMetricTip();
+  if(e.pointerType!=='touch'&&e.target!==document.activeElement)hideMetricTip(e.target);
 });
 document.addEventListener('click',e=>showMetricTip(e.target.closest('button.metric-label')));
 document.addEventListener('focusin',e=>{
   if(e.target.matches('button.metric-label'))showMetricTip(e.target);
 });
-document.addEventListener('focusout',e=>{if(e.target.matches('button.metric-label'))showMetricTip()});
+document.addEventListener('focusout',e=>hideMetricTip(e.target));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')showMetricTip()});
 
 function filterChip(field,title,value){

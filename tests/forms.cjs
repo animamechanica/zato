@@ -239,6 +239,8 @@ async function run(page) {
   await page.keyboard.press('Escape');
   assert(!await page.isVisible('#metric-tip-gatewayFirst'));
   await page.locator('.stat:has(#firstByte) .metric-label').focus();
+  // A delayed pointerout on the previous card must not hide the focused tip.
+  await first.locator('.metric-label').dispatchEvent('pointerout',{pointerType:'mouse'});
   await shown('#metric-tip-firstByte');
   assert.equal(await page.innerText('#metric-tip-firstByte'),'До первого байта');
   await page.keyboard.press('Tab');

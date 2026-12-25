@@ -85,7 +85,10 @@ def audio_client(url, key, kind, count, barrier):
 
 def live_client(url, key, kind, count, barrier):
     path = realtime.ROUTE if key else "/engine/live?model=live-internal"
-    headers = {"Authorization": "Bearer " + key} if key else {"X-Request-ID": "direct"}
+    # The direct control talks to the upstream fixture without the gateway.
+    # Supply the two headers ZATO normally derives for it.
+    headers = ({"Authorization": "Bearer " + key} if key else
+               {"X-Request-ID": "direct", "X-Forwarded-For": "127.0.0.1"})
     results = []
     with websocket(url.replace("http://", "ws://") + path,
                    additional_headers=headers, proxy=None, compression=None,
