@@ -216,6 +216,13 @@ impl Offer {
             |r| &r.response_model,
         )
     }
+    // A discovered speaker space is pinned to the provider's canonical ID.
+    // Only legacy configurations can also identify it by the public name.
+    pub fn matches_speaker_model(&self, reported: &Value) -> bool {
+        reported == self.response_model()
+            || (self.audio_response_model.is_none() && reported == &self.model)
+    }
+
     pub fn dimensions(&self) -> Option<usize> {
         match self.domains.get("dimensions")? {
             Domain::Range { min, max } if min == max && (1..=16384).contains(min) => {

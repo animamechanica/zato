@@ -71,7 +71,9 @@ Speaker-labelled transcription requires its own ASR model grant.
 It does not grant standalone diarization. Keep joint models out of
 ASR-only grants when speaker labels are unwanted. `ambient_json` requires
 a verified private extension. Do not mix embedding spaces across encoder
-identities, revisions or dimensions.
+identities, revisions or dimensions. Discovery pins the canonical speaker
+model ID from the probe response. A routing alias cannot replace it in
+subsequent JSON or multipart results.
 
 ```python
 import os

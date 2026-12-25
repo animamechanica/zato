@@ -32,17 +32,26 @@ class Inference(Provider):
         if self.path not in (STT, "/v1/audio/embeddings"):
             return super().do_POST()
         assert not any(h in self.headers for h in ("Authorization", "Cookie", "X-Ambient-Other"))
-        fields = unpack(self.headers["Content-Type"], self.rfile.read(int(self.headers["Content-Length"])))
-        model = fields["model"].decode()
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        analysis = self.headers["Content-Type"].startswith("application/json")
+        fields = json.loads(raw) if analysis else unpack(self.headers["Content-Type"], raw)
+        model = fields["model"] if analysis else fields["model"].decode()
         self.server.observed.append((model, self.headers.get("x-ambient-priority"), fields))
         res = dict(text=PRIVATE)
         status = 200
         if self.server.preempt:
             status, code = self.server.preempt
             res = dict(error=dict(code=code, message=PRIVATE))
-        elif model == "vector":
+        elif model == "vector" and self.server.space is None:
             res = dict(model="vendor/vector", model_revision="v3", object="list", data=[],
                        analysis=dict(embedding=None, quality={}))
+        elif model == "vector":
+            name, revision, values = self.server.space
+            vector = dict(model_id=name, model_version=revision, dimension=len(values), values=values)
+            res = dict(model=name, model_revision=revision, object="list",
+                       data=[dict(object="embedding", index=0, embedding=values)],
+                       analysis=dict(schema_version=2, request_id=fields.get("request_id", "probe"),
+                                     duration_ms=1000, embedding=vector, quality={}))
         elif model == "joint":
             assert fields["chunking_strategy"] == b"auto"
             assert fields["response_format"] == b"diarized_json"
@@ -125,6 +134,7 @@ def exercise(server, admin, data, op):
     send(device, "activity", status=403, path="/v1/audio/vad")
     send(device, "vector", status=403, path="/v1/audio/embeddings")
     send(model="joint", status=400)
+    send(model="joint", fields=[("response_format","json")], status=400)
     send(seconds=3, status=413)
     send(fields=[("chunking_strategy","unsafe")], status=400)
     send(priority="high", status=400)
@@ -157,12 +167,28 @@ def exercise(server, admin, data, op):
         assert result.text == PRIVATE
         assert server.observed[-1][2]["timestamp_granularities[]"] == b"word,segment"
 
+    path = "/v1/audio/embeddings"
+    payload = dict(model="vector", schema_version=2, operation="analyze", request_id="sample",
+                   sample_rate=16000, channels=1, encoding="pcm_f32le_base64", audio_base64="AAAAAA==")
+    for wrong in [("vector", "v3", [0.2, 0.8]), ("vendor/vector", "v4", [0.2, 0.8]),
+                  ("vendor/vector", "v3", [0.2])]:
+        server.space = "vendor/vector", "v3", [0.2, 0.8]
+        assert send(model="vector", path=path)["model"] == "vendor/vector"
+        result = call(data, path, worker["secret"], payload)
+        assert result["analysis"]["embedding"]["model_id"] == "vendor/vector"
+        server.space = wrong
+        send(model="vector", path=path, status=502)
+        call(data, path, worker["secret"], payload, status=502)
+    server.preempt = 429, "preempted"
+    assert send(status=429) == "provider_rate_limited"
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work, backend(handler=Inference) as app:
         root = Path(work)/"state"
         subprocess.check_output([EXE, "init", root])
         app.scans, app.wrong, app.preempt, app.observed = 0, False, False, []
+        app.space = None
         app.catalog = dict(object="list", data=CATALOG)
         with start(root) as (admin, data):
             exercise(app, admin, data, (root/"operator.key").read_text())

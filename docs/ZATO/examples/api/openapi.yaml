@@ -59,6 +59,7 @@ paths:
             x-ambient-diarization-model: {schema: {type: string}}
             Server-Timing: {schema: {type: string}}
         '413': {description: Upload or audio duration exceeds the limit}
+        '429': {description: Inspect error.code for inference_busy or rate limits}
         '503': {description: Inspect error.code for preempted or unavailability}
   /v1/audio/diarize:
     post:

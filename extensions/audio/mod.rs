@@ -66,7 +66,7 @@ impl Analysis {
         let width = offer.dimensions().ok_or(UPSTREAM)?;
         if body["object"] != "list"
             || body.get("error").is_some()
-            || body["model"] != offer.response_model() && body["model"] != model.id
+            || !offer.matches_speaker_model(&body["model"])
             || body["model_revision"] != model.revision
             || result["schema_version"] != 2
             || result["request_id"] != self.request_id
