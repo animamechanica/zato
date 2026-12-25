@@ -1075,5 +1075,16 @@
   "Резерв задан в конфигурации сервера.": "A reserva é definida na configuração do servidor.",
   "Дождитесь завершения запросов на переносимых узлах.": "Aguarde a conclusão das solicitações ativas nos nós selecionados.",
   "Шлюз обновляется. Повторите сохранение через минуту.": "O gateway está sendo atualizado. Tente salvar novamente em um minuto.",
-  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "O limite do grupo não pode ser menor que o do nó {node} ({min})."
+  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "O limite do grupo não pode ser menor que o do nó {node} ({min}).",
+  "Аудиомодели": "Modelos de áudio",
+  "Проверим выбранные модели на двух секундах тишины и откроем тестовое соединение Realtime.": "Usamos dois segundos de silêncio e testamos a conexão Realtime nos modelos ao vivo.",
+  "Обработка аудио, мс": "Processamento de áudio, ms",
+  "До первого черновика, мс": "Primeiro resultado parcial, ms",
+  "До первого результата, мс": "Primeiro resultado final, ms",
+  "От конца речи до результата, мс": "Do envio ao resultado, ms",
+  "Сессии Realtime": "Sessões Realtime",
+  "Ошибки Realtime": "Erros de Realtime",
+  "Разрывы Realtime": "Desconexões Realtime",
+  "Фоновые задания вытеснены": "Tarefas em segundo plano interrompidas",
+  "Сейчас в Realtime": "Conexões ativas"
 }

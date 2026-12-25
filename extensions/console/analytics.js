@@ -1,7 +1,7 @@
 'use strict';
 
 const dimensions={tenant:msg("Клиент"),key_id:msg("Ключ"),app:msg("Приложение"),node:msg("Узел"),model:msg("Модель"),
-  operation:msg("Операция"),resolved:msg("Назначение"),model_revision:msg("Версия"),outcome:msg("Итог")};
+  operation:msg("Операция"),resolved:msg("Назначение"),model_revision:msg("Версия"),outcome:msg("Итог"),provider:msg("Провайдер")};
 const periods=[['1',msg("За час")],['6',msg("За 6 часов")],['24',msg("За сутки")],['168',msg("За 7 дней")],['720',msg("За 30 дней")],
   ['2160',msg("За 90 дней")],['8760',msg("За год")],['17520',msg("За 2 года")]];
 const fmt=new Intl.NumberFormat(uiLocale,{maximumFractionDigits:2});
@@ -18,6 +18,10 @@ function labelFor(report,field,value){
   return field==='node'?nodeLabel(value):value;
 }
 const serviceMetrics={
+  processing_ms:msg("Обработка аудио, мс"),rtf:'RTF',separate_ms:msg("Разделение по голосам, мс"),
+  first_partial_ms:msg("До первого черновика, мс"),first_final_ms:msg("До первого результата, мс"),
+  commit_to_final_ms:msg("От конца речи до результата, мс"),realtime_sessions:msg("Сессии Realtime"),
+  realtime_errors:msg("Ошибки Realtime"),realtime_disconnects:msg("Разрывы Realtime"),preemptions:msg("Фоновые задания вытеснены"),
   questions:msg("Вопросы"),options:msg("Варианты ответа"),state_tokens:msg("Токены контекста"),
   units_charged:msg("Единицы Decisions"),state_truncated:msg("Контекст усечён"),
   tts_characters:msg("Символы синтеза"),audio_seconds:msg("Длительность записи, с"),
@@ -145,6 +149,7 @@ const averages={
   'gufo.queue_ms':[msg("Очередь, мс"),ms],
   'gufo.completion_tokens_per_second':[msg("Генерация, ток/с"),n=>number(n)+' '+msg('ток/с')],
   'gufo.prompt_tokens_per_second':[msg("Префилл, ток/с"),n=>number(n)+' '+msg('ток/с')],
+  'service.rtf':['RTF',n=>timeFmt.format(n)],
   'service.audio_seconds':[serviceMetrics.audio_seconds,n=>number(n)+' '+msg('с')],
   ...Object.fromEntries(Object.entries(serviceMetrics).filter(([id])=>id.endsWith('_ms'))
     .map(([id,title])=>['service.'+id,[title,ms]]))
@@ -227,11 +232,14 @@ function plotPanel(id,heading){
 }
 function breakdown(data) {
   const field=statsQuery.group;
-  const rows=data.groups.map(({label,stats:s})=>{
+  const rows=data.groups.map(({label,stats:s,metrics})=>{
+    const seconds=metrics?.['service.audio_seconds']?.[0];
+    const [sum,count]=metrics?.['service.rtf']||[];
+    const audio=seconds>0?'<small>'+number(seconds)+' '+msg('с')+(count?' · RTF '+timeFmt.format(sum/count):'')+'</small>':'';
     const name=esc(labelFor(data,field,label));
     const active=statsQuery.filters[field]===label;
     return '<tr><td>'+(label?'<button type="button" class="drill" data-field="'+field+'" data-label="'+esc(label)+
-      '" aria-pressed="'+active+'">'+name+icon(active?'check':'funnel')+'</button>':name)+
+      '" aria-pressed="'+active+'">'+name+icon(active?'check':'funnel')+'</button>':name)+audio+
     '</td><td>'+number(s.requests)+'</td><td class="wide">'+number(s.errors)+'</td><td class="wide">'+number(s.input)+'</td>'+
     '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+esc(elapsed(s.p95_ms))+
     '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>';
@@ -252,12 +260,20 @@ function clearReportFilters(){
   statsQuery.filters={};
   return renderAnalytics();
 }
-function metricTable(metrics) {
-  const rows=Object.entries(metrics).map(([k,[sum,count]])=>
-    '<tr><td title="'+esc(k)+'">'+esc(metricNames[k]||k)+'</td><td>'+(k.endsWith('_ms')?timeFmt.format(sum/count):number(sum/count))+
+function metricTable(metrics,active) {
+  const totals=['realtime_sessions','realtime_errors','realtime_disconnects','preemptions','audio_seconds'];
+  const counters=totals.flatMap(id=>{
+    const value=metrics['service.'+id];
+    return value?[[serviceMetrics[id],value[0]]]:[];
+  });
+  if(active?.total||metrics['service.realtime_sessions'])counters.unshift([msg("Сейчас в Realtime"),active?.total||0]);
+  const summary=counters.length?'<section class="sheet"><h2>'+msg("Аудиомодели")+'</h2><dl>'+
+    counters.map(([k,v])=>'<div class="detailAction"><dt>'+esc(k)+'</dt><dd>'+number(v)+'</dd></div>').join('')+'</dl></section>':'';
+  const rows=Object.entries(metrics).filter(([k])=>!totals.some(id=>k==='service.'+id&&id!=='audio_seconds')).map(([k,[sum,count]])=>
+    '<tr><td title="'+esc(k)+'">'+esc(metricNames[k]||k)+'</td><td>'+(k.endsWith('_ms')||k==='service.rtf'?timeFmt.format(sum/count):number(sum/count))+
     '</td><td>'+number(count)+'</td></tr>').join('');
-  return rows?"<details class=\"sheet metricDetails\" id=\"extra\"><summary>"+msg("Подробные метрики ·")+" "+Object.keys(metrics).length+'</summary>'+
-    "<table><thead><tr><th>"+msg("Показатель")+"</th><th>"+msg("Среднее")+"</th><th>"+msg("Замеры")+"</th></tr></thead><tbody>"+rows+'</tbody></table></details>':'';
+  return summary+(rows?"<details class=\"sheet metricDetails\" id=\"extra\"><summary>"+msg("Подробные метрики ·")+" "+Object.keys(metrics).length+'</summary>'+
+    "<table><thead><tr><th>"+msg("Показатель")+"</th><th>"+msg("Среднее")+"</th><th>"+msg("Замеры")+"</th></tr></thead><tbody>"+rows+'</tbody></table></details>':'');
 }
 
 const chartViews={heat:msg("Нагрузка"),models:msg("Модели"),latency:msg("Задержка")};
@@ -395,7 +411,7 @@ function filterBar(report) {
     });
   const extra=Object.keys(dimensions).slice(5).some(k=>statsQuery.filters[k]);
   return box(msg("Период"),'period',periods,String(statsQuery.hours))+fields.slice(0,5).join('')+
-    '<details id="moreFilters"'+(extra?' open':'')+'><summary>'+msg("Операция, назначение, версия и итог")+'</summary>'+
+    '<details id="moreFilters"'+(extra?' open':'')+'><summary>'+msg("Провайдер")+' · '+msg("Операция, назначение, версия и итог")+'</summary>'+
     '<div>'+fields.slice(5).join('')+'</div></details>';
 }
 function workSummary(t){
@@ -530,7 +546,7 @@ function drawReport(data) {
   }
   drawAnalysis(data,update);
   const expanded=$('extra')?.open;
-  update(part('metrics'),metricTable(data.metrics));
+  update(part('metrics'),metricTable(data.metrics,data.active_realtime));
   if($('extra'))$('extra').open=!!expanded;
   const history=data.node_history||{};
   const nodes=snapshot.nodes.filter(n=>(n.telemetry||Object.hasOwn(history,n.id))&&(!statsQuery.filters.node||statsQuery.filters.node===n.id));

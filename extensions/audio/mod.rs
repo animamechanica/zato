@@ -20,8 +20,7 @@ pub fn format(q: &selection::Request, value: &str) -> bool {
     match q.operation.as_str() {
         DIARIZE => matches!(value, "json" | "ambient_json"),
         "audio.transcribe" => {
-            matches!(value, "json" | "verbose_json" | "diarized_json")
-                || (value == "ambient_json" && q.profile == TIMINGS)
+            matches!(value, "json" | "verbose_json" | "diarized_json") || value == "ambient_json"
         }
         _ => false,
     }
@@ -67,7 +66,7 @@ impl Analysis {
         let width = offer.dimensions().ok_or(UPSTREAM)?;
         if body["object"] != "list"
             || body.get("error").is_some()
-            || body["model"] != model.id
+            || body["model"] != offer.response_model() && body["model"] != model.id
             || body["model_revision"] != model.revision
             || result["schema_version"] != 2
             || result["request_id"] != self.request_id
@@ -86,7 +85,7 @@ impl Analysis {
         if rows.len() != 1
             || rows[0]["object"] != "embedding"
             || rows[0]["index"] != 0
-            || vector["model_id"] != model.id
+            || vector["model_id"] != body["model"]
             || vector["model_version"] != model.revision
             || vector["dimension"] != width
             || !crate::text::float_vector(&vector["values"], width)
@@ -128,6 +127,119 @@ pub fn valid_segments(body: &Value, q: &selection::Request) -> bool {
     })
 }
 
+// WAV is the normalized upload used by Ambient. For compressed formats the
+// decoder enforces the duration limit and reports the decoded duration.
+pub fn wav_ms(bytes: &[u8], size: u64) -> Option<u64> {
+    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let mut at = 12;
+    let mut bytes_per_second = None;
+    while let Some(header) = bytes.get(at..at + 8) {
+        let n = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
+        at += 8;
+        match &header[..4] {
+            b"fmt " if n >= 16 => {
+                let f = bytes.get(at..at + 16)?;
+                if !matches!(u16::from_le_bytes(f[..2].try_into().ok()?), 1 | 3) {
+                    return None;
+                }
+                let rate = u32::from_le_bytes(f[4..8].try_into().ok()?) as u64;
+                let align = u16::from_le_bytes(f[12..14].try_into().ok()?) as u64;
+                if rate == 0 || align == 0 {
+                    return None;
+                }
+                bytes_per_second = Some(rate * align);
+            }
+            b"data" if n > 0 && n as u64 <= size.saturating_sub(at as u64) => {
+                return Some((n as u64 * 1000).div_ceil(bytes_per_second?));
+            }
+            _ => {}
+        }
+        at = at.checked_add(n + (n % 2))?;
+    }
+    None
+}
+
+pub fn headers(source: &axum::http::HeaderMap) -> axum::http::HeaderMap {
+    use axum::http::HeaderMap;
+    let mut out = HeaderMap::new();
+    for key in [
+        "x-ambient-model",
+        "x-ambient-model-revision",
+        "x-ambient-diarization-model",
+    ] {
+        if let Ok(Some(value)) = crate::http::single(source, key)
+            && value.len() <= 256
+            && !value.is_empty()
+            && value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_./:@+-".contains(&c))
+        {
+            out.insert(key, source[key].clone());
+        }
+    }
+    // Discard free-form descriptions, arbitrary metric names and other trailers.
+    let mut fields = std::collections::BTreeMap::new();
+    for line in source
+        .get_all("server-timing")
+        .iter()
+        .filter_map(|x| x.to_str().ok())
+    {
+        for pair in line.split(',') {
+            let mut parts = pair.split(';');
+            let name = parts.next().unwrap_or_default().trim();
+            if matches!(
+                name,
+                "api_queue"
+                    | "normalize"
+                    | "separate"
+                    | "vad"
+                    | "decode"
+                    | "diarization"
+                    | "embedding"
+                    | "upstream"
+            ) && let Some(n) =
+                parts.find_map(|s| s.trim().strip_prefix("dur=")?.parse::<f64>().ok())
+                && (0.0..=3_600_000.).contains(&n)
+            {
+                fields.insert(name, format!("{name};dur={n}"));
+            }
+        }
+    }
+    if !fields.is_empty()
+        && let Ok(v) = fields.into_values().collect::<Vec<_>>().join(", ").parse()
+    {
+        out.insert("server-timing", v);
+    }
+    out
+}
+
+pub async fn preempted(mut response: reqwest::Response) -> bool {
+    if !crate::http::content_type(response.headers(), "application/json")
+        || response.content_length().is_some_and(|n| n > 8192)
+    {
+        return false;
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if bytes.len() + chunk.len() <= 8192 => {
+                    bytes.extend_from_slice(&chunk)
+                }
+                Ok(None) => {
+                    return serde_json::from_slice::<Value>(&bytes)
+                        .is_ok_and(|v| v["error"]["code"] == "preempted");
+                }
+                _ => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,7 +250,7 @@ mod tests {
             operation: "audio.transcribe".into(),
             ..Default::default()
         };
-        assert!(!format(&q, "ambient_json"));
+        assert!(format(&q, "ambient_json"));
         q.profile = TIMINGS.into();
         assert!(format(&q, "ambient_json"));
         q.operation = VAD.into();

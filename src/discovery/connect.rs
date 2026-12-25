@@ -16,6 +16,12 @@ pub(super) fn profiles(row: &Value, external: bool) -> Vec<String> {
         return [CHAT, EMBED, DECISION].map(str::to_string).to_vec();
     };
     let mut out = Vec::new();
+    let transcribes = caps
+        .iter()
+        .any(|v| v == "transcription" || v == "audio.transcribe");
+    // On an ASR model "diarization" qualifies the transcript. A distinct
+    // audio.diarize capability can still advertise standalone turns.
+
     for cap in caps {
         let op = match cap.as_str() {
             Some(
@@ -23,8 +29,12 @@ pub(super) fn profiles(row: &Value, external: bool) -> Vec<String> {
             ) => CHAT,
             Some("embedding" | "embeddings" | "text_embedding") => EMBED,
             Some("tts" | "audio.speak") => "audio.speak",
-            Some("diarization") if !external => DIARIZE,
-            Some("vad") if !external => VAD,
+            Some("transcription" | "audio.transcribe") if !external => audio::ASR,
+            Some("realtime" | "audio.realtime") if !external => audio::LIVE,
+            Some("audio_embedding" | "audio.embed.speaker") if !external => zato::registry::SPEAKER,
+            Some("diarization") if !external && !transcribes => DIARIZE,
+            Some("audio.diarize") if !external => DIARIZE,
+            Some("vad" | "audio.vad") if !external => VAD,
             Some("decisions" | "decision") => DECISION,
             _ => continue,
         };
@@ -43,6 +53,7 @@ struct RequestBody {
     gateway: Option<String>,
     remote_revision: Option<i64>,
     imports: Vec<relay::Selection>,
+    audio_imports: Vec<audio::Import>,
     origin: Option<String>,
     key: String,
     external: bool,
@@ -123,34 +134,6 @@ async fn test_decision(
     Ok(())
 }
 
-// Exercise the exact multipart path without sending an operator's recording.
-async fn test_segments(up: &Upstream, path: &str, id: &str, operation: &str) -> Result<(), Fault> {
-    use reqwest::multipart::{Form, Part};
-    // Two seconds of silence, 16 kHz PCM16 mono.
-    let mut wav = b"RIFF\x24\xfa\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\0\xfa\0\0".to_vec();
-    wav.resize(44 + 64000, 0);
-    let file = Part::bytes(wav)
-        .file_name("audio.wav")
-        .mime_str("audio/wav")
-        .map_err(|_| INVALID)?;
-    let form = Form::new().text("model", id.to_owned()).part("file", file);
-    let data = read(
-        up.request(reqwest::Method::POST, path).multipart(form),
-        "application/json",
-        90,
-    )
-    .await?;
-    let body: Value = serde_json::from_slice(&data).map_err(|_| UPSTREAM)?;
-    let q = zato::selection::Request {
-        operation: operation.into(),
-        ..Default::default()
-    };
-    if body["model"] != id || !crate::audio::valid_segments(&body, &q) {
-        return Err(UPSTREAM);
-    }
-    Ok(())
-}
-
 pub async fn connect(
     State(app): State<Runtime>,
     State(s): State<Shared>,
@@ -165,6 +148,16 @@ pub async fn connect(
     if app.current.read().unwrap().revision != s.revision {
         return Err(CONFLICT);
     }
+    if !q.audio_imports.is_empty()
+        && (q.model.is_some()
+            || q.public.is_some()
+            || !q.operation.is_empty()
+            || q.stream
+            || q.external
+            || q.kind == Some(credential::Kind::Zato))
+    {
+        return Err(INVALID);
+    }
     let node = &q.node;
     let registry = &s.bundle.registry;
     if let Some(public) = q.public.as_ref().or(q.model.as_ref()) {
@@ -174,6 +167,13 @@ pub async fn connect(
         if registry.resolve_model(public).is_some() {
             return Err(Fault(400, "model_name_taken"));
         }
+    }
+    if q.audio_imports.iter().any(|i| {
+        registry
+            .resolve_model(i.public.as_ref().unwrap_or(&i.model))
+            .is_some()
+    }) {
+        return Err(Fault(400, "model_name_taken"));
     }
     let mut doc = s.bundle.document.clone();
     let mut draft = None;
@@ -280,7 +280,12 @@ pub async fn connect(
         if id == &s.gateway_id.to_string() {
             return Err(crate::peer::LOOP);
         }
-        if q.model.is_some() || !q.operation.is_empty() || q.stream || q.public.is_some() {
+        if !q.audio_imports.is_empty()
+            || q.model.is_some()
+            || !q.operation.is_empty()
+            || q.stream
+            || q.public.is_some()
+        {
             return Err(INVALID);
         }
         if q.imports.is_empty() {
@@ -321,11 +326,35 @@ pub async fn connect(
     if !q.imports.is_empty() || q.gateway.is_some() || q.remote_revision.is_some() {
         return Err(INVALID);
     }
+    if !q.audio_imports.is_empty() || audio::supported(&q.operation) {
+        if q.stream || up.external {
+            return Err(INVALID);
+        }
+        let items = if let Some(model) = q.model {
+            vec![audio::Import {
+                model,
+                public: q.public,
+                operation: Some(q.operation),
+            }]
+        } else {
+            q.audio_imports
+        };
+        let start = std::time::Instant::now();
+        let offers = audio::prepare(up, &catalog, &mut doc, node, &app_id, limit, items).await?;
+        let ids = offers
+            .iter()
+            .map(|o| o["id"].as_str().unwrap().to_owned())
+            .collect();
+        let digest = package::finish(&app, &s, doc, ids, draft).await?;
+        return Ok(Json(
+            json!({"digest":digest,"elapsed_ms":start.elapsed().as_millis(),"offer":offers[0],"offers":offers}),
+        ));
+    }
     let Some(id) = q.model else {
         let models = catalog
             .ids
             .iter()
-            .map(|id| json!({"id":id,"profiles":catalog.profiles[id],"media":catalog.media[id]}))
+            .map(|id| json!({"id":id,"profiles":catalog.profiles[id],"media":catalog.media[id],"audio_info":catalog.audio_info.get(id)}))
             .collect::<Vec<_>>();
         return Ok(Json(json!({"models":models})));
     };
@@ -348,17 +377,11 @@ pub async fn connect(
     let (profile, path, response) = match operation {
         CHAT => (CHAT_PROFILE, "/v1/chat/completions", "json-or-sse"),
         EMBED => ("openai.embeddings.v1", "/v1/embeddings", "json"),
-        DIARIZE if !up.external => ("zato.diarization.v1", "/v1/audio/diarize", "json"),
         "audio.speak" => ("openai.speech.v1", "/v1/audio/speech", "binary"),
-        VAD if !up.external => ("zato.vad.v1", "/v1/audio/vad", "json"),
         DECISION => ("typesafe.evaluate.v1", "/v1/systemone", "json"),
         _ => return Err(INVALID),
     };
-    let request = if matches!(operation, DIARIZE | VAD) {
-        "multipart"
-    } else {
-        "json"
-    };
+    let request = "json";
     let routes = doc["routes.yaml"]["routes"].as_array_mut().ok_or(INVALID)?;
     if !routes
         .iter()
@@ -446,15 +469,6 @@ pub async fn connect(
             if let Some(max) = q.max_input_chars {
                 offer["limits"]["max_input_chars"] = json!(max);
             }
-        }
-        DIARIZE | VAD => {
-            test_segments(up, endpoint, &id, operation).await?;
-            offer["parameters"] = if operation == DIARIZE {
-                json!(["file", "response_format"])
-            } else {
-                json!(["file"])
-            };
-            offer["limits"]["max_input_bytes"] = json!(8 * 1024 * 1024);
         }
         DECISION => {
             offer["features"] = json!(["choice", "score", "noul"]);

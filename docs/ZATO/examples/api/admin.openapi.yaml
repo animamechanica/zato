@@ -134,7 +134,25 @@ paths:
                 window: {$ref: '#/components/schemas/Window'}
                 model: {type: string}
                 operation:
-                  enum: [llm.chat, text.embed, decision.evaluate, audio.speak, audio.diarize, audio.vad]
+                  enum: [llm.chat, text.embed, decision.evaluate, audio.speak, audio.diarize,
+                    audio.vad, audio.transcribe, audio.realtime, audio.embed.speaker]
+                audio_imports:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  description: |
+                    Private OpenAI-compatible nodes only. Replaces top-level model,
+                    public and operation. Omit operation to test all supported
+                    audio input operations of that model.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [model]
+                    properties:
+                      model: {type: string}
+                      public: {type: string, maxLength: 256}
+                      operation:
+                        enum: [audio.transcribe, audio.realtime, audio.diarize, audio.vad, audio.embed.speaker]
                 voice: {type: string, pattern: '^[A-Za-z0-9._-]{1,128}$'}
                 max_input_chars: {type: integer, minimum: 1, maximum: 1048576}
                 max_output_bytes: {type: integer, minimum: 1, maximum: 268435456}
@@ -160,6 +178,14 @@ paths:
                         id: {type: string}
                         profiles: {type: array, items: {type: string}}
                         media: {type: array, items: {type: string}}
+                        audio_info:
+                          type: [object, 'null']
+                          properties:
+                            revision: {type: [string, 'null']}
+                            dimensions: {type: [integer, 'null']}
+                            response_formats: {type: [array, 'null'], items: {type: string}}
+                            max_seconds: {type: [integer, 'null']}
+                  offers: {type: array, items: {type: object}}
                   offer: {type: object}
                   digest: {type: string, pattern: '^[a-f0-9]{64}$'}
                   elapsed_ms: {type: integer, minimum: 0}
@@ -1026,7 +1052,7 @@ components:
     AnalyticsDimension:
       type: string
       enum: [tenant, key_id, node, model, operation, resolved, model_revision,
-        outcome, app]
+        outcome, app, provider]
       description: |
         Model retains the name sent by the caller. Resolved tracks its
         destination. Model revision refers to the selected offering.
@@ -1184,6 +1210,15 @@ components:
       required: [start, end, step, dropped, total, series, groups, group_count,
         filters, filters_truncated, metrics]
       properties:
+        active_realtime:
+          type: object
+          description: Currently open WebSockets matching the query filters, independent of the historical period.
+          required: [total, groups]
+          properties:
+            total: {type: integer, minimum: 0}
+            groups:
+              type: object
+              additionalProperties: {type: integer, minimum: 0}
         start:
           type: integer
           minimum: 0
@@ -1276,6 +1311,14 @@ components:
             required: [label, stats]
             properties:
               label: {type: string}
+              metrics:
+                type: object
+                description: Audio service metrics for this group as sum and sample count pairs.
+                additionalProperties:
+                  type: array
+                  minItems: 2
+                  maxItems: 2
+                  items: {type: number}
               stats:
                 $ref: '#/components/schemas/AnalyticsTotals'
         group_count:

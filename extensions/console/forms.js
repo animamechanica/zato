@@ -1609,8 +1609,8 @@ function addServer(values={}){
   };
 }
 
-function chooseModel(card,models,revision,back){
-  const names={'llm.chat':'Chat','text.embed':'Embeddings','decision.evaluate':'Decisions'};
+function chooseModel(card,models,revision,back,single=false){
+  const names={'audio.realtime':'Realtime','llm.chat':'Chat','text.embed':'Embeddings','decision.evaluate':'Decisions'};
   const list=models.filter(m=>m.profiles?.length);
   const valid=name=>/^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]{0,255}$/.test(name);
   const providers=new Set(snapshot.nodes.map(n=>n.provider));
@@ -1621,7 +1621,52 @@ function chooseModel(card,models,revision,back){
   };
   const format=msg("Начните с латинской буквы или цифры. Допустимы также _ . / : @ + -");
   const taken=msg("Имя уже занято. Выберите другое.");
+  const audio=list.filter(m=>m.audio_info);
+  const batch=audio.length>1||audio.some(m=>m.profiles.includes('audio.realtime'));
+  function chooseAudio(){
+    const choices=audio.map(({id,profiles,audio_info:info},i)=>{
+      const name=(owner(id)?card.node+'/':'')+id;
+      const operations=profiles.filter(op=>op.startsWith('audio.')&&op!=='audio.speak')
+        .map(op=>names[op]||appTypes[op]?.label||op);
+      const infoLine=[...operations,...(info.response_formats||[]),info.max_seconds&&info.max_seconds+' '+msg('с'),
+        info.dimensions&&info.dimensions+'D'].filter(Boolean).join(' · ');
+      return '<div class="inset"><label class="switchRow"><input type="checkbox" role="switch" checked data-audio="'+i+'">'+
+        '<span>'+code(id)+'<small>'+esc(infoLine)+'</small></span></label>'+
+        '<label'+(name===id?' hidden':'')+'>'+msg('Имя в ZATO')+'<input maxlength="256" id="audioName'+i+'" value="'+esc(name)+'"></label></div>';
+    });
+    form(msg("Аудиомодели"),'pulse',
+      '<p class="help">'+msg("Проверим выбранные модели на двух секундах тишины и откроем тестовое соединение Realtime.")+'</p>'+
+      choices.join('')+'<p role="status" id="progress" hidden>'+msg("Проверяем ответ сервера…")+'</p>',msg("Проверить"),async()=>{
+        const audio_imports=[];
+        for(const box of document.querySelectorAll('[data-audio]:checked')){
+          const i=box.dataset.audio,field=$('audioName'+i),name=field.value.trim();
+          if(!valid(name)||owner(name)||audio_imports.some(item=>item.public===name)){
+            field.parentElement.hidden=false;
+            return feedback(valid(name)?taken:format,field);
+          }
+          audio_imports.push({model:audio[i].id,public:name});
+        }
+        const progress=$('progress');
+        progress.hidden=false;
+        try{
+          const probe=await api(admin+'connect',{...card,audio_imports},revision);
+          const next=await api(admin+'console/inspect',{digest:probe.digest});
+          if(progress.isConnected)reviewPackage(revision,probe.digest,next,{...probe,card});
+        }catch(e){
+          if(e.message==='412'||e.message==='409')throw e;
+          feedback(e.code==='model_name_taken'?taken:msg("Проверка не прошла. Проверьте операцию, права ключа и формат ответа. Конфигурация не изменилась."));
+        }finally{progress.hidden=true}
+      });
+    $('cancel').textContent=msg('Назад');
+    $('cancel').onclick=()=>chooseModel(card,models,revision,back,true);
+    for(const box of document.querySelectorAll('[data-audio]'))box.onchange=()=>{
+      $('audioName'+box.dataset.audio).disabled=!box.checked;
+      $('submit').disabled=!document.querySelector('[data-audio]:checked');
+    };
+  }
+  if(batch&&!single&&audio.length===list.length)return chooseAudio();
   form(msg("Подключить модель"),'box',
+    (batch?'<button type="button" class="secondary" id="audioBatch">'+icon('pulse')+msg("Аудиомодели")+' · '+audio.length+'</button>':'')+
     '<div class="detailAction">'+code(card.node)+state(card.external?msg('Внешний'):msg('Частный'),card.external?'warn':'ok')+'</div>'+
     (list.length>10?'<input type="search" class="ui-control" id="narrowModels" placeholder="'+msg('Найти модель')+'">':'')+
     '<label>'+msg('Модель')+'<select id="linkModel" required>'+options(list.map(r=>[r.id,r.id]))+'</select></label>'+
@@ -1658,6 +1703,7 @@ function chooseModel(card,models,revision,back){
     });
   $('cancel').textContent=msg('Назад');
   $('cancel').onclick=back;
+  if($('audioBatch'))$('audioBatch').onclick=chooseAudio;
   const model=$('linkModel'),op=$('linkOperation');
   const occupied=m=>msg("Уже подключена на узле")+' '+[...new Set(m.offers.map(o=>o.node))].join(', ')+' · '+m.id;
   op.onchange=()=>{
@@ -1697,7 +1743,7 @@ function chooseModel(card,models,revision,back){
 }
 function probeSummary({offer,offers,elapsed_ms,card}){
   if(offers)return '<div class="inset">'+state(msg("Проверка пройдена"),'ok')+code(card.node)+
-    offers.map(o=>'<div>'+code(o.model)+' · '+esc(textOperations[o.operation]?.[0]||appTypes[o.operation]?.label||o.operation)+(o.features.includes('sse')?' · SSE':'')+'</div>').join('')+
+    offers.map(o=>'<div>'+code(o.model)+' · '+esc(textOperations[o.operation]?.[0]||appTypes[o.operation]?.label||(o.operation==='audio.realtime'?'Realtime':o.operation))+(o.features.includes('sse')?' · SSE':'')+'</div>').join('')+
     '<small>'+msg("Время проверки")+' · '+ms(elapsed_ms)+'</small></div>';
   return '<div class="inset">'+state(msg("Проверка пройдена"),'ok')+
     '<h3>'+esc(offer.model)+'</h3>'+

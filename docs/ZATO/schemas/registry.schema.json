@@ -196,6 +196,7 @@
                     "response_model": {"type":"string","minLength":1,"maxLength":256}
                   }
                 },
+                "audio_response_model": {"type":"string","minLength":1,"maxLength":256},
                 "upstream_model": {
                   "type": "string",
                   "minLength": 1,

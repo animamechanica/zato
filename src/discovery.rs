@@ -1,5 +1,6 @@
 //! Operator-only inventory. Only an independently checked, exact revision
 //! replacement can enter the automatic publication path.
+mod audio;
 mod connect;
 mod credential;
 mod relay;
@@ -45,6 +46,7 @@ struct Scan {
     ids: BTreeSet<String>,
     profiles: HashMap<String, Vec<String>>,
     media: HashMap<String, Vec<String>>,
+    audio_info: HashMap<String, audio::Info>,
     audio: HashMap<String, &'static str>,
     error: Option<&'static str>,
     missing: HashSet<String>,
@@ -164,7 +166,7 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
             "new"
         };
         rows.push(json!({
-            "id":id,"status":status,"profiles":profiles,"audio":scan.audio.get(id),"media":scan.media.get(id),
+            "id":id,"status":status,"profiles":profiles,"audio":scan.audio.get(id),"audio_info":scan.audio_info.get(id),"media":scan.media.get(id),
             "linked":existing.map(|(node,model)|json!({"node":node,"model":model})),
             "vectors":vectors && profiles.iter().any(|p|p==EMBED),
             "chat":profiles.iter().any(|p|p==CHAT)&&d.offerings.iter().any(|o|supported(o)&&o.operation==CHAT)
@@ -315,6 +317,11 @@ async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault>
         catalog
             .media
             .insert(id.to_owned(), crate::chat::media::advertised(row));
+        if catalog.profiles[id].iter().any(|op| audio::supported(op)) {
+            catalog
+                .audio_info
+                .insert(id.to_owned(), audio::Info::parse(row));
+        }
         if let Some(caps) = row["capabilities"].as_array()
             && let Some(kind) = ["diarization", "vad"]
                 .into_iter()

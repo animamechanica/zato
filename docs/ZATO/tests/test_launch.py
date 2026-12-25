@@ -115,9 +115,9 @@ class LaunchTests(unittest.TestCase):
         jsonschema.validate(example, query)
         windows = (1, 6, 24, 168, 720, 2160, 8760, 17520)
         for hours in windows:
-            for group in ('tenant', 'key_id', 'node', 'model'):
+            for group in ('tenant', 'key_id', 'node', 'model', 'provider'):
                 jsonschema.validate(dict(hours=hours, group=group), query)
-        for invalid in [dict(hours=12), dict(hours=17521), dict(group='provider'), dict(limit=5),
+        for invalid in [dict(hours=12), dict(hours=17521), dict(group='unknown'), dict(limit=5),
                         dict(filters={'node': ''}), dict(filters={'secret': 'x'})]:
             with self.subTest(invalid=invalid), self.assertRaises(jsonschema.ValidationError):
                 jsonschema.validate(example | invalid, query)

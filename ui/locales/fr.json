@@ -1075,5 +1075,16 @@
   "Резерв задан в конфигурации сервера.": "La réservation est définie dans la configuration du serveur.",
   "Дождитесь завершения запросов на переносимых узлах.": "Attendez la fin des requêtes en cours sur les nœuds sélectionnés.",
   "Шлюз обновляется. Повторите сохранение через минуту.": "La passerelle est en cours de mise à jour. Réessayez d’enregistrer dans une minute.",
-  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "La limite du groupe doit être au moins égale à celle du nœud {node} ({min})."
+  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "La limite du groupe doit être au moins égale à celle du nœud {node} ({min}).",
+  "Аудиомодели": "Modèles audio",
+  "Проверим выбранные модели на двух секундах тишины и откроем тестовое соединение Realtime.": "Test avec deux secondes de silence et une connexion Realtime pour les modèles en direct.",
+  "Обработка аудио, мс": "Traitement audio, ms",
+  "До первого черновика, мс": "Premier résultat partiel, ms",
+  "До первого результата, мс": "Premier résultat final, ms",
+  "От конца речи до результата, мс": "De l’envoi au résultat, ms",
+  "Сессии Realtime": "Sessions Realtime",
+  "Ошибки Realtime": "Erreurs Realtime",
+  "Разрывы Realtime": "Déconnexions Realtime",
+  "Фоновые задания вытеснены": "Tâches de fond interrompues",
+  "Сейчас в Realtime": "Connexions actives"
 }

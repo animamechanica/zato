@@ -219,6 +219,10 @@ impl IntoResponse for Fault {
             Json(json!({"error":{"code":self.1,"message":match self.1 {
                 "receipt_unavailable"=>"Квитанция недоступна с этим ключом или вытеснена.",
                 "invalid_key"=>"Проверьте ключ и срок его действия.",
+                "realtime_model_required"=>"Несколько моделей Realtime. Укажите model в адресе или настройте realtime/default.",
+                "realtime_model_forbidden"=>"У ключа нет доступа к модели Realtime.",
+                "invalid_realtime_intent"=>"Для распознавания речи используйте intent=transcription.",
+                "preempted"=>"Фоновая обработка уступила место интерактивному запросу. Повторите позже.",
                 "tenant_limit"=>"Заняты все места клиента. Завершите запрос или подождите.",
                 "key_limit"=>"Заняты все места ключа. Завершите запрос или подождите.",
                 "result_expired"=>"Срок хранения результата истёк. Повтор с тем же ключом не запустит генерацию.",
@@ -456,6 +460,7 @@ async fn models(
                     .collect();
                 row["provider_models"] = json!(names);
                 let model = r.model(canonical);
+                if let Some(m)=model { row["revision"]=json!(m.revision); }
                 if let Some(m) = model.filter(|m| {
                     m.operations
                         .iter()
@@ -568,7 +573,17 @@ async fn inference(
     Extension(proxies): Extension<TrustedProxies>,
     req: Request,
 ) -> Response {
-    let Some(route) = s.bundle.route_at(req.uri().path()) else {
+    let path = req.uri().path();
+    let route =
+        if path == "/v1/audio/embeddings" && !content_type(req.headers(), "application/json") {
+            s.bundle
+                .route_at("/api/v1/audio/embeddings")
+                .filter(|r| r.operation == SPEAKER)
+                .or_else(|| s.bundle.route_at(path))
+        } else {
+            s.bundle.route_at(path)
+        };
+    let Some(route) = route else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let id = Uuid::new_v4();
@@ -635,6 +650,19 @@ async fn inference(
         } else {
             crate::upload::parse(req, &mut q).await?
         };
+        // Old bundles bind JSON to a separate analysis profile. A newly
+        // discovered speaker offer serves both encodings from one binding.
+        if matches!(payload, dispatch::Payload::Analysis(_))
+            && q.profile == crate::audio::ANALYSIS
+            && let Some((model, _)) = s.bundle.registry.resolve_model(&q.model)
+            && s.bundle.registry.offerings(&model.id, None).any(|(_, o)| {
+                o.operation == SPEAKER
+                    && o.audio_response_model.is_some()
+                    && o.parameters.iter().any(|p| p == "audio_base64")
+            })
+        {
+            q.profile = "zato.speaker-embeddings.v1".into();
+        }
         if let dispatch::Payload::Responses(r) = &payload {
             let (system, other) = r.context_counts();
             trace.context(system, other);
@@ -670,12 +698,14 @@ async fn inference(
                 body,
                 buffer,
                 fingerprint,
+                audio_headers,
                 outcome,
             },
             _global,
             _key,
         )) => {
             let mut response = buffer.response(body);
+            response.headers_mut().extend(audio_headers);
             if let Some(fp) = fingerprint {
                 response
                     .headers_mut()

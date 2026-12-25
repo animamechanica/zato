@@ -139,6 +139,23 @@ impl Usage {
         }
     }
 
+    pub fn audio_metrics(&mut self, pcm_ms: Option<u64>, processing_ms: f64) {
+        if let Some(ms) = pcm_ms {
+            self.service
+                .insert("audio_seconds", (ms as f64 / 1000.).into());
+        }
+        if let Some(seconds) = self
+            .service
+            .get("audio_seconds")
+            .and_then(Value::as_f64)
+            .filter(|s| *s > 0.0)
+        {
+            self.service.insert("processing_ms", processing_ms.into());
+            self.service
+                .insert("rtf", (processing_ms / 1000. / seconds).into());
+        }
+    }
+
     pub fn from_speaker(body: &Value, quality: &Value) -> Self {
         let mut usage = Self::default();
         for name in ["normalize_ms", "embedding_ms"] {
@@ -190,6 +207,7 @@ impl Usage {
         for item in timing_fields(header, ',') {
             let mut fields = timing_fields(item, ';');
             let name = match fields.next().unwrap_or_default().trim() {
+                "separate" => "separate_ms",
                 "normalize" => "normalize_ms",
                 "api_queue" => "api_queue_ms",
                 "upstream" => "upstream_ms",
@@ -680,6 +698,12 @@ impl Trace {
         self.meta.app = Some(app);
         self.meta.tenant_id = Some(tenant.to_owned());
         self.meta.key_id = Some(key.to_owned());
+    }
+    pub fn app(&self) -> &str {
+        self.meta.app.as_deref().unwrap_or("unknown")
+    }
+    pub fn upstream_ms(&self) -> f64 {
+        self.upstream_wait.elapsed().as_secs_f64() * 1000.
     }
     pub fn elapsed(&self) -> std::time::Duration {
         self.started.elapsed()

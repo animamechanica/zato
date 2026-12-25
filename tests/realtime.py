@@ -1,5 +1,6 @@
 """Synthetic WebSocket client, model and optional isolated Traefik ingress."""
 import argparse
+import base64
 from contextlib import contextmanager
 import http.client
 import json
@@ -158,6 +159,55 @@ def expect_close(ws, expected):
             assert e.rcvd.reason == "finished"
 
 
+def transcription(root, server, default):
+    root.mkdir()
+
+    def profiles(registry, routes, bindings):
+        realtime(registry, routes, bindings)
+        first = "demo/live@r1"
+        second = "demo/other@r1"
+        registry["models"].append(dict(registry["models"][-1], id=second))
+        for node in registry["deployments"]:
+            offer = node["offerings"][-1]
+            offer["features"] = ["pcm16"]
+            node["offerings"].append(dict(offer, id="second", model=second, upstream_model="other"))
+        if default:
+            registry["aliases"]["realtime/default"] = first
+
+    with gateway(root, {"a": server}, extra=profiles) as (data, admin, op, _):
+        intent = "/v1/realtime?intent=transcription"
+        def grant(*models):
+            return issue(admin, op, providers=["a"], operations=[OP], models=list(models))
+        one = grant("demo/live@r1")
+        both = grant("demo/live@r1","demo/other@r1")
+        if not default:
+            assert rejected(data, both["secret"], 400, intent) == "realtime_model_required"
+        else:
+            rejected(data, grant("demo/other@r1")["secret"], 404, intent)
+        def report(key):
+            return call(admin, "/admin/v1/analytics", op, dict(hours=1, group="provider",
+                        filters=dict(key_id=key["key_id"], operation=OP, provider="a")))
+        for path, rate in ((intent, 16000), (ROUTE, 24000), (intent+"&model=live", 16000)):
+            grant_key = both if default else one
+            with open_session(data, grant_key["secret"], path) as ws:
+                assert ws.recv(3) == "ready"
+                assert report(grant_key)["active_realtime"] == dict(total=1, groups=dict(a=1))
+                assert report(one if default else both)["active_realtime"]["total"] == 0
+                audio = {"input": dict(format=dict(type="audio/pcm", rate=rate),
+                                       transcription=dict(model="demo/live@r1" if path == intent else "live"))}
+                ws.send(json.dumps(dict(type="session.update", session=dict(type="transcription", audio=audio))))
+                assert json.loads(ws.recv(3))["session"]["audio"]["input"]["transcription"]["model"] == "live-internal"
+                ws.send(json.dumps(dict(type="input_audio_buffer.append",
+                                       audio=base64.b64encode(bytes(rate*2)).decode())))
+                assert json.loads(ws.recv(3))["type"] == "input_audio_buffer.append"
+                audio["input"]["transcription"]["model"] = "demo/other@r1"
+                ws.send(json.dumps(dict(type="session.update", session=dict(audio=audio))))
+                expect_close(ws, 1008)
+            wait_until(lambda: not report(grant_key)["active_realtime"]["total"])
+        wait_until(lambda: report(grant_key)["metrics"].get("service.realtime_sessions") == [3,3])
+        assert report(grant_key)["metrics"]["service.audio_seconds"] == [3,3]
+
+
 def exercise(url, key, server, admin, op):
     before = len(server.sessions)
     rejected(url, op, 401)
@@ -307,6 +357,8 @@ def main():
     os.environ["ZATO_TRUSTED_PROXIES"] = "127.0.0.1/32" if args.ingress else ""
     with tempfile.TemporaryDirectory() as temp, upstream() as server, upstream() as spare:
         root = Path(temp)
+        transcription(root / "intent", server, False)
+        transcription(root / "default", server, True)
         with gateway(root, {"a": server, "b": spare}, extra=realtime) as (data, admin, op, log):
             key = issue(admin, op, operations=[OP], models=["demo/live@r1"])["secret"]
             exercise(data, key, server, admin, op)

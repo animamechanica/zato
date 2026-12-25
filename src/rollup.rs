@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub const DIMENSIONS: [&str; 9] = [
+pub const DIMENSIONS: [&str; 10] = [
     "tenant",
     "key_id",
     "node",
@@ -13,6 +13,7 @@ pub const DIMENSIONS: [&str; 9] = [
     "model_revision",
     "outcome",
     "app",
+    "provider",
 ];
 pub type Labels = [String; DIMENSIONS.len()];
 pub type Metrics = BTreeMap<String, (f64, usize)>;

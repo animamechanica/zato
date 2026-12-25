@@ -16,7 +16,7 @@ use std::{
 use tokio::sync::Semaphore;
 use zato::{
     history::History,
-    rollup::{DIMENSIONS, Summary, Totals},
+    rollup::{DIMENSIONS, Metrics, Summary, Totals},
 };
 
 static READERS: Semaphore = Semaphore::const_new(2);
@@ -54,9 +54,12 @@ pub async fn report(State(s): State<Shared>, req: Request) -> Result<Json<Value>
             .unwrap_or_default()
             .as_millis() as i64;
         let node = q.filters.get("node").cloned();
+        let provider = q.filters.get("provider").cloned();
         let selected_key = q.filters.get("key_id").cloned();
         let by_key = q.group == "key_id";
+        let sessions = s.realtime(&q.group, &q.filters);
         let mut report = aggregate(&history, q, now).map_err(|_| UNAVAILABLE)?;
+        report["active_realtime"] = sessions;
         // A selected key or a top group may fall outside the 1000 filter choices.
         let mut ids: Vec<_> = report["filters"]["key_id"]
             .as_array()
@@ -81,7 +84,10 @@ pub async fn report(State(s): State<Shared>, req: Request) -> Result<Json<Value>
             .deployments
             .iter()
             .filter(|d| {
-                node.as_ref().is_none_or(|selected| selected == &d.id)
+                provider
+                    .as_ref()
+                    .is_none_or(|selected| selected == &d.provider)
+                    && node.as_ref().is_none_or(|selected| selected == &d.id)
                     && s.upstreams.get(&d.id).is_some_and(|up| {
                         crate::telemetry::enabled(up, registry.provider(&d.provider))
                     })
@@ -148,7 +154,7 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
     let mut buckets: Vec<_> = (0..columns).map(|_| Summary::default()).collect();
     let mut hours = BTreeMap::<i64, usize>::new();
     let mut models = BTreeMap::<(String, String, String), Summary>::new();
-    let mut groups = BTreeMap::<String, Totals>::new();
+    let mut groups = BTreeMap::<String, (Totals, Metrics)>::new();
     let mut options = BTreeMap::<&str, BTreeSet<String>>::new();
     let mut truncated = false;
     let group = DIMENSIONS
@@ -182,10 +188,17 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
             return;
         }
         if at >= start && (matches_group || q.include_other_groups) {
-            groups
-                .entry(labels[group].clone())
-                .or_default()
-                .merge(&summary.totals);
+            let (totals, metrics) = groups.entry(labels[group].clone()).or_default();
+            totals.merge(&summary.totals);
+            if labels[4].starts_with("audio.") {
+                for (field, (sum, count)) in &summary.metrics {
+                    if field.starts_with("service.") {
+                        let m = metrics.entry(field.clone()).or_default();
+                        m.0 += sum;
+                        m.1 += count;
+                    }
+                }
+            }
         }
         if !matches_group {
             return;
@@ -229,12 +242,18 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         None
     };
     let mut ranked = groups.into_iter().collect::<Vec<_>>();
-    ranked.sort_by_key(|(_, t)| std::cmp::Reverse(t.requests));
+    ranked.sort_by_key(|(_, (t, _))| std::cmp::Reverse(t.requests));
     let group_count = ranked.len();
     let rows = ranked
         .into_iter()
         .take(200)
-        .map(|(label, t)| json!({"label":label,"stats":t.result()}))
+        .map(|(label, (t, metrics))| {
+            let mut row = json!({"label":label,"stats":t.result()});
+            if !metrics.is_empty() {
+                row["metrics"] = json!(metrics)
+            }
+            row
+        })
         .collect::<Vec<_>>();
     let unplaced = total.totals.requests.saturating_sub(hours.values().sum());
     let mut models = models.into_iter().collect::<Vec<_>>();

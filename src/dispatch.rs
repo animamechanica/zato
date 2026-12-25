@@ -40,6 +40,7 @@ pub enum Reply {
         body: Value,
         buffer: Output,
         fingerprint: Option<axum::http::HeaderValue>,
+        audio_headers: axum::http::HeaderMap,
         outcome: &'static str,
     },
     Stream(reqwest::Response, Permit, Kind),
@@ -70,6 +71,11 @@ pub async fn send(
             .routed(&binding.path, s.gateway_id, &q.hops, o)?
             .header("x-request-id", trace.id.to_string())
             .header(crate::forwarded::XFF, client_ip.to_string());
+        let request = if q.background {
+            request.header("x-ambient-priority", "background")
+        } else {
+            request
+        };
         let request = match payload {
             Payload::Chat(chat) => {
                 chat.model.clone_from(&o.upstream_model);
@@ -103,11 +109,27 @@ pub async fn send(
                 speech.bind(&o.upstream_model);
                 request.json(speech)
             }
-            Payload::Multipart(form) => request.multipart(
-                form.take()
+            Payload::Multipart(form) => {
+                let mut form = form
+                    .take()
                     .ok_or(UPSTREAM)?
-                    .text("model", o.upstream_model.clone()),
-            ),
+                    .text("model", o.upstream_model.clone());
+                let field = "timestamp_granularities[]";
+                if let Some(values) = q.values.get(field).and_then(Value::as_array) {
+                    let values: Vec<_> = values.iter().filter_map(Value::as_str).collect();
+                    // Audio Inference accepts a single field and rejects duplicates.
+                    if o.profile == crate::audio::TIMINGS
+                        || o.features.iter().any(|f| f == crate::audio::TIMINGS)
+                    {
+                        form = form.text(field, values.join(","));
+                    } else {
+                        for value in values {
+                            form = form.text(field, value.to_owned());
+                        }
+                    }
+                }
+                request.multipart(form)
+            }
         };
         // Check the grant after upload, slot reservation and serialization.
         // A retry is a new dispatch even if the first connect never succeeded.
@@ -128,6 +150,14 @@ pub async fn send(
             }
             Payload::Decision(_) => (TOTAL, Duration::from_secs(30)),
             Payload::Embeddings(_) => (TOTAL, Duration::from_secs(EMBED_HEADERS_SECS)),
+            Payload::Multipart(_)
+                if matches!(
+                    q.operation.as_str(),
+                    "audio.transcribe" | crate::audio::DIARIZE
+                ) =>
+            {
+                (Duration::from_secs(2460), Duration::from_secs(2100))
+            }
             _ => (Duration::from_secs(600), Duration::from_secs(120)),
         };
         let budget = total
@@ -185,6 +215,14 @@ pub async fn send(
         if upstream.status() != 200 {
             let error =
                 crate::http::provider::Rejection::from_response(&upstream, o.relay.is_some());
+            if error.status == 503
+                && matches!(payload, Payload::Multipart(_) | Payload::Analysis(_))
+                && !s.upstreams[&d.id].external
+                && crate::audio::preempted(upstream).await
+            {
+                trace.usage.service.insert("preemptions", 1.into());
+                return Err(Fault(503, "preempted"));
+            }
             permit.report(Verdict::HttpStatus(error), trace.elapsed());
             return Ok(Reply::Rejected(error));
         }
@@ -261,6 +299,11 @@ async fn decode_json(
     trace: &mut Trace,
     buffer: Output,
 ) -> Result<Reply, Fault> {
+    let audio_headers = if matches!(payload, Payload::Multipart(_) | Payload::Analysis(_)) {
+        crate::audio::headers(upstream.headers())
+    } else {
+        Default::default()
+    };
     let timings: Vec<_> = upstream
         .headers()
         .get_all("server-timing")
@@ -357,7 +400,11 @@ async fn decode_json(
     } else if let Some(header) = timings.first().and_then(|v| v.to_str().ok()) {
         trace.usage.server_timing(header);
     }
+    if matches!(payload, Payload::Multipart(_) | Payload::Analysis(_)) {
+        trace.usage.audio_metrics(q.audio_ms, trace.upstream_ms());
+    }
     Ok(Reply::Json {
+        audio_headers,
         body,
         buffer,
         fingerprint: fingerprint

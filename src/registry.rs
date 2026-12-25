@@ -189,6 +189,7 @@ pub struct Relay {
 
 #[derive(Deserialize, PartialEq)]
 pub struct Offer {
+    pub audio_response_model: Option<String>,
     pub relay: Option<Relay>,
     pub id: String,
     pub operation: String,
@@ -206,9 +207,14 @@ pub struct Offer {
 
 impl Offer {
     pub fn response_model(&self) -> &str {
-        self.relay
-            .as_ref()
-            .map_or(&self.upstream_model, |r| &r.response_model)
+        self.relay.as_ref().map_or_else(
+            || {
+                self.audio_response_model
+                    .as_deref()
+                    .unwrap_or(&self.upstream_model)
+            },
+            |r| &r.response_model,
+        )
     }
     pub fn dimensions(&self) -> Option<usize> {
         match self.domains.get("dimensions")? {
@@ -527,6 +533,10 @@ impl Bundle {
             }
             check_origin(d)?;
             for o in &d.offerings {
+                if o.audio_response_model.is_some() && (o.operation != SPEAKER || o.relay.is_some())
+                {
+                    return Err("invalid speaker response identity".into());
+                }
                 for (key, domain) in &o.domains {
                     if !o.parameters.contains(key)
                         || matches!(domain,Domain::Range{min,max} if min>max)

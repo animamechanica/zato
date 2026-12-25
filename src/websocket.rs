@@ -1,4 +1,5 @@
 //! One authenticated HTTP/1.1 upgrade, one pinned app, no replay.
+mod events;
 use crate::{
     dispatch::Reply,
     health::Verdict,
@@ -39,7 +40,8 @@ const TOTAL: Duration = Duration::from_secs(3600);
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Model {
-    model: String,
+    model: Option<String>,
+    intent: Option<String>,
 }
 
 pub struct Upgrade {
@@ -48,6 +50,41 @@ pub struct Upgrade {
     upstream: reqwest::Upgraded,
     offer: Permit,
     limit: u64,
+    session: events::Session,
+}
+
+fn default_model(s: &Shared, identity: &Identity, q: &selection::Request) -> Result<String, Fault> {
+    let r = &s.bundle.registry;
+    if !identity.policy.operations.contains(&q.operation) {
+        return Err(Fault(403, "operation_forbidden"));
+    }
+    if r.aliases.contains_key("realtime/default") {
+        return Ok("realtime/default".to_owned());
+    }
+    // An outage must not silently change the default. Consider configured
+    // routes and key scope, independent of temporary readiness and load.
+    let p = &identity.policy;
+    let mut choices = p.models.iter().filter(|id| {
+        r.offerings(id, Some((&q.operation, &q.profile)))
+            .any(|(d, o)| {
+                d.enabled
+                    && o.approved
+                    && p.providers.contains(&d.provider)
+                    && q.provider_pin.as_ref().is_none_or(|v| v == &d.provider)
+                    && q.deployment_pin.as_ref().is_none_or(|v| v == &d.id)
+                    && (!(p.private_only || q.private_only)
+                        || r.provider(&d.provider).is_some_and(|v| {
+                            v.processing_chain_private && v.data_policy == "private"
+                        }))
+            })
+    });
+    let first = choices
+        .next()
+        .ok_or(Fault(403, "realtime_model_forbidden"))?;
+    if choices.next().is_some() {
+        return Err(Fault(400, "realtime_model_required"));
+    }
+    Ok(first.clone())
 }
 
 pub async fn open(
@@ -74,10 +111,17 @@ pub async fn open(
         single(h, name)?;
     }
     let response = create_response_with_body(&req, Body::empty).map_err(|_| INVALID)?;
-    q.model = Query::<Model>::try_from_uri(req.uri())
+    let Model { model, intent } = Query::<Model>::try_from_uri(req.uri())
         .map_err(|_| INVALID)?
-        .0
-        .model;
+        .0;
+    if intent.as_deref().is_some_and(|s| s != "transcription") {
+        return Err(Fault(400, "invalid_realtime_intent"));
+    }
+    q.model = match model {
+        Some(id) => id,
+        None if intent.is_some() => default_model(s, identity, &q)?,
+        _ => return Err(INVALID),
+    };
     if q.model.is_empty() || q.model.len() > 256 {
         return Err(INVALID);
     }
@@ -133,7 +177,36 @@ pub async fn open(
     if !s.ready(&d.id) {
         return Err(UNAVAILABLE);
     }
+    let mut labels: std::collections::BTreeMap<_, _> = [
+        ("tenant", &identity.tenant_id),
+        ("key_id", &identity.key_id),
+        ("node", &d.id),
+        ("model", &q.model),
+        ("resolved", &o.model),
+        ("operation", &o.operation),
+        ("provider", &d.provider),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.clone()))
+    .collect();
+    labels.insert("app".to_owned(), trace.app().to_owned());
+    if let Some(m) = s.bundle.registry.model(&o.model) {
+        labels.insert("model_revision".into(), m.revision.clone());
+    }
     Ok(Reply::Switch(Box::new(Upgrade {
+        session: events::Session {
+            public: q.model,
+            resolved: o.model.clone(),
+            upstream: o.upstream_model.clone(),
+            labels,
+            strict: o.features.iter().any(|f| f == "pcm16"),
+            rate: 24000,
+            audio_us: 0,
+            max_seconds: o.limits.max_audio_seconds,
+            first: None,
+            commit: None,
+            errors: 0,
+        },
         response,
         client: hyper::upgrade::on(req),
         upstream,
@@ -142,11 +215,7 @@ pub async fn open(
     })))
 }
 
-async fn connect(
-    res: reqwest::Response,
-    key: &str,
-    trace: &mut Trace,
-) -> Result<reqwest::Upgraded, Fault> {
+fn validate(res: &reqwest::Response, key: &str) -> Result<(), Fault> {
     let h = res.headers();
     let header = |name| single(h, name).ok().flatten().unwrap_or_default();
     if res.status() != 101
@@ -160,6 +229,58 @@ async fn connect(
     {
         return Err(UPSTREAM);
     }
+    Ok(())
+}
+
+pub async fn probe(up: &crate::transport::Upstream, path: &str, id: &str) -> Result<(), Fault> {
+    timeout(WRITE, async {
+        let key = generate_key();
+        let res = up
+            .request(reqwest::Method::GET, path)
+            .version(Version::HTTP_11)
+            .query(&[("model", id)])
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", &key)
+            .send()
+            .await
+            .map_err(|_| UPSTREAM)?;
+        validate(&res, &key)?;
+        let socket = res.upgrade().await.map_err(|_| UPSTREAM)?;
+        let mut ws = App::from_raw_socket(
+            socket,
+            Role::Client,
+            Some(
+                WebSocketConfig::default()
+                    .max_message_size(Some(MAX_MESSAGE))
+                    .max_frame_size(Some(MAX_MESSAGE)),
+            ),
+        )
+        .await;
+        let msg = ws.next().await.ok_or(UPSTREAM)?.map_err(|_| UPSTREAM)?;
+        let event: serde_json::Value =
+            serde_json::from_str(msg.to_text().map_err(|_| UPSTREAM)?).map_err(|_| UPSTREAM)?;
+        if event["type"] != "session.created"
+            || event
+                .pointer("/session/audio/input/transcription/model")
+                .is_some_and(|v| v != id)
+        {
+            return Err(UPSTREAM);
+        }
+        let _ = ws.close(None).await;
+        Ok(())
+    })
+    .await
+    .map_err(|_| TIMEOUT)?
+}
+
+async fn connect(
+    res: reqwest::Response,
+    key: &str,
+    trace: &mut Trace,
+) -> Result<reqwest::Upgraded, Fault> {
+    validate(&res, key)?;
     trace.upstream(res.upgrade()).await.map_err(|_| UPSTREAM)
 }
 
@@ -172,7 +293,8 @@ impl Upgrade {
         // A duplex session has no unique request/response boundary. Measure
         // gateway and upstream latency only for the HTTP upgrade handshake.
         trace.hand_off();
-        let mut stop = key.watch(trace.id);
+        let mut session = self.session;
+        let mut stop = key.watch_stream(trace.id, Some(std::mem::take(&mut session.labels)));
         tokio::spawn(async move {
             let _permits = (global, key, self.offer);
             let Ok(Ok(socket)) = timeout(WRITE, self.client).await else {
@@ -190,7 +312,7 @@ impl Upgrade {
             let mut input = 0;
             let end = tokio::select! {
                 _=stop.2.changed()=>End::Stop(1001,"operator_stopped"),
-                result=timeout(TOTAL,relay(&mut client,&mut app,&mut trace,&mut input,self.limit))=>
+                result=timeout(TOTAL,relay(&mut client,&mut app,&mut trace,&mut input,self.limit,&mut session))=>
                     result.unwrap_or(End::Stop(1001,"deadline")),
             };
             let (code, outcome) = match end {
@@ -215,6 +337,7 @@ impl Upgrade {
                 }
             };
             tokio::join!(shutdown(client.get_mut()), shutdown(app.get_mut()));
+            session.finish(&mut trace, outcome);
             trace.websocket_end(input, code, outcome);
         });
         self.response
@@ -266,6 +389,7 @@ async fn relay(
     trace: &mut Trace,
     input: &mut usize,
     limit: u64,
+    session: &mut events::Session,
 ) -> End {
     let (mut incoming, mut outgoing) = (Rate::default(), Rate::default());
     loop {
@@ -274,7 +398,7 @@ async fn relay(
             msg=app.next()=>(false,msg),
             _=tokio::time::sleep(IDLE)=>return End::Stop(1001,"idle_timeout"),
         };
-        let msg = match event {
+        let mut msg = match event {
             Some(Ok(msg)) => msg,
             Some(Err(Error::Capacity(_))) => return End::Stop(1009, "message_too_large"),
             _ if from_client => return End::Stop(1001, "disconnected"),
@@ -313,6 +437,9 @@ async fn relay(
             }
         } else if !control {
             trace.record(msg.len());
+        }
+        if !control && let Err(end) = session.inspect(&mut msg, from_client, trace) {
+            return end;
         }
         let write = async {
             match (from_client, control) {

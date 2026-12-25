@@ -261,7 +261,16 @@ impl Upstream {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(3))
-            .read_timeout(Duration::from_secs(120));
+            .read_timeout(Duration::from_secs(
+                if d.offerings
+                    .iter()
+                    .any(|o| matches!(o.operation.as_str(), "audio.transcribe" | "audio.diarize"))
+                {
+                    2100
+                } else {
+                    120
+                },
+            ));
         // CGNAT space alone does not establish a trusted route. Bind every
         // connection (including reconnects) to the operator's VPN interface.
         if let Some(name) = vpn {

@@ -60,7 +60,7 @@ def access(admin, data, op, token):
     call(admin, REPORT, op, QUERY, 400, {"Content-Type": "text/plain"})
     call(admin, REPORT, op, dict(QUERY, filters={"tenant": "x"*4096}), 413)
     for bad in (dict(hours=0), dict(hours=2), dict(hours=-1), dict(hours="1"),
-                dict(group="provider"), dict(detail=True), dict(filters=[]),
+                dict(group="bad_group"), dict(detail=True), dict(filters=[]),
                 dict(filters={"node": ""}), dict(filters={"secret": MARKER}),
                 dict(filters={"key_id": 1})):
         call(admin, REPORT, op, dict(QUERY, **bad), 400)
@@ -170,7 +170,7 @@ def reports(admin, op, ids, rows):
 
     groups = dict(tenant={"alpha": 2, "beta": 19}, key_id=dict(zip(ids, [1, 1, 19])),
                   app={"my-editor": 2, "notes": 2, "curl": 1, "unknown": 16},
-                  node={"a-01": 19, "b-01": 2}, model={ALIAS: 20, MODEL: 1},
+                  provider={"a": 19, "b": 2}, node={"a-01": 19, "b-01": 2}, model={ALIAS: 20, MODEL: 1},
                   operation={"llm.chat":21},resolved={MODEL:21},model_revision={"test-r1":21},
                   outcome={row["outcome"]: 20 if row["outcome"] == "ok" else 1 for row in rows})
     for field, counts in groups.items():

@@ -1075,5 +1075,16 @@
   "Резерв задан в конфигурации сервера.": "The server configuration sets this reservation.",
   "Дождитесь завершения запросов на переносимых узлах.": "Wait for active requests on the selected nodes to finish.",
   "Шлюз обновляется. Повторите сохранение через минуту.": "The gateway is updating. Try saving again in a minute.",
-  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "The group limit cannot be lower than the limit for node {node} ({min})."
+  "Лимит группы не может быть ниже лимита узла {node} ({min}).": "The group limit cannot be lower than the limit for node {node} ({min}).",
+  "Аудиомодели": "Audio models",
+  "Проверим выбранные модели на двух секундах тишины и откроем тестовое соединение Realtime.": "Tests use two seconds of silence and a Realtime handshake for live models.",
+  "Обработка аудио, мс": "Audio processing, ms",
+  "До первого черновика, мс": "First partial transcript, ms",
+  "До первого результата, мс": "First final transcript, ms",
+  "От конца речи до результата, мс": "Commit to final result, ms",
+  "Сессии Realtime": "Realtime sessions",
+  "Ошибки Realtime": "Realtime errors",
+  "Разрывы Realtime": "Realtime disconnects",
+  "Фоновые задания вытеснены": "Background jobs preempted",
+  "Сейчас в Realtime": "Live connections"
 }

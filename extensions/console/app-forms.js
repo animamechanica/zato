@@ -124,7 +124,9 @@ function speechSettings(o){
   $('languageRow').hidden=language.disabled=!o.parameters.includes('language');
   if(transcribe){
     $('diarizeRow').hidden=$('diarize').disabled=!canDiarize(o);
-    $('diarize').checked=false;
+    const required=canDiarize(o)&&o.domains.response_format?.length===1;
+    $('diarize').checked=required;
+    if(required)$('diarize').disabled=true;
   }else{
     const voices=o.domains.voice||['serena'];
     const title=k=>k.split('_').map(s=>s.charAt(0).toUpperCase()+s.slice(1)).join(' ');
@@ -142,7 +144,12 @@ function audioUpload(model,offer,diarized){
   if(offer.operation==='audio.embed.speaker')body.append('dimensions',offer.dimensions);
   else if(offer.operation==='audio.transcribe'){
     if(!$('audioLanguage').disabled&&$('audioLanguage').value)body.append('language',$('audioLanguage').value);
-    if(diarized)body.append('response_format','diarized_json');
+    if(diarized){
+      body.append('response_format','diarized_json');
+      if(offer.parameters.includes('chunking_strategy'))body.append('chunking_strategy','auto');
+    }else if(offer.domains.response_format&&!offer.domains.response_format.includes('json')){
+      body.append('response_format',offer.domains.response_format[0]);
+    }
   }
   body.append('file',file,'audio.'+ext);
   return body;

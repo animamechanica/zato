@@ -265,7 +265,7 @@ pub(super) fn visit(
         // projects newer rows onto its known prefix, without rewriting them.
         if values.len() >= DIMENSIONS.len() {
             values.truncate(DIMENSIONS.len());
-        } else if matches!(values.len(), 4 | 8) {
+        } else if matches!(values.len(), 4 | 8 | 9) {
             values.resize_with(DIMENSIONS.len(), String::new);
         }
         let mut labels: Labels = values.try_into().map_err(|_| Error::InvalidQuery)?;

@@ -184,7 +184,13 @@ def exercise(data, admin, op, a, b, cloud):
     assert result["usage"]["audio_seconds"] == 1.2 and "analysis" not in result and "timings" not in result
     row = latest()
     assert row["usage_source"] == "provider"
-    assert row["usage"]["service"] == dict(quality, audio_seconds=1.2, single_speaker=0,
+    def measured(row):
+        metrics = row["usage"]["service"].copy()
+        elapsed = metrics.pop("processing_ms")
+        assert elapsed > 0
+        assert abs(metrics.pop("rtf") - elapsed / 1000 / metrics["audio_seconds"]) < 1e-8
+        return metrics
+    assert measured(row) == dict(quality, audio_seconds=1.2, single_speaker=0,
                                           normalize_ms=3, embedding_ms=29.5)
     # Separate independent faults with valid responses on a different key,
     # keeping the measured key's usage totals unchanged.
@@ -206,7 +212,7 @@ def exercise(data, admin, op, a, b, cloud):
     assert post(data, key, path=STT, extra=diar)["segments"][0]["speaker"] == "speaker_0"
     row = latest()
     assert row["usage_source"] == "mixed"
-    assert row["usage"]["service"] == dict(audio_seconds=3, diarized_segments=3, diarized_speakers=2,
+    assert measured(row) == dict(audio_seconds=3, diarized_segments=3, diarized_speakers=2,
                                           normalize_ms=4, vad_ms=0, decode_ms=20, diarization_ms=15)
     for b.mode in ("plain", "missing", "unassigned", "reversed"):
         post(data, key, 502, path=STT, extra=diar)
@@ -218,6 +224,9 @@ def exercise(data, admin, op, a, b, cloud):
                     filters={"key_id": grant["key_id"]}))
     wait_until(lambda: "service.diarized_segments" in report()["metrics"])
     metrics = {k: v for k, v in report()["metrics"].items() if k.startswith("service.")}
+    for name in ("service.processing_ms", "service.rtf"):
+        total, count = metrics.pop(name)
+        assert count == 2 and total > 0
     assert metrics == {"service.audio_seconds": [4.2, 2], "service.diarized_segments": [3, 1],
                        "service.diarized_speakers": [2, 1], "service.single_speaker": [0, 1],
                        "service.clean_duration_ms": [900, 1], "service.speech_ratio": [0.9, 1],
@@ -227,11 +236,11 @@ def exercise(data, admin, op, a, b, cloud):
     a.mode = b.mode = "standard"
     shared = dict(api_queue_ms=0, upstream_ms=15, normalize_ms=1.1, audio_seconds=2)
     post(data, key)
-    assert latest()["usage"]["service"] == dict(shared, **quality, embedding_ms=5)
+    assert measured(latest()) == dict(shared, **quality, embedding_ms=5)
     post(data, key, path=STT, headers=pin_a)
-    assert latest()["usage"]["service"] == dict(shared, vad_ms=1, decode_ms=2)
+    assert measured(latest()) == dict(shared, vad_ms=1, decode_ms=2)
     post(data, key, path=STT, extra=diar)
-    assert latest()["usage"]["service"] == dict(shared, vad_ms=1, decode_ms=2, audio_seconds=3,
+    assert measured(latest()) == dict(shared, vad_ms=1, decode_ms=2, audio_seconds=3,
                                                diarization_ms=10, diarized_segments=3, diarized_speakers=2)
     wait_until(lambda: report()["metrics"].get("service.upstream_ms") == [45, 3])
     assert report()["metrics"]["service.api_queue_ms"] == [0, 3]

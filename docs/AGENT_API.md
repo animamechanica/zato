@@ -323,7 +323,10 @@ active configuration and key permissions determine availability.
 - For `audio.realtime`, open a WebSocket at `/v1/realtime?model=live`.
   Here `live` is an example ID. URL-encode the model as a query value.
   Supply the Bearer token in the handshake header. Use WSS over TLS.
-  If this long-lived request disconnects, avoid automatic audio replay.
+  The same endpoint accepts `?intent=transcription` alone or with `model`.
+  Never replay audio automatically after disconnect. See the
+  [Audio Inference guide](AUDIO_INFERENCE.md) for private routes, session
+  updates, multipart formats, Ambient configuration and metrics.
 - For text embeddings, send a string or up to 32 strings. Store the
   fingerprint with the index and supply it at query time. A new
   fingerprint requires a separate index even if dimensions match. Cold
@@ -409,6 +412,7 @@ provider errors with local messages. Inspect the machine-readable code.
 | Provider HTTP | ZATO HTTP | `error.code` | Action |
 |---|---|---|---|
 | 429 | 429 | `provider_rate_limited` | Pause new calls to this provider. |
+| 503 | 503 | `preempted` | Private audio work yielded to interactive traffic. Reschedule without consuming a failure attempt. |
 | 503 | 503 | `provider_unavailable` | Check availability before new work. |
 | 408, 504 | 504 | `upstream_timeout` | Check whether the provider completed the request. |
 | 400, 413, 422 | 502 | `upstream_contract_error` | Check model parameters and provider size limits. |
@@ -496,7 +500,8 @@ the secret. Select the appropriate check before making changes.
    it. An empty `profiles` list rules out the wizard. Choose `audio.vad`
    for speech detection or `audio.diarize` for speaker separation. For
    speaker-labeled text, check for `diarized_json` on private
-   `audio.transcribe` offers.
+   `audio.transcribe` offers. A private node can publish several models
+   in one review using [audio_imports](AUDIO_INFERENCE.md).
 4. Repeat `POST connect` with `model` and `operation`. For an existing node,
    pass only `node`, `model`, `operation` and the options you need. Use
    `public` for an unused ZATO name, `stream` to test Chat SSE and `external`
@@ -836,7 +841,7 @@ grant = {
 
 Send `POST analytics` with a body such as `{"hours":24,"group":"node"}`.
 Valid hour counts are 1, 6, 24, 168, 720, 2160, 8760 and 17520. Use
-`tenant`, `key_id`, `app`, `node`, `model` (requested name), `operation`,
+`tenant`, `key_id`, `app`, `node`, `provider`, `model` (requested name), `operation`,
 `resolved` (destination), `model_revision` or `outcome` in `group` and
 `filters`. Interval boundaries are in Unix milliseconds.
 

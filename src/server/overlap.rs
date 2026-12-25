@@ -21,6 +21,8 @@ pub(super) struct Counts {
     pub groups: HashMap<String, usize>,
     pub owners: HashMap<String, usize>,
     pub streams: HashMap<String, String>,
+    #[serde(default)]
+    pub realtime: HashMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 pub(super) struct Overlap {

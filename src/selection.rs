@@ -31,6 +31,10 @@ pub struct Controls {
 #[derive(Default, Deserialize, Clone)]
 pub struct Request {
     #[serde(skip)]
+    pub background: bool,
+    #[serde(skip)]
+    pub audio_ms: Option<u64>,
+    #[serde(skip)]
     pub affinity: Option<String>,
     #[serde(skip)]
     pub hops: Vec<uuid::Uuid>,
@@ -165,6 +169,14 @@ fn check_controls<'a>(
 fn domain_support(o: &Offer, q: &Request) -> bool {
     o.domains.iter().all(|(name, domain)| {
         if !q.parameters.contains(name) {
+            // The transcription endpoint defaults to JSON. Some recognizers
+            // accept only explicitly requested speaker-labelled transcripts.
+            if q.operation == "audio.transcribe"
+                && name == "response_format"
+                && let Domain::Enum(options) = domain
+            {
+                return options.iter().any(|v| v == "json");
+            }
             return true;
         }
         let Some(value) = q.values.get(name) else {
@@ -339,7 +351,11 @@ fn rank_inner<'a>(
             "features"
         } else if o.output_fingerprint != *fingerprint {
             "fingerprint"
-        } else if q.input_bytes as u64 > o.limits.max_input_bytes
+        } else if q
+            .audio_ms
+            .zip(o.limits.max_audio_seconds)
+            .is_some_and(|(ms, cap)| ms > u64::from(cap) * 1000)
+            || q.input_bytes as u64 > o.limits.max_input_bytes
             || q.input_chars
                 .zip(o.limits.max_input_chars)
                 .is_some_and(|(n, max)| n > max)

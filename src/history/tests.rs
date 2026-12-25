@@ -87,7 +87,7 @@ fn migrates_v0_once_and_discards_individual_records() {
                 times.push(at);
                 assert_eq!(
                     labels,
-                    ["test", "key", "a", "chat", "", "", "", "ok", "unknown"]
+                    ["test", "key", "a", "chat", "", "", "", "ok", "unknown", ""]
                 );
                 assert_eq!(summary.metrics["gufo.queue_ms"], (8.0, 2));
                 let totals = summary.totals.result();

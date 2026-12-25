@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::{
     fs::File,
-    io::{AsyncSeekExt, AsyncWriteExt, BufWriter},
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter},
     sync::Semaphore,
     time::timeout,
 };
@@ -88,7 +88,16 @@ impl Speech {
 }
 
 pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
-    if q.profile == crate::audio::ANALYSIS {
+    if let Some(priority) = single(req.headers(), "x-ambient-priority")? {
+        if priority != "background" {
+            return Err(INVALID);
+        }
+        q.private_only = true;
+        q.background = true;
+    }
+    if q.profile == crate::audio::ANALYSIS
+        || q.operation == SPEAKER && crate::http::content_type(req.headers(), "application/json")
+    {
         return crate::audio::parse(req, q).await;
     }
     if matches!(
@@ -245,7 +254,13 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
         } else {
             matches!(
                 key.as_str(),
-                "model" | "language" | "prompt" | "response_format" | "temperature"
+                "model"
+                    | "language"
+                    | "prompt"
+                    | "response_format"
+                    | "temperature"
+                    | "chunking_strategy"
+                    | "timestamp_granularities[]"
             )
         };
         if field.file_name().is_some() || !allowed {
@@ -276,6 +291,21 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
             q.model = value;
             continue;
         }
+        if key == "timestamp_granularities[]" {
+            let options = q
+                .values
+                .entry(key.clone())
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or(INVALID)?;
+            if !matches!(value.as_str(), "word" | "segment") || options.iter().any(|v| v == &value)
+            {
+                return Err(INVALID);
+            }
+            options.push(json!(value));
+            q.parameters.insert(key.clone());
+            continue;
+        }
         if !q.parameters.insert(key.clone()) {
             return Err(INVALID);
         }
@@ -290,6 +320,7 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
             "response_format" if !crate::audio::format(q, &value) => {
                 return Err(INVALID);
             }
+            "chunking_strategy" if value != "auto" => return Err(INVALID),
             "temperature" => json!(
                 value
                     .parse::<f64>()
@@ -302,6 +333,24 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
         q.values.insert(key.clone(), parsed);
         form = form.text(key, value);
     }
+    if q.parameters.contains("timestamp_granularities[]")
+        && !q
+            .values
+            .get("response_format")
+            .is_some_and(|v| v == "verbose_json")
+    {
+        return Err(INVALID);
+    }
+    if q.operation == "audio.transcribe"
+        && q.values
+            .get("response_format")
+            .is_some_and(|v| v == "ambient_json")
+    {
+        q.private_only = true;
+        if q.profile != crate::audio::TIMINGS {
+            q.features.insert(crate::audio::TIMINGS.into());
+        }
+    }
     let size = written.load(Relaxed) as u64;
     if size == 0 || q.model.is_empty() {
         return Err(INVALID);
@@ -309,6 +358,11 @@ async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Faul
     q.input_bytes = read.load(Relaxed) as i64;
     file.flush().await.map_err(|_| FULL)?;
     let mut file = file.into_inner();
+    file.rewind().await.map_err(|_| FULL)?;
+    // Check decoded PCM length without loading a recording into memory.
+    let mut head = vec![0; size.min(65536) as usize];
+    file.read_exact(&mut head).await.map_err(|_| FULL)?;
+    q.audio_ms = crate::audio::wav_ms(&head, size);
     file.rewind().await.map_err(|_| FULL)?;
     let contents = ReaderStream::with_capacity(file, 64 * 1024).inspect(move |_| {
         let _ = &slot;

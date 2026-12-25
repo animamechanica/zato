@@ -331,6 +331,25 @@ impl Server {
         result
     }
 
+    pub fn realtime(&self, group: &str, filters: &BTreeMap<String, String>) -> serde_json::Value {
+        let live = self.live.lock().unwrap();
+        let other = live
+            .pair
+            .as_ref()
+            .and_then(|p| p.read().ok())
+            .unwrap_or_default();
+        let mut groups = BTreeMap::new();
+        let mut total = 0;
+        for labels in live.counts.realtime.values().chain(other.realtime.values()) {
+            if filters.iter().all(|(k, v)| labels.get(k) == Some(v)) {
+                total += 1;
+                if let Some(name) = labels.get(group) {
+                    *groups.entry(name).or_insert(0) += 1;
+                }
+            }
+        }
+        json!({"total":total,"groups":groups})
+    }
     pub fn streams(&self) -> Vec<serde_json::Value> {
         let live = self.live.lock().unwrap();
         let mut rows: Vec<_> = live
@@ -1361,11 +1380,21 @@ pub async fn serve(
 pub struct StreamStop(Shared, uuid::Uuid, pub tokio::sync::watch::Receiver<bool>);
 impl Permit {
     pub fn watch(&self, id: uuid::Uuid) -> StreamStop {
+        self.watch_stream(id, None)
+    }
+    pub fn watch_stream(
+        &self,
+        id: uuid::Uuid,
+        realtime: Option<BTreeMap<String, String>>,
+    ) -> StreamStop {
         let Scope::Key(key, _) = &self.scope else {
             unreachable!()
         };
         let (tx, rx) = tokio::sync::watch::channel(false);
         let mut live = self.server.live.lock().unwrap();
+        if let Some(labels) = realtime {
+            live.counts.realtime.insert(id.to_string(), labels);
+        }
         live.streams.insert(id, (key.clone(), tx));
         if live.pair.is_some() {
             live.counts.streams.insert(id.to_string(), key.clone());
@@ -1378,6 +1407,7 @@ impl Drop for StreamStop {
     fn drop(&mut self) {
         let mut live = self.0.live.lock().unwrap();
         live.streams.remove(&self.1);
+        live.counts.realtime.remove(&self.1.to_string());
         if live.pair.is_some() {
             live.counts.streams.remove(&self.1.to_string());
             let _ = live.publish();

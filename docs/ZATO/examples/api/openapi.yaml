@@ -3,11 +3,11 @@ info:
   title: ZATO public API subset
   version: 0.3.0-design
   description: |
-    Chat, music jobs, synchronous images and decision evaluation. Availability
+    Chat, audio input, music jobs, synchronous images and decision evaluation. Availability
     depends on the active bundle and the data key. The server URL is an
     example. The operator API has a separate specification.
 
-    Use a data bearer on every request, including downloads. Send JSON
+    Use a data bearer on every request, including downloads. Send JSON by default
     without content encoding or query parameters. Generation and decision
     requests allow up to 8 MiB, subject to tighter offering limits. The
     gateway returns X-Request-ID and Cache-Control no-store.
@@ -16,6 +16,122 @@ servers:
 security:
 - BearerKey: []
 paths:
+  /v1/models:
+    get:
+      operationId: models
+      summary: List models and revisions visible to the data key
+      responses:
+        '200': {description: OpenAI model list with revision and provider_models}
+  /v1/audio/transcriptions:
+    post:
+      operationId: transcribe
+      description: |
+        Use the formats advertised by the selected offer. Use verbose_json for
+        timestamps and diarized_json for a joint transcript. Only verified
+        private routes accept ambient_json. The multipart limit includes framing.
+      parameters:
+        - name: x-ambient-priority
+          in: header
+          schema: {type: string, enum: [background]}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              properties:
+                model: {type: string}
+                file: {type: string, format: binary}
+                language: {type: string}
+                response_format: {enum: [json, verbose_json, diarized_json, ambient_json]}
+                chunking_strategy: {const: auto}
+                'timestamp_granularities[]':
+                  type: array
+                  uniqueItems: true
+                  items: {enum: [word, segment]}
+      responses:
+        '200':
+          description: Transcript with optional speaker labels or timestamps
+          headers:
+            x-ambient-model: {schema: {type: string}}
+            x-ambient-model-revision: {schema: {type: string}}
+            x-ambient-diarization-model: {schema: {type: string}}
+            Server-Timing: {schema: {type: string}}
+        '413': {description: Upload or audio duration exceeds the limit}
+        '503': {description: Inspect error.code for preempted or unavailability}
+  /v1/audio/diarize:
+    post:
+      operationId: diarize
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [model, file]
+              properties:
+                model: {type: string}
+                file: {type: string, format: binary}
+                response_format: {enum: [json, ambient_json]}
+      responses:
+        '200': {description: Speaker segments or provider-specific turns}
+  /v1/audio/vad:
+    post:
+      operationId: speechActivity
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: &audioFile
+              type: object
+              required: [model, file]
+              properties:
+                model: {type: string}
+                file: {type: string, format: binary}
+      responses:
+        '200': {description: Speech segments}
+  /v1/audio/embeddings:
+    post:
+      operationId: speakerEmbedding
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              allOf:
+                - *audioFile
+                - type: object
+                  properties:
+                    dimensions: {type: integer, minimum: 1}
+          application/json:
+            schema:
+              type: object
+              required: [model, schema_version, operation, request_id, sample_rate, channels, encoding, audio_base64]
+              properties:
+                model: {type: string}
+                schema_version: {const: 2}
+                operation: {const: analyze}
+                request_id: {type: string, minLength: 1, maxLength: 128}
+                sample_rate: {type: integer, minimum: 8000, maximum: 192000}
+                channels: {const: 1}
+                encoding: {const: pcm_f32le_base64}
+                audio_base64: {type: string, contentEncoding: base64}
+      responses:
+        '200': {description: Speaker embedding or private JSON analysis}
+  /v1/realtime:
+    get:
+      operationId: realtimeTranscription
+      description: |
+        HTTP/1.1 WebSocket upgrade. Require model or intent or both. Intent
+        alone selects realtime/default or the sole eligible model for this key.
+        The model and deployment are pinned until disconnect.
+      parameters:
+        - {name: intent, in: query, schema: {const: transcription}}
+        - {name: model, in: query, schema: {type: string}}
+      responses:
+        '101': {description: WebSocket transcription session}
+        '400': {description: Invalid query or ambiguous realtime model}
   /api/v1/catalog:
     get:
       operationId: catalog

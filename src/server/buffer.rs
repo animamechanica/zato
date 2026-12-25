@@ -47,7 +47,10 @@ impl Server {
         route: &Binding,
         headers: &HeaderMap,
     ) -> Result<Option<Permit>, Fault> {
-        if route.request != "json" {
+        if route.request != "json"
+            && !(route.operation == zato::registry::SPEAKER
+                && crate::http::content_type(headers, "application/json"))
+        {
             return Ok(None);
         }
         // Unknown-length bodies must fit at the route's maximum before reading.
@@ -72,6 +75,9 @@ impl Server {
         ) || (q.operation == zato::registry::CHAT
             && !q.features.contains("sse")
             && q.features.iter().any(|f| f.starts_with("output_")));
+        let media = media
+            || q.operation == "audio.transcribe"
+                && (q.parameters.contains("response_format") || q.input_bytes > 8 * 1024 * 1024);
         let ceiling = if media { 32 * MIB } else { MIB };
         let limit = offer
             .limits
