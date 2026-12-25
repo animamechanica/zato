@@ -213,15 +213,20 @@ pub async fn send(
         };
         trace.headers(upstream.status().as_u16());
         if upstream.status() != 200 {
-            let error =
+            let mut error =
                 crate::http::provider::Rejection::from_response(&upstream, o.relay.is_some());
-            if error.status == 503
+            if matches!(error.status, 429 | 503)
                 && matches!(payload, Payload::Multipart(_) | Payload::Analysis(_))
                 && !s.upstreams[&d.id].external
-                && crate::audio::preempted(upstream).await
+                && let Some(fault) = crate::audio::scheduler_error(upstream).await
             {
-                trace.usage.service.insert("preemptions", 1.into());
-                return Err(Fault(503, "preempted"));
+                if fault.1 == "preempted" {
+                    trace.usage.service.insert("preemptions", 1.into());
+                }
+                // Yielding work is not a node failure. Keep the bounded
+                // Retry-After value, but leave rescheduling to the worker.
+                error.fault = fault;
+                return Ok(Reply::Rejected(error));
             }
             permit.report(Verdict::HttpStatus(error), trace.elapsed());
             return Ok(Reply::Rejected(error));

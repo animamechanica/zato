@@ -38,8 +38,8 @@ class Inference(Provider):
         res = dict(text=PRIVATE)
         status = 200
         if self.server.preempt:
-            status = 503
-            res = dict(error=dict(code="preempted", message=PRIVATE))
+            status, code = self.server.preempt
+            res = dict(error=dict(code=code, message=PRIVATE))
         elif model == "vector":
             res = dict(model="vendor/vector", model_revision="v3", object="list", data=[],
                        analysis=dict(embedding=None, quality={}))
@@ -58,6 +58,8 @@ class Inference(Provider):
         self.send_header("X-Ambient-Diarization-Model", "turns")
         self.send_header("X-Ambient-Other", PRIVATE)
         self.send_header("Set-Cookie", PRIVATE)
+        if status != 200:
+            self.send_header("Retry-After", "3")
         self.end_headers()
         self.wfile.write(json.dumps(res).encode())
 
@@ -106,6 +108,8 @@ def exercise(server, admin, data, op):
         c.close()
         assert r.status == status, (status, r.status, result.get("error"))
         assert not r.getheader("X-Ambient-Other") and not r.getheader("Set-Cookie")
+        if status in (429, 503):
+            assert r.getheader("Retry-After") == "3" and r.getheader("x-should-retry") == "false"
         if status != 200:
             assert PRIVATE not in str(result)
             return result["error"]["code"]
@@ -129,9 +133,10 @@ def exercise(server, admin, data, op):
     assert send(device, fields=[("response_format","ambient_json")])["text"] == PRIVATE
     assert server.observed[-1][:2] == ("recognizer", "background")
     before = len(server.observed)
-    server.preempt = True
-    assert send(status=503) == "preempted"
-    assert len(server.observed) == before + 1
+    for status, code in ((503,"preempted"), (429,"inference_busy")):
+        server.preempt = (status, code)
+        assert send(status=status) == code
+    assert len(server.observed) == before + 2
     server.preempt = False
     def report(key):
         return call(admin, ADMIN+"/analytics", op, dict(hours=1, group="provider",

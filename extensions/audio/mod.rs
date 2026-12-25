@@ -215,11 +215,16 @@ pub fn headers(source: &axum::http::HeaderMap) -> axum::http::HeaderMap {
     out
 }
 
-pub async fn preempted(mut response: reqwest::Response) -> bool {
+pub async fn scheduler_error(mut response: reqwest::Response) -> Option<Fault> {
+    let fault = match response.status().as_u16() {
+        503 => Fault(503, "preempted"),
+        429 => Fault(429, "inference_busy"),
+        _ => return None,
+    };
     if !crate::http::content_type(response.headers(), "application/json")
         || response.content_length().is_some_and(|n| n > 8192)
     {
-        return false;
+        return None;
     }
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         let mut bytes = Vec::new();
@@ -230,7 +235,7 @@ pub async fn preempted(mut response: reqwest::Response) -> bool {
                 }
                 Ok(None) => {
                     return serde_json::from_slice::<Value>(&bytes)
-                        .is_ok_and(|v| v["error"]["code"] == "preempted");
+                        .is_ok_and(|v| v["error"]["code"] == fault.1);
                 }
                 _ => return false,
             }
@@ -238,6 +243,7 @@ pub async fn preempted(mut response: reqwest::Response) -> bool {
     })
     .await
     .unwrap_or(false)
+    .then_some(fault)
 }
 
 #[cfg(test)]

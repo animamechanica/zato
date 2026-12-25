@@ -411,6 +411,7 @@ provider errors with local messages. Inspect the machine-readable code.
 
 | Provider HTTP | ZATO HTTP | `error.code` | Action |
 |---|---|---|---|
+| 429 | 429 | `inference_busy` | Private audio scheduler is busy. Respect Retry-After and back off. |
 | 429 | 429 | `provider_rate_limited` | Pause new calls to this provider. |
 | 503 | 503 | `preempted` | Private audio work yielded to interactive traffic. Reschedule without consuming a failure attempt. |
 | 503 | 503 | `provider_unavailable` | Check availability before new work. |

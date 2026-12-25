@@ -100,7 +100,9 @@ Set `x-ambient-priority: background` on offline work. Read the actual
 `x-ambient-model`, `x-ambient-model-revision`, `x-ambient-diarization-model`
 and numeric `Server-Timing` stages when supplied. If a private provider
 returns HTTP 503 with `error.code=preempted`, reschedule without counting
-a failed attempt. Other 503 codes follow normal backoff. The gateway strips
+a failed attempt. For HTTP 429 with `inference_busy`, respect `Retry-After`
+and apply scheduler backoff. Gateway quota errors and generic 503s use
+normal error handling. The gateway strips
 provider error text.
 
 ## Live sessions

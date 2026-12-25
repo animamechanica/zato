@@ -222,6 +222,7 @@ impl IntoResponse for Fault {
                 "realtime_model_required"=>"Несколько моделей Realtime. Укажите model в адресе или настройте realtime/default.",
                 "realtime_model_forbidden"=>"У ключа нет доступа к модели Realtime.",
                 "invalid_realtime_intent"=>"Для распознавания речи используйте intent=transcription.",
+                "inference_busy"=>"Очередь обработки аудио заполнена. Повторите позже.",
                 "preempted"=>"Фоновая обработка уступила место интерактивному запросу. Повторите позже.",
                 "tenant_limit"=>"Заняты все места клиента. Завершите запрос или подождите.",
                 "key_limit"=>"Заняты все места ключа. Завершите запрос или подождите.",
