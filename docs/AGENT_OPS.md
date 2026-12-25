@@ -306,7 +306,10 @@ SIGTERM has a bounded grace period. Use `upgrade` for long streams.
 
 For `start state`, run this in the installation directory to create and
 verify a control database snapshot. The destination must be a new file.
-Keep `snapshots` outside the repository and public artifacts.
+Keep `snapshots` outside the repository and public artifacts. On Unix, backup
+and restore sync the file and its containing directory before reporting success.
+If publication fails, a destination may already exist. Check it before retrying
+with a fresh name. The snapshot does not contain bundles or node secrets.
 
 ```sh
 (

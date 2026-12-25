@@ -73,6 +73,13 @@ impl Store {
         create.create_new(true).write(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut create, 0o600);
+        #[cfg(unix)]
+        let directory = fs::File::open(
+            destination
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?;
         let file = create.open(&tmp)?;
         let result = (|| -> Result<Value> {
             let mut db = Connection::open(&tmp)?;
@@ -89,7 +96,14 @@ impl Store {
             fs::hard_link(&tmp, destination)?;
             Ok(report)
         })();
-        fs::remove_file(tmp)?;
+        let cleanup = fs::remove_file(tmp);
+        // Both names are in the same directory. Commit both changes before
+        // acknowledging publication, even if removing the temporary name failed.
+        #[cfg(unix)]
+        if result.is_ok() {
+            directory.sync_all()?;
+        }
+        cleanup?;
         result
     }
 }
