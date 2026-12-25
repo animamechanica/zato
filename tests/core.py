@@ -439,8 +439,6 @@ def main():
         with gateway(Path(temp), {"a": a, "b": b}) as (data, admin, op, path):
             key, restricted = access(data, admin, op, a, b)
             token = key["secret"]
-            if args.slow:
-                deadline(data, token, a, b)
             streaming(data, admin, op, key, restricted, a, b)
             failure_paths(data, token, a, b)
             fallback(data, token, a, b)
@@ -456,6 +454,11 @@ def main():
             final = call(admin, CONSOLE, op)["requests"][0]
             assert final["code"] == 503
             logs(path, [op, token, restricted], final["id"])
+    if args.slow:
+        # Keep timeout and health-probe history out of the failover fixture.
+        with tempfile.TemporaryDirectory() as temp, backend() as a, backend() as b, gateway(
+                Path(temp), {"a": a, "b": b}) as (data, admin, op, _):
+            deadline(data, issue(admin, op)["secret"], a, b)
 
 
 if __name__ == "__main__":

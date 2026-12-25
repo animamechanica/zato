@@ -11,6 +11,7 @@ import time
 
 import chat
 import guest_https
+import results
 import wire
 
 
@@ -33,7 +34,7 @@ def proxy(folder, url):
             chat.connect = wire.connect = plain
 
 
-def run(root, app):
+def run(root, app, cases):
     chat.mock_chat.bundle(root, {"a": app}, wire.setup, extra=wire.media.audio)
     policy = dict(models=[chat.mock_chat.MODEL, "demo/stt@r1"],
                   operations=["llm.chat", "audio.transcribe"])
@@ -53,6 +54,7 @@ def run(root, app):
                         chat.measure(address, token, mode, target, chat.WARM, worker)
                         row = chat.measure(address, token, mode, target, chat.SAMPLES, worker)
                         print(json.dumps(dict(profile=kind, series=turn+1, path=name, **row)))
+                        cases[f"{kind}/{turn+1}/{name}"] = row
                         values[name] = row["ms"]
                         if token:
                             expected += chat.WARM + chat.SAMPLES
@@ -86,11 +88,13 @@ if __name__ == "__main__":
         app.server_port = parent.recv()
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            within_budget = run(root, app)
+            cases = {}
+            within_budget = run(root, app, cases)
             pressure = root / "pressure"
             pressure.mkdir()
             chat.mock_chat.bundle(pressure, {"a": app}, chat.configure)
-            chat.blocked(pressure)
+            cases["blocked"] = chat.blocked(pressure)
+            results.save("linux", cases, chat.BIN, chat.CLIENTS, chat.WARM, chat.SAMPLES)
             assert within_budget, "latency budget exceeded"
     finally:
         app.terminate()

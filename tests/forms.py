@@ -229,7 +229,7 @@ def main():
         ) as (data, admin, op, path):
             sink.mode = "ok"
             if args.layout:
-                run_browser(args, admin, data, op, None, Path(__file__).with_name("layout.cjs"), timeout=180)
+                run_browser(args, admin, data, op, None, Path(__file__).with_name("layout.cjs"), timeout=300)
                 return
             initial = call(admin, ADMIN + "/config", op)
             stage = root / "staged" / "next"
@@ -240,7 +240,9 @@ def main():
                 args.origin = f"http://127.0.0.1:{a.server_port}"
                 run_browser(args, admin, data, op, digest, Path(__file__).with_name("walk.cjs"))
                 return
-            run_browser(args, admin, data, op, digest)
+            # Whole-console wall clock on a shared runner. Playwright still
+            # enforces the much shorter per-interaction timeouts.
+            run_browser(args, admin, data, op, digest, timeout=300)
             state = call(admin, CONSOLE, op)
             assert not state["logging"]["local"] and not state["logging"]["otel"]
             assert len(sink.calls) == (1 if args.browser == "webkit" else 0)

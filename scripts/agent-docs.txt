@@ -1,5 +1,6 @@
 llms.txt
 docs/AGENT_API.md
+docs/AUDIO_INFERENCE.md
 docs/AGENT_SETUP.md
 docs/AGENT_OPS.md
 docs/DECISIONS.md

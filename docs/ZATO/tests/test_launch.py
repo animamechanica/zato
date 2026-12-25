@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -41,12 +42,11 @@ class LaunchTests(unittest.TestCase):
         schema = json.loads((ROOT / 'schemas/key-policy.schema.json').read_text())
         policy = json.loads((ROOT / 'examples/api/key-policy.json').read_text())
         api = yaml.safe_load((ROOT / 'examples/api/admin.openapi.yaml').read_text())
-        self.assertEqual(set(api['paths']), {'/admin/v1/' + path for path in (
-            'status', 'config', 'config/validate', 'config/activate', 'connect',
-            'discovery', 'route-preview', 'logging', 'analytics', 'deployments',
-            'deployments/{id}/settings', 'deployments/{id}/drain', 'keys',
-            'keys/{id}/settings', 'keys/{id}/revoke')})
-        self.assertTrue(all(path.startswith('/admin/v1/') for path in api['paths']))
+        # Catch newly registered endpoints too. tests/admin_contract.py checks
+        # each documented method against the running gateway's Allow header.
+        router = (ROOT.parents[1] / 'src/admin.rs').read_text()
+        routes = re.findall(r'\.route\(\s*"(/admin/v1/[^"]+)"', router)
+        self.assertCountEqual(routes, api['paths'].keys())
         schema.pop('$schema')
         self.assertEqual(api['components']['schemas']['KeyPolicy'], schema)
         jsonschema.validate(policy, schema)

@@ -897,7 +897,169 @@ paths:
                   minLength: 1
               required:
               - reason
+  /admin/v1/deployments/{id}/key:
+    post:
+      operationId: replaceDeploymentKey
+      summary: Verify and replace an upstream credential
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {$ref: '#/components/parameters/ActiveRevision'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                key: {type: string, writeOnly: true}
+              required: [key]
+      responses:
+        '200': {description: Credential verified and revision activated}
+  /admin/v1/console:
+    get:
+      operationId: consoleSnapshot
+      responses:
+        '200': {description: Operator dashboard snapshot}
+  /admin/v1/console/inspect:
+    post:
+      operationId: inspectPackage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                digest: {type: string, pattern: '^[a-f0-9]{64}$'}
+              required: [digest]
+      responses:
+        '200': {description: Changes and impact of a staged package}
+  /admin/v1/console/packages:
+    get:
+      operationId: consolePackages
+      responses:
+        '200': {description: Available staged packages}
+  /admin/v1/console/session:
+    post:
+      operationId: rememberOperator
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      responses:
+        '200': {description: Private operator session credential}
+  /admin/v1/console/logout:
+    post:
+      operationId: forgetOperator
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      responses:
+        '200': {description: Session forgotten}
+  /admin/v1/groups:
+    post:
+      operationId: editCapacityGroup
+      parameters:
+        - {$ref: '#/components/parameters/ActiveRevision'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                action: {type: string, enum: [create, update, delete]}
+                id: {type: string}
+                limit: {type: integer, minimum: 1}
+                reserve_for: {type: string}
+                add_nodes: {type: array, items: {type: string}}
+                reason: {type: string}
+              required: [action, id, reason]
+      responses:
+        '200': {description: Updated configuration revision}
+  /admin/v1/tenants/search:
+    post:
+      operationId: searchTenants
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                search: {type: string}
+                offset: {type: integer, minimum: 0}
+              required: [search, offset]
+      responses:
+        '200': {description: Page of matching clients}
+  /admin/v1/tenants/access:
+    post:
+      operationId: setTenantAccess
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                tenant: {type: string}
+                enabled: {type: boolean}
+                reason: {type: string}
+              required: [tenant, enabled, reason]
+      responses:
+        '200': {description: Updated client access}
+  /admin/v1/rehearse:
+    post:
+      operationId: rehearseRoutes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                digest: {type: string, pattern: '^[a-f0-9]{64}$'}
+                cases: {type: array, items: {$ref: '#/components/schemas/Preview'}}
+              required: [digest, cases]
+      responses:
+        '200': {description: Route comparisons against a staged package}
+  /admin/v1/check-model:
+    post:
+      operationId: checkModel
+      summary: Send a test chat request to the selected node
+      parameters:
+        - {$ref: '#/components/parameters/ActiveRevision'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                node: {type: string}
+                model: {type: string}
+                stream: {type: boolean}
+                external: {type: boolean}
+              required: [node, model, stream, external]
+      responses:
+        '200': {description: Check ran. Inspect outcome for the provider result.}
 components:
+  parameters:
+    ActiveRevision:
+      name: If-Match
+      in: header
+      required: true
+      description: Quoted active revision
+      schema: {type: string}
+    Console:
+      name: X-Zato-Console
+      in: header
+      required: true
+      schema: {type: string, const: '1'}
   securitySchemes:
     Operator:
       type: http

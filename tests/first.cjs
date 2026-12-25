@@ -15,10 +15,11 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
         [...document.querySelectorAll('#panel:not([hidden])')].every(m=>m.scrollWidth<=m.clientWidth)),name);
       if(process.env.ZATO_SHOTS==='-')console.log('PNG',name.replaceAll('.','-'),(await page.screenshot()).toString('base64'));
     };
-    const publish=async (name,label)=>{
+    const publish=async (name,label,model)=>{
       await page.click('#submit');
       await page.getByText('Проверка пройдена',{exact:true}).waitFor();
-      assert((await page.innerText('#edit')).includes('local · '+label));
+      const summary=await page.locator('#edit .inset').filter({hasText:'Проверка пройдена'}).innerText();
+      for(const field of ['local',model,label])assert(summary.split(/\s*·\s*|\n/).includes(field),field);
       if(label==='Озвучить текст'){
         await page.locator('#edit details:has-text("Параметры запроса") summary').click();
         assert.match(await page.innerText('#edit'),/Голос · test/);
@@ -39,7 +40,7 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
     await page.fill('#serverId','local');
     await page.click('#submit');
     await page.selectOption('#linkModel','tiny');
-    await publish('first-chat','Chat');
+    await publish('first-chat','Chat','tiny');
     for(const [name,operation,label] of [
       ['silero-vad','audio.vad','Найти участки речи'],
       ['nemotron-3-diarization','audio.diarize','Разделить по говорящим'],
@@ -55,7 +56,7 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
         await page.fill('#probeChars','5000');
       }
       await shot('first-'+operation);
-      await publish('first-review-'+operation,label);
+      await publish('first-review-'+operation,label,name);
     }
     await page.click('nav a[href="#keys"]');
     await page.click('#action');

@@ -14,6 +14,7 @@ import psutil
 from websockets.sync.client import connect as websocket
 
 import chat
+import results
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import media
 import realtime
@@ -106,7 +107,7 @@ def setup(registry):
         offer["limits"]["max_inflight"] = 32
 
 
-def compare(root, app, live):
+def compare(root, app, live, measurements):
     if live:
         operations, models = [realtime.OP], ["demo/live@r1"]
         cases = [("ws", live_client, "ws")]
@@ -130,6 +131,7 @@ def compare(root, app, live):
                 row = chat.measure(target, token, param, process, chat.SAMPLES, fn)
                 if label == "multipart":
                     row["file_MiB_s"] = round(chat.SAMPLES * len(CHUNK) / 2**20 / row["wall_s"], 1)
+                measurements[f"{label}/{path}"] = row
                 print(json.dumps(dict(profile=label, path=path, **row)), flush=True)
                 if not direct:
                     expected += 2 * chat.CLIENTS if live else chat.WARM + chat.SAMPLES
@@ -149,6 +151,7 @@ def main():
     print(json.dumps(dict(os=platform.platform(), cpu_count=os.cpu_count(),
                           clients=chat.CLIENTS, warm=chat.WARM, samples=chat.SAMPLES)))
     mock_chat.BIN = chat.BIN
+    measurements = {}
     for live in (False, True):
         parent, child = Pipe(duplex=False)
         app = Process(target=upstream, args=(child, live))
@@ -157,10 +160,11 @@ def main():
             assert parent.poll(5)
             app.server_port = parent.recv()
             with tempfile.TemporaryDirectory() as temp:
-                compare(Path(temp), app, live)
+                compare(Path(temp), app, live, measurements)
         finally:
             app.terminate()
             app.join(timeout=4)
+    results.save("wire", measurements, chat.BIN, chat.CLIENTS, chat.WARM, chat.SAMPLES)
 
 
 if __name__ == "__main__":

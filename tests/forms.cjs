@@ -49,6 +49,11 @@ async function run(page) {
       await page.screenshot({path:process.env.ZATO_SHOTS+'/'+name+'.png',animations:'disabled'});
     }
   };
+  const dismissPanel=async()=>{
+    await page.keyboard.press('Escape');
+    // WebKit can deliver history.back() after the closing animation finishes.
+    await page.waitForFunction(()=>document.getElementById('panel').hidden&&!history.state?.zatoPanel);
+  };
   const nav=async name=>{
     await page.click('nav a[href="#'+name+'"]');
     await shown('nav a[aria-current][href="#'+name+'"]');
@@ -419,7 +424,7 @@ async function run(page) {
   await page.setInputFiles('#dataFile',await file.path());
   await page.waitForFunction(()=>document.getElementById('dataKey').value.startsWith('zk_'));
   await storage(true);
-  await page.keyboard.press('Escape');
+  await dismissPanel();
   await nav('nodes');
   await page.locator('tbody .more').first().click();
   await page.getByRole('button',{name:'Проверить demo/chat@r1',exact:true}).click();
@@ -464,7 +469,7 @@ async function run(page) {
   await page.locator('#edit details:has(#trial) summary').press('Enter');
   await click('rehearse');
   await page.getByText(/Было доступно/).waitFor();
-  await page.keyboard.press('Escape');
+  await dismissPanel();
   await nav('keys');
   await click('action');
   await page.fill('#tenant','browser-client');

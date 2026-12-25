@@ -43,3 +43,5 @@ Start with [llms.txt](llms.txt) or choose a guide.
 - [Run, upgrade or roll back the gateway](docs/AGENT_OPS.md)
 
 If your agent cannot read the repository, run `sh scripts/package-agent-docs.sh` and attach `target/llms-full.txt` to the chat. The Linux archive includes `llms-full.txt`, individual guides and OpenAPI specifications.
+
+[Testing](docs/TESTING.md) · [Apache License 2.0](LICENSE)

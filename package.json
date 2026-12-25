@@ -1,0 +1,11 @@
+{
+  "name": "zato-tests",
+  "private": true,
+  "scripts": {
+    "browsers": "playwright install chromium webkit",
+    "test": "make test-browser"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

@@ -16,13 +16,14 @@ import threading
 import time
 
 import psutil
+import results
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mock_chat
 from core import ADMIN, call, chat, connect, issue, wait_until
 from mock_chat import ALIAS, ROOT, ROUTE, USAGE
 
-BIN = ROOT / "target/release/zato"
+BIN = Path(os.environ.get("ZATO_BENCH_BIN", ROOT / "target/release/zato")).resolve()
 CLIENTS, WARM, SAMPLES = 8, 100, 1000
 MODEL = "a-internal"
 DIRECT = "/engine/chat"
@@ -166,7 +167,7 @@ def measure(url, key, stream, process, count=SAMPLES, worker=client):
                 fds=peak_fd, wall_s=round(elapsed, 4))
 
 
-def compare(root, app):
+def compare(root, app, cases):
     with tempfile.TemporaryFile() as logs, router(root, logs) as (proc, url, key, admin, op):
         for stream in (False, True):
             for address, credential, pid in [(f"http://127.0.0.1:{app.server_port}", "", app.pid),
@@ -174,6 +175,7 @@ def compare(root, app):
                 target = psutil.Process(pid)
                 measure(address, credential, stream, target, WARM)
                 result = measure(address, credential, stream, target)
+                cases[("sse" if stream else "json") + ("/gateway" if credential else "/direct")] = result
                 print("SSE" if stream else "JSON", "gateway" if credential else "direct", result)
         # Writer may trail the last response. Wait for 3 events per request.
         time.sleep(.25)
@@ -214,6 +216,7 @@ def blocked(root):
         assert dropped.is_set()
         thread.join(timeout=2)
         print("PASS blocked collector, 2200 successful calls, loss reported", metrics)
+        return metrics
 
 
 def main():
@@ -230,10 +233,12 @@ def main():
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             mock_chat.bundle(root, {"a": app}, configure)
-            compare(root, app)
+            cases = {}
+            compare(root, app, cases)
             (root / "pressure").mkdir()
             mock_chat.bundle(root / "pressure", {"a": app}, configure)
-            blocked(root / "pressure")
+            cases["blocked"] = blocked(root / "pressure")
+            results.save("chat", cases, BIN, CLIENTS, WARM, SAMPLES)
     finally:
         app.terminate()
         app.join(timeout=4)

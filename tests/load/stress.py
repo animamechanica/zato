@@ -11,6 +11,7 @@ import threading
 import time
 
 import chat
+import results
 import core
 import wire
 
@@ -54,7 +55,7 @@ def slow_reader(url, key, ready):
         conn.close()
 
 
-def run(root, app):
+def run(root, app, cases):
     chat.mock_chat.bundle(root, {"a": app}, wire.setup, extra=wire.media.audio)
     policy = dict(models=[chat.mock_chat.MODEL, "demo/tts@r1"],
                   operations=["llm.chat", "audio.speak"])
@@ -80,6 +81,7 @@ def run(root, app):
 
             def batch(label):
                 result = chat.measure(url, key, False, target)
+                cases[label] = result
                 print(label, result)
 
             core.call(url, chat.ROUTE, key, core.chat())
@@ -131,7 +133,9 @@ if __name__ == "__main__":
         assert parent.poll(5)
         peer.server_port = parent.recv()
         with tempfile.TemporaryDirectory() as work:
-            run(Path(work), peer)
+            cases = {}
+            run(Path(work), peer, cases)
+            results.save("stress", cases, chat.BIN, chat.CLIENTS, chat.WARM, chat.SAMPLES)
     finally:
         peer.terminate()
         peer.join(timeout=4)
