@@ -8,10 +8,15 @@ info:
     example. The operator API has a separate specification.
 
     Use a data bearer on every request, including downloads. Send JSON without
-    query parameters. JSON inference POSTs accept a single gzip member with
-    Content-Encoding gzip and Content-Type application/json. Both the compressed
+    query parameters. JSON inference POSTs with Content-Type application/json
+    optionally accept a single gzip member (Content-Encoding gzip) or a single
+    standard Brotli stream (Content-Encoding br). Both the compressed
     and expanded body must fit the route limit. Policy and offering limits apply
-    to expanded bytes. This does not enable compressed multipart or event streams.
+    to expanded bytes. Multipart uploads do not accept compression.
+    Accept-Encoding negotiates gzip or br separately for JSON and SSE responses.
+    Brotli wins equal weights. Omit the header for identity. HTTP 406 indicates
+    no acceptable encoding. Decode SSE incrementally before parsing events.
+    WebSockets, audio streams and binary downloads stay uncompressed.
     Generation and decision
     requests allow up to 8 MiB, subject to tighter offering limits. The
     gateway returns X-Request-ID and Cache-Control no-store.

@@ -1096,7 +1096,7 @@
   "Провайдер отклонил запрошенное число токенов.": "The provider rejected the requested token count.",
   "Проверка ключа": "Key verification",
   "Ожидание данных клиента": "Waiting for client input",
-  "Распаковка gzip": "gzip decompression",
+  "Распаковка запроса": "Request decompression",
   "Разбор и проверка JSON": "JSON parsing and validation",
   "Выбор узла": "Node selection",
   "Подготовка запроса": "Request preparation",
@@ -1105,6 +1105,9 @@
   "Чтение ответа узла": "Reading node response",
   "Обработка ответа": "Response processing",
   "Паузы при выдаче потока": "Stream delivery pauses",
+  "Сжатие ответа": "Response compression",
+  "Сжатый ответ, байт": "Compressed response, bytes",
+  "Ошибка сжатия ответа": "Response compression failed",
   "Сжатый запрос, байт": "Compressed request, bytes",
   "Полный разбор SSE": "Fully parsed SSE events",
   "Причины сбоев": "Failure reasons",
@@ -1129,5 +1132,6 @@
   "Конфигурация изменилась": "Configuration changed",
   "Узел стал недоступен": "Node became unavailable",
   "Некорректный gzip": "Invalid gzip",
+  "Некорректный Brotli": "Invalid Brotli",
   "Таймаут загрузки запроса": "Request upload timed out"
 }

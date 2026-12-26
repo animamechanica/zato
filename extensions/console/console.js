@@ -22,7 +22,8 @@ const rejectionLabels={outside_hours:msg("Вне расписания"),provider
   stream_error:msg("Ошибка в потоке"),model_mismatch:msg("Узел ответил другой моделью"),
   invalid_response:msg("Приложение вернуло некорректный ответ."),response_size:msg("Ответ слишком большой"),
   config_changed:msg("Конфигурация изменилась"),availability_changed:msg("Узел стал недоступен"),
-  gzip_decode:msg("Некорректный gzip"),upload_timeout:msg("Таймаут загрузки запроса")};
+  gzip_decode:msg("Некорректный gzip"),br_decode:msg("Некорректный Brotli"),
+  compression_error:msg("Ошибка сжатия ответа"),upload_timeout:msg("Таймаут загрузки запроса")};
 const reasonText=id=>Object.hasOwn(rejectionLabels,id)?rejectionLabels[id]:id;
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
 const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;

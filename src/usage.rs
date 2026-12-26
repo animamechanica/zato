@@ -607,14 +607,21 @@ struct TraceEvent<'a> {
 /// Only gateway-defined field names and reason codes. Never provider text.
 #[derive(Default, Serialize)]
 pub struct Diagnostics {
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub stage_ms: BTreeMap<&'static str, f64>,
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "stage_millis"
+    )]
+    stage_ms: BTreeMap<&'static str, Duration>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wire_bytes: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dialed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_encoding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wire_output_bytes: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -624,9 +631,17 @@ pub struct Diagnostics {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rejected: Vec<(&'static str, String)>,
 }
+// Sum before rounding. Per-chunk floating point additions can change on
+// a JSON round trip and lose sub-microsecond work on long streams.
+fn stage_millis<S: serde::Serializer>(
+    times: &BTreeMap<&'static str, Duration>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(times.iter().map(|(k, t)| (k, t.as_micros() as f64 / 1000.)))
+}
 impl Diagnostics {
     pub fn add(&mut self, stage: &'static str, duration: Duration) {
-        *self.stage_ms.entry(stage).or_default() += duration.as_micros() as f64 / 1000.;
+        *self.stage_ms.entry(stage).or_default() += duration;
     }
 }
 pub struct Trace {
@@ -947,6 +962,20 @@ impl Drop for Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compression_timing_rounds_only_at_serialization() {
+        let mut d = Diagnostics::default();
+        for _ in 0..84 {
+            d.add("compress", Duration::from_nanos(500));
+        }
+        let row = serde_json::to_value(&d).unwrap();
+        assert_eq!(row["stage_ms"]["compress"], 0.042);
+        assert_eq!(
+            serde_json::from_str::<Value>(&row.to_string()).unwrap(),
+            row
+        );
+    }
     use serde_json::json;
 
     #[test]

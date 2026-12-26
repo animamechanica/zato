@@ -53,6 +53,8 @@ def call(url, path, key, payload=None, status=200, headers=None):
     try:
         body = response.read()
         assert response.status == status, (path, status, response.status)
+        if response.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
         if not body and status == 404:
             return {}
         assert UUID(response.headers["X-Request-ID"]).version == 4

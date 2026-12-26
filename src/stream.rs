@@ -1,6 +1,10 @@
 //! The downstream body owns the response, admission permits and trace.
 //! Dropping it closes the upstream read without claiming remote cancellation.
-use crate::{health::Verdict, server::Permit};
+use crate::{
+    health::Verdict,
+    http::encoding::{Coding, Encoder},
+    server::Permit,
+};
 use axum::{
     body::{Body, Bytes},
     response::{IntoResponse, Response},
@@ -334,6 +338,7 @@ pub fn relay(
     mut trace: Trace,
     permits: (Permit, Permit, Permit),
     kind: Kind,
+    coding: Option<Coding>,
 ) -> Response {
     trace.status = Some(200);
     let artifact = matches!(kind, Kind::Artifact(_));
@@ -364,10 +369,18 @@ pub fn relay(
     } else {
         trace.hand_off();
     }
+    let coding = coding.filter(|_| observer.is_some());
+    let encoder = coding.map(|c| {
+        let start = std::time::Instant::now();
+        let writer = Encoder::new(c);
+        trace.diagnostics.response_encoding = Some(c.name());
+        trace.diagnostics.add("compress", start.elapsed());
+        writer
+    });
     let stop = permits.1.watch(trace.id);
-    let initial = Some((upstream, trace, permits, observer, stop));
+    let initial = Some((upstream, trace, permits, observer, stop, encoder));
     let stream = unfold(initial, move |state| async move {
-        let (mut upstream, mut trace, permits, mut observer, mut stop) = state?;
+        let (mut upstream, mut trace, permits, mut observer, mut stop, mut encoder) = state?;
         loop {
             let next = tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk());
             let result = tokio::select! {
@@ -417,11 +430,30 @@ pub fn relay(
                             permits.2.report(Verdict::Valid, trace.elapsed());
                             obs.reported = true;
                         }
-                        trace.stream_progress(obs.token, outcome, Some(obs.events));
                     }
-                    trace.record(chunk.len());
+                    let original = chunk.len();
+                    if let Some(writer) = &mut encoder {
+                        let start = std::time::Instant::now();
+                        match writer.chunk(&chunk) {
+                            Ok(data) => chunk = data,
+                            Err(e) => {
+                                trace.diagnostics.failure = Some("compression_error");
+                                trace.finish(200, "incomplete");
+                                return Some((Err(e), None));
+                            }
+                        }
+                        trace.diagnostics.add("compress", start.elapsed());
+                        *trace.diagnostics.wire_output_bytes.get_or_insert(0) += chunk.len();
+                    }
+                    if let Some(obs) = &observer {
+                        trace.stream_progress(obs.token, obs.outcome(), Some(obs.events));
+                    }
+                    trace.record(original);
                     trace.hand_off();
-                    Some((Ok(chunk), Some((upstream, trace, permits, observer, stop))))
+                    Some((
+                        Ok(chunk),
+                        Some((upstream, trace, permits, observer, stop, encoder)),
+                    ))
                 }
                 Ok(Ok(None)) if observer.is_none() && trace.bytes > 0 => {
                     if !artifact {
@@ -433,6 +465,23 @@ pub fn relay(
                 Ok(Ok(None))
                     if let Some(outcome) = observer.as_ref().and_then(Observer::outcome) =>
                 {
+                    if let Some(writer) = encoder {
+                        let start = std::time::Instant::now();
+                        let tail = writer.finish();
+                        trace.diagnostics.add("compress", start.elapsed());
+                        match tail {
+                            Ok(data) => {
+                                *trace.diagnostics.wire_output_bytes.get_or_insert(0) += data.len();
+                                trace.finish(200, outcome);
+                                return Some((Ok(Bytes::from(data)), None));
+                            }
+                            Err(e) => {
+                                trace.diagnostics.failure = Some("compression_error");
+                                trace.finish(200, "incomplete");
+                                return Some((Err(e), None));
+                            }
+                        }
+                    }
                     trace.finish(200, outcome);
                     None
                 }
@@ -453,11 +502,15 @@ pub fn relay(
             };
         }
     });
-    (
+    let mut res = (
         [("content-type", mime), ("x-accel-buffering", "no")],
         Body::from_stream(stream),
     )
-        .into_response()
+        .into_response();
+    if let Some(c) = coding {
+        c.mark(&mut res);
+    }
+    res
 }
 
 #[cfg(test)]

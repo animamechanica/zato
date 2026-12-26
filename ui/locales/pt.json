@@ -1096,7 +1096,7 @@
   "Провайдер отклонил запрошенное число токенов.": "O provedor recusou a quantidade de tokens solicitada.",
   "Проверка ключа": "Verificação da chave",
   "Ожидание данных клиента": "Espera pelos dados do cliente",
-  "Распаковка gzip": "Descompressão gzip",
+  "Распаковка запроса": "Descompressão da solicitação",
   "Разбор и проверка JSON": "Análise e validação de JSON",
   "Выбор узла": "Seleção do nó",
   "Подготовка запроса": "Preparação da solicitação",
@@ -1105,6 +1105,9 @@
   "Чтение ответа узла": "Leitura da resposta do nó",
   "Обработка ответа": "Processamento da resposta",
   "Паузы при выдаче потока": "Pausas na entrega do fluxo",
+  "Сжатие ответа": "Compressão da resposta",
+  "Сжатый ответ, байт": "Resposta comprimida, bytes",
+  "Ошибка сжатия ответа": "Falha ao comprimir a resposta",
   "Сжатый запрос, байт": "Solicitação compactada, bytes",
   "Полный разбор SSE": "Eventos SSE analisados por completo",
   "Причины сбоев": "Causas de falhas",
@@ -1129,5 +1132,6 @@
   "Конфигурация изменилась": "Configuração alterada",
   "Узел стал недоступен": "Nó ficou indisponível",
   "Некорректный gzip": "gzip inválido",
+  "Некорректный Brotli": "Brotli inválido",
   "Таймаут загрузки запроса": "Tempo de envio esgotado"
 }

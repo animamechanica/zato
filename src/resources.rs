@@ -465,6 +465,7 @@ pub async fn resource(
                 trace,
                 (global, key, offer),
                 Kind::Artifact(mime),
+                None,
             )),
         ),
         Ok((Follow::Status(body), _, _)) => http::buffered(trace, Json(body), "ok"),

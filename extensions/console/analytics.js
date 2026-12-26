@@ -40,7 +40,7 @@ const metricNames={
   ms:msg("Общее время, мс"),gateway_ms:msg("Обработка в ZATO, мс"),upstream_ms:msg("Ожидание узла с сетью, мс"),
   gateway_ttft_ms:msg("ZATO до первого токена")+', '+msg("мс"),
   gateway_stream_ms:msg("ZATO при передаче SSE")+', '+msg("мс"),sse_events:msg("События SSE"),
-  wire_bytes:msg("Сжатый запрос, байт"),sse_full_parse:msg("Полный разбор SSE"),
+  wire_bytes:msg("Сжатый запрос, байт"),wire_output_bytes:msg("Сжатый ответ, байт"),sse_full_parse:msg("Полный разбор SSE"),
   headers_ms:msg("До заголовков, мс"),ttfb_ms:msg("До первого байта, мс"),
   ttft_ms:msg("До первого токена SSE, мс"),input_bytes:msg("Вход, байт"),output_bytes:msg("Выход, байт"),
   attempts:msg("Попытки"),prompt_tokens:msg("Токены на входе"),completion_tokens:msg("Токены на выходе"),
@@ -303,20 +303,24 @@ function heatView(data){
     (hours.length?hourGrid(cells):'<p>'+msg("Нет замеров за период")+'</p>');
 }
 const stageNames={
-  auth:msg("Проверка ключа"),upload:msg("Ожидание данных клиента"),inflate:msg("Распаковка gzip"),
+  auth:msg("Проверка ключа"),upload:msg("Ожидание данных клиента"),inflate:msg("Распаковка запроса"),
   parse:msg("Разбор и проверка JSON"),routing:msg("Выбор узла"),serialize:msg("Подготовка запроса"),
   headers:msg("Ожидание заголовков узла"),connect:msg("В том числе подключение"),body:msg("Чтение ответа узла"),
-  response:msg("Обработка ответа"),stream:msg("ZATO при передаче SSE"),downstream:msg("Паузы при выдаче потока")
+  response:msg("Обработка ответа"),compress:msg("Сжатие ответа"),stream:msg("ZATO при передаче SSE"),downstream:msg("Паузы при выдаче потока")
 };
 function requestDiagnostics(v){
   const issues=(v.rejected||[]).map(([reason,id])=>nodeLabel(id)+' · '+reasonText(reason));
   if(v.failure)issues.unshift(reasonText(v.failure));
   const alert=issues.map(text=>'<p class="warn">'+esc(text)+'</p>').join('');
   const times={...v.stage_ms,stream:v.gateway_stream_ms};
-  const rows=Object.entries(stageNames).filter(([k])=>Number.isFinite(times[k])).map(([k,title])=>[title,ms(times[k])]);
+  const codec=name=>name==="br"?"Brotli":name==="gzip"?"gzip":null;
+  const encoding={inflate:codec(v.encoding),compress:codec(v.response_encoding)};
+  const rows=Object.entries(stageNames).filter(([k])=>Number.isFinite(times[k])).map(([k,title])=>
+    [encoding[k]?title+' · '+encoding[k]:title,ms(times[k])]);
   if(v.upstream_status!=null)rows.push([msg("Узел")+' · HTTP',v.upstream_status]);
   if(v.retry_after_secs!=null)rows.push(['Retry-After',number(v.retry_after_secs)+' '+msg('с')]);
   if(v.wire_bytes!=null)rows.push([msg("Сжатый запрос, байт"),number(v.wire_bytes)]);
+  if(v.wire_output_bytes!=null)rows.push([msg("Сжатый ответ, байт"),number(v.wire_output_bytes)]);
   if(v.input_bytes!=null)rows.push([msg("Вход, байт"),number(v.input_bytes)]);
   if(v.sse_full_parse!=null)rows.push([msg("Полный разбор SSE"),number(v.sse_full_parse)]);
   return alert+(rows.length?'<details class="metricDetails requestStages"><summary>'+msg("Время по этапам")+

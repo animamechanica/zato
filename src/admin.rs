@@ -54,6 +54,7 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         .route("/admin/v1/route-preview", post(preview))
         .route("/admin/v1/rehearse", post(rehearse))
         .route("/admin/v1/check-model", post(check_model))
+        .route_layer(middleware::from_fn(crate::http::encoding::api))
         .route_layer(middleware::from_fn_with_state(s.clone(), operator))
         .merge(crate::console::pages().layer(axum::Extension(data_addr)))
         .route("/healthz", get(|| async { "ok" }))

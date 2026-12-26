@@ -967,15 +967,41 @@ only. They provide no identity or permission guarantees.
 
 ### Compress large JSON inputs
 
-For JSON inference POSTs, encode the entire JSON document as UTF-8. Optionally
-compress it once with gzip, set `Content-Encoding: gzip` and keep
-`Content-Type: application/json`. If supplying Content-Length, use the
-compressed size. The gateway decompresses the request before validation and
+For JSON inference POSTs, encode the entire JSON document as UTF-8 and keep
+`Content-Type: application/json`. Choose one encoding per request.
+
+| Body | Header |
+|---|---|
+| Plain JSON | Omit `Content-Encoding` |
+| Single gzip member | `Content-Encoding: gzip` |
+| Standard Brotli stream | `Content-Encoding: br` |
+
+Use the compressed size for Content-Length when compressing. The gateway
+decompresses the request before validation and
 sends the usual validated request to the selected node. Both sizes must fit
-the route limit. The offering limit uses the expanded size. Corrupt or
-concatenated members and trailing bytes are rejected. Multipart uploads and
-the operator API do not accept gzip. Streaming responses are unchanged.
+the route limit. The offering limit uses the expanded size. Stacked encodings,
+truncated streams, concatenated streams and trailing bytes are rejected.
+Multipart uploads and the operator API do not accept compressed requests.
 Never retry an uncertain generation just to change its encoding.
+
+### Request compressed responses
+
+Send `Accept-Encoding: br, gzip` to negotiate Brotli or gzip for JSON and
+Chat or Responses event streams. This is independent of request compression.
+Use `Accept-Encoding: gzip, br;q=0.5` to prefer gzip. Brotli wins ties between
+the two. Omitting the header or requesting `identity` keeps the plain body.
+If the client forbids every available representation, ZATO returns HTTP 406
+before dispatch. Response variants carry `Vary: Accept-Encoding`.
+
+Read the response's `Content-Encoding`. Most SDKs already decode it.
+For raw SSE, keep a single incremental decoder for the entire response,
+then parse UTF-8 and event boundaries. ZATO flushes each batch of validated
+events without waiting for the next token. A compressed HTTP chunk is not an
+event boundary. Require the normal terminal event and never replay a broken
+stream automatically.
+
+WebSockets, audio files, job downloads, issued credentials and the operator
+configuration revision stay uncompressed.
 
 ### Separate gateway overhead from response time
 
@@ -1013,8 +1039,9 @@ from the console snapshot.
   between handing off stream data and being polled again. Neither measures
   end-to-end network latency.
 - `auth` includes both grant checks for synchronous inference. `inflate`
-  includes waiting for the decoder. Compare `wire_bytes` for gzip with
-  `input_bytes` after expansion. `parse` includes JSON validation,
+  includes waiting for the decoder. For `encoding` equal to `gzip` or `br`,
+  compare `wire_bytes` with `input_bytes` after expansion. Decode failures
+  have code `gzip_decode` or `br_decode` in the request log. `parse` includes JSON validation,
   `routing` includes reservation, and `serialize` covers request preparation.
 - `headers` includes upstream send and wait across attempts. `connect` is
   the observed connection setup within that interval, including TLS when
@@ -1023,6 +1050,10 @@ from the console snapshot.
   handling. `stream` in reports corresponds to `gateway_stream_ms`.
   `sse_full_parse` counts events that needed the general parser, including
   usage and tool calls.
+- For compressed inference responses, `response_encoding` identifies the codec,
+  `wire_output_bytes` counts encoded body bytes before HTTP framing, and
+  `compress` measures encoding time. For SSE this is part of `stream`.
+  Token usage and model limits still use the original data.
 - Check `failure_counts` by reason. A request can have several rejection
   reasons. The request log records up to eight distinct `[reason, node]`
   pairs in `rejected`. Check `upstream_status` and `retry_after_secs`

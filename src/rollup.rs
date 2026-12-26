@@ -51,6 +51,7 @@ impl Summary {
             "sse_events",
             "upstream_ms",
             "wire_bytes",
+            "wire_output_bytes",
             "sse_full_parse",
             "input_bytes",
             "output_bytes",

@@ -66,6 +66,7 @@ def test(root, a, b):
             c.request("OPTIONS", ROUTE, headers={"Origin": origin})
             res = c.getresponse()
             assert res.headers.get("Access-Control-Allow-Origin") == expected
+            assert ("content-encoding" in res.headers.get("Access-Control-Allow-Headers", "").lower()) == bool(expected)
             c.close()
         call(data, ROUTE, op, chat(), 401, {"Origin": admin})
 

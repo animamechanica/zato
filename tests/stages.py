@@ -7,6 +7,9 @@ import json
 from pathlib import Path
 import tempfile
 import time
+import zlib
+
+import brotli
 
 from buffers import Buffers, configure
 from core import ADMIN, CONSOLE, MARKER, call, chat, connect, gateway, issue, request, wait_until
@@ -26,6 +29,66 @@ class Pooled(App):
     def stream(self, *args):
         self.close_connection = True
         super().stream(*args)
+
+
+def negotiated(data, admin, op, key, app, row):
+    for accept, expected in (("br, gzip", "br"), ("br;q=0.1, GZip;q=0.8", "gzip"),
+                             ("*;q=1, br;q=0", "gzip"), ("br;q=0, gzip;q=0", None),
+                             ("identity;q=1, gzip;q=0.4", None), ("", None)):
+        for url, path, token, body in [(data, ROUTE, key, chat()), (admin, CONSOLE, op, None)]:
+            conn, res = request(url, path, token, body, {"Accept-Encoding": accept})
+            with closing(conn):
+                wire = res.read()
+                assert res.status == 200 and res.getheader("Content-Encoding") == expected
+                assert "Accept-Encoding" in res.getheader("Vary")
+                if res.getheader("Content-Length"):
+                    assert int(res.getheader("Content-Length")) == len(wire)
+                decoded = {"br": brotli.decompress, "gzip": gzip.decompress, None: bytes}[expected](wire)
+                assert ("choices" if body else "nodes") in json.loads(decoded)
+                if body:
+                    entry = row()
+                    assert entry.get("response_encoding") == expected
+                    if expected:
+                        assert entry["wire_output_bytes"] == len(wire)
+                        assert "compress" in entry["stage_ms"]
+                    assert app.calls[-1][1].get("Accept-Encoding", "identity") == "identity"
+    before = len(app.calls)
+    conn, res = request(data, ROUTE, key, chat(), {"Accept-Encoding": "identity;q=0, *;q=0"})
+    with closing(conn):
+        assert res.status == 406 and len(app.calls) == before
+    conn, res = request(admin, ADMIN + "/console/session", op, {},
+                        {"Accept-Encoding": "br, gzip", "X-Zato-Console": "1"})
+    with closing(conn):
+        assert res.status == 200 and not res.getheader("Content-Encoding")
+        res.read()
+    conn, res = request(admin, ADMIN + "/keys", op, {}, {"Accept-Encoding": "br, identity;q=0"})
+    with closing(conn):
+        assert res.status == 406
+    for coding in ("br", "gzip"):
+        # The fixture cannot send its second event until we decode the first.
+        app.release.clear()
+        conn, res = request(data, ROUTE, key, chat("pause", stream=True),
+                            {"Accept-Encoding": coding}, timeout=3)
+        with closing(conn):
+            assert res.status == 200 and res.getheader("Content-Encoding") == coding
+            assert res.getheader("X-Accel-Buffering") == "no" and not res.getheader("Content-Length")
+            decoder = brotli.Decompressor() if coding == "br" else zlib.decompressobj(31)
+            decompress = decoder.process if coding == "br" else decoder.decompress
+            try:
+                first = res.read1(65536)
+                start = decompress(first)
+                assert "ёж" in json.loads(start.removeprefix(b"data: "))["choices"][0]["delta"]["content"]
+            finally:
+                app.release.set()
+            rest = res.read()
+            payload = start + decompress(rest)
+            assert (decoder.is_finished() if coding == "br" else decoder.eof)
+            assert payload.endswith(b"data: [DONE]\r\n\r\n")
+            entry = row()
+            assert entry["sse_events"] == 2 and entry["outcome"] == "ok"
+            assert entry["output_bytes"] == len(payload)
+            assert entry["wire_output_bytes"] == len(first) + len(rest)
+            assert entry["response_encoding"] == coding and "compress" in entry["stage_ms"]
 
 
 def run():
@@ -74,7 +137,7 @@ def run():
         for bad in (b"bad", packed[:-1], packed + b"x", packed * 2,
                     packed[:-8] + bytes(8)):
             assert send(bad, 400)["failure"] == "gzip_decode"
-        for coding in ("br", "gzip, gzip", "gzip|gzip"):
+        for coding in ("deflate", "gzip, gzip", "gzip|gzip"):
             send(packed, 400, coding)
         too_big = send(gzip.compress(json.dumps(chat("z" * 4100)).encode()), 413)
         assert too_big["rejected"] == [["input_size", "a-01"]], too_big
@@ -93,11 +156,30 @@ def run():
         assert upload["samples"] >= 2 and upload["p50_ms"] <= upload["p95_ms"] <= upload["p99_ms"]
         assert total["stages"]["connect"]["samples"] == 1
 
+        br = brotli.compress(json.dumps(chat("brotli-test", stream=True)).encode(), quality=4)
+        streamed = send(br, 200, "BR")
+        assert streamed["outcome"] == "ok" and streamed["sse_events"] == 2
+        assert streamed["encoding"] == "br" and streamed["wire_bytes"] == len(br)
+        assert streamed["input_bytes"] == len(json.dumps(chat("brotli-test", stream=True)))
+        assert "inflate" in streamed["stage_ms"]
+        _, headers, payload = app.calls[-1]
+        assert not headers.get("Content-Encoding") and not headers.get("Authorization")
+        assert payload["messages"] == chat("brotli-test")["messages"]
+        for bad in (packed, br[:-1], br + b"x", br * 2):
+            assert send(bad, 400, "br")["failure"] == "br_decode"
+        for coding in ("gzip, br", "br|gzip", "br|br"):
+            send(br, 400, coding)
+        bomb = brotli.compress(b" " * (2**23 + 1), quality=4)
+        assert send(bomb, 413, "br")["failure"] == "input_size"
+        assert len(app.calls) == 3
+        wait_until(lambda: totals()["failure_counts"].get("br_decode") == 4)
+        negotiated(data, admin, op, key, app, row)
+
         done = send(gzip.compress(json.dumps(chat(stream=True)).encode()), 200)
         assert done["outcome"] == "ok" and done["sse_events"] == 2
         assert done["sse_full_parse"] <= done["sse_events"]
-        conn, res = request(data, ROUTE, key, chat("partial", stream=True))
-        assert res.status == 200 and res.readline().startswith(b"data:")
+        conn, res = request(data, ROUTE, key, chat("partial", stream=True), {"Accept-Encoding":"gzip"})
+        assert res.status == 200 and zlib.decompressobj(31).decompress(res.read1(4096)).startswith(b"data:")
         app.release.set()
         try:
             res.read()
@@ -109,8 +191,8 @@ def run():
         lost = row()
         assert lost["failure"] == "missing_terminal" and lost["upstream_status"] == 200
         assert "downstream" in lost["stage_ms"] and lost["outcome"] == "incomplete"
-        conn, res = request(data, ROUTE, key, chat("cancel", stream=True))
-        assert res.status == 200 and res.readline().startswith(b"data:")
+        conn, res = request(data, ROUTE, key, chat("cancel", stream=True), {"Accept-Encoding":"br"})
+        assert res.status == 200 and brotli.Decompressor().process(res.read1(4096)).startswith(b"data:")
         res.close()
         conn.close()
         wait_until(lambda: row().get("failure") == "downstream_closed")
@@ -128,6 +210,11 @@ def run():
                 response = conn.getresponse()
                 assert response.status == 200 and json.loads(response.read())["model"]
             assert app.calls[-1][2]["input"] == body["input"]
+        for coding, decompress in (("gzip", gzip.decompress), ("br", brotli.decompress)):
+            conn, res = request(data, RESPONSES, key, dict(REPLY, stream=True), {"Accept-Encoding": coding})
+            with closing(conn):
+                assert res.status == 200 and res.getheader("Content-Encoding") == coding
+                assert b"response.completed" in decompress(res.read())
     # Four resident 2 MiB inputs must fit even though the temporary wire
     # and decode reservations for four parallel uploads would exceed 32 MiB.
     with tempfile.TemporaryDirectory() as work, backend(handler=Buffers) as app, \
@@ -153,7 +240,7 @@ def run():
             finally:
                 app.release.set()
             assert all(job.result() == 200 for job in jobs)
-    print("ok  gzip caps, projection, cold/warm timing, stage rollups, SSE disconnects, privacy")
+    print("ok  gzip and Brotli caps, projection, cold/warm timing, stage rollups, SSE disconnects, privacy")
 
 
 if __name__ == "__main__":

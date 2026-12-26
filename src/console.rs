@@ -43,44 +43,11 @@ fn tokens<'a>(headers: &'a HeaderMap, name: &'static str) -> impl Iterator<Item 
         .map(str::trim)
 }
 
-// Prefer compressed bytes unless the client disallows them or explicitly
-// prefers identity. A named coding takes precedence over a wildcard.
-fn accepts_gzip(headers: &HeaderMap, available: bool) -> Option<bool> {
-    let (mut gzip, mut identity, mut wildcard) = (None, None, None);
-    for token in tokens(headers, "accept-encoding") {
-        let (coding, quality) = match token.split_once(';') {
-            None => (token, 1.0),
-            Some((name, param)) => {
-                let quality = param
-                    .split_once('=')
-                    .filter(|(k, _)| k.trim().eq_ignore_ascii_case("q"))
-                    .and_then(|(_, v)| v.trim().parse::<f32>().ok())
-                    .filter(|q| (0.0..=1.0).contains(q))
-                    .unwrap_or(0.0);
-                (name.trim(), quality)
-            }
-        };
-        if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
-            gzip = Some(quality);
-        } else if coding.eq_ignore_ascii_case("identity") {
-            identity = Some(quality);
-        } else if coding == "*" {
-            wildcard = Some(quality);
-        }
-    }
-    let quality = gzip.or(wildcard).unwrap_or(0.0);
-    if available && quality > 0.0 && quality >= identity.unwrap_or(0.0) {
-        Some(true)
-    } else if identity == Some(0.0) || (identity.is_none() && wildcard == Some(0.0)) {
-        None
-    } else {
-        Some(false)
-    }
-}
-
 impl Asset {
     fn serve(&self, addr: SocketAddr, query: Option<&str>, headers: &HeaderMap) -> Response {
-        let Some(compress) = accepts_gzip(headers, self.gzip.is_some()) else {
+        let Ok(compress) =
+            crate::http::encoding::Preferences::parse(headers).choose(self.gzip.is_some(), false)
+        else {
             return (
                 StatusCode::NOT_ACCEPTABLE,
                 [("cache-control", "no-store"), ("vary", "Accept-Encoding")],
@@ -104,7 +71,7 @@ impl Asset {
         );
         let mut res = if fresh {
             StatusCode::NOT_MODIFIED.into_response()
-        } else if compress {
+        } else if compress.is_some() {
             ([("content-encoding", "gzip")], self.gzip.unwrap()).into_response()
         } else {
             self.plain.into_response()

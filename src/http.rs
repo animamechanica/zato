@@ -1,4 +1,5 @@
 //! Public wire contracts and key-scoped model discovery.
+pub(crate) mod encoding;
 mod input;
 pub(crate) mod provider;
 use crate::{dispatch, forwarded::TrustedProxies, server::Shared};
@@ -168,6 +169,7 @@ pub fn router(s: crate::server::Runtime, origin: String) -> Router {
         .route("/v1/audio/vad", post(inference))
         .route("/api/v1/audio/embeddings", post(inference))
         .route("/v1/audio/speech", post(inference))
+        .layer(axum::middleware::from_fn(encoding::api))
         .layer(axum::middleware::from_fn_with_state(origin, console_origin))
         .with_state(s)
 }
@@ -193,13 +195,13 @@ async fn console_origin(
     h.insert("access-control-allow-methods", "GET, POST".parse().unwrap());
     h.insert(
         "access-control-allow-headers",
-        "Authorization, Content-Type, Idempotency-Key, X-Zato-App, X-Title, X-Zato-Task, X-Zato-Conversation, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
+        "Authorization, Content-Type, Content-Encoding, Idempotency-Key, X-Zato-App, X-Title, X-Zato-Task, X-Zato-Conversation, X-Zato-Deployment, X-Zato-Policy, X-Zato-Output-Fingerprint"
             .parse()
             .unwrap(),
     );
     h.insert(
         "access-control-expose-headers",
-        "X-Request-ID, X-Zato-Output-Fingerprint, Location, Retry-After, X-Should-Retry"
+        "X-Request-ID, X-Zato-Output-Fingerprint, Content-Encoding, Location, Retry-After, X-Should-Retry"
             .parse()
             .unwrap(),
     );
@@ -610,6 +612,7 @@ async fn inference(
     Extension(proxies): Extension<TrustedProxies>,
     req: Request,
 ) -> Response {
+    let coding = req.extensions().get::<encoding::Coding>().copied();
     let path = req.uri().path();
     let route =
         if path == "/v1/audio/embeddings" && !content_type(req.headers(), "application/json") {
@@ -765,9 +768,7 @@ async fn inference(
             _global,
             _key,
         )) => {
-            let started = std::time::Instant::now();
-            let mut response = buffer.response(body);
-            trace.diagnostics.add("response", started.elapsed());
+            let mut response = buffer.response(body, coding, &mut trace).await;
             response.headers_mut().extend(audio_headers);
             if let Some(fp) = fingerprint {
                 response
@@ -783,6 +784,7 @@ async fn inference(
                 trace,
                 (global, key, offer),
                 kind,
+                coding,
             )),
         ),
         Err(e) => {

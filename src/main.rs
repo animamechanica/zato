@@ -228,6 +228,7 @@ async fn run(shutdown: &mut Option<server::Shutdown>) -> Result<(), Box<dyn std:
     let app = Router::new()
         .route("/v1/models", get(proxy::models))
         .route("/v1/chat/completions", post(proxy::chat))
+        .layer(axum::middleware::from_fn(http::encoding::api))
         .layer(axum::Extension(forwarded::TrustedProxies::load()?))
         .with_state(gateway);
     let listener = TcpListener::bind("127.0.0.1:0").await?;

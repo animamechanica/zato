@@ -1,4 +1,4 @@
-//! Only authenticated inference JSON can opt in to a single gzip member.
+//! Only authenticated inference JSON can opt in to one gzip or Brotli stream.
 use super::{Fault, INVALID, TOO_LARGE, content_type, single};
 use crate::server::{Permit, buffer::json_limit};
 use axum::{
@@ -12,7 +12,11 @@ use std::{
 };
 use zato::{registry::Binding, usage::Trace};
 
-fn inflate(data: &[u8], max: usize) -> Result<Vec<u8>, Fault> {
+// A standard Brotli history window can reach 16 MiB independently of the
+// body budget. Queue only the actual decode work, never uploads or inference.
+static BROTLI_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn gzip(data: &[u8], max: usize) -> Result<Vec<u8>, Fault> {
     let mut reader = flate2::bufread::GzDecoder::new(data);
     // The trailer size is only a capacity hint. Do not trust it as a limit.
     let hint = data
@@ -34,6 +38,40 @@ fn inflate(data: &[u8], max: usize) -> Result<Vec<u8>, Fault> {
     Ok(body)
 }
 
+fn brotli(data: &[u8], max: usize) -> Result<Vec<u8>, Fault> {
+    use brotli::{BrotliDecompressStream, BrotliResult, BrotliState, reader::StandardAlloc};
+
+    // Strict mode excludes the nonstandard large-window extension. The stream
+    // API exposes unconsumed input, even when a buffered reader would hide it.
+    let alloc = StandardAlloc::default();
+    let mut state = BrotliState::new_strict(alloc, alloc, alloc);
+    let (mut remaining, mut read, mut written, mut total) = (data.len(), 0, 0, 0);
+    let mut body = vec![0; data.len().clamp(4096, 128 * 1024).min(max)];
+    loop {
+        let mut space = body.len() - written;
+        match BrotliDecompressStream(
+            &mut remaining,
+            &mut read,
+            data,
+            &mut space,
+            &mut written,
+            &mut body,
+            &mut total,
+            &mut state,
+        ) {
+            BrotliResult::ResultSuccess if remaining == 0 => {
+                body.truncate(written);
+                return Ok(body);
+            }
+            BrotliResult::NeedsMoreOutput if body.len() < max => {
+                body.resize((body.len() * 2).min(max), 0);
+            }
+            BrotliResult::NeedsMoreOutput => return Err(TOO_LARGE),
+            _ => return Err(INVALID),
+        }
+    }
+}
+
 pub(super) async fn prepare(
     req: Request,
     route: &Binding,
@@ -43,11 +81,14 @@ pub(super) async fn prepare(
     let Some(coding) = single(req.headers(), "content-encoding")? else {
         return Ok((req, hold));
     };
-    if !coding.eq_ignore_ascii_case("gzip") || !content_type(req.headers(), "application/json") {
+    let br = coding.eq_ignore_ascii_case("br");
+    if !(br || coding.eq_ignore_ascii_case("gzip"))
+        || !content_type(req.headers(), "application/json")
+    {
         return Err(INVALID);
     }
     let max = json_limit(route, req.headers()).ok_or(INVALID)?;
-    trace.diagnostics.encoding = Some("gzip");
+    trace.diagnostics.encoding = Some(if br { "br" } else { "gzip" });
     let (mut parts, body) = req.into_parts();
     let data = tokio::time::timeout(Duration::from_secs(10), to_bytes(body, max))
         .await
@@ -58,14 +99,29 @@ pub(super) async fn prepare(
         .map_err(|_| TOO_LARGE)?;
     trace.diagnostics.wire_bytes = Some(data.len());
     let start = Instant::now();
-    // Keep the reservation alive even if the request is cancelled while decoding.
-    let (decoded, hold) = tokio::task::spawn_blocking(move || (inflate(&data, max), hold))
-        .await
-        .map_err(|_| INVALID)?;
+    let slot = if br {
+        Some(BROTLI_SLOTS.acquire().await.unwrap())
+    } else {
+        None
+    };
+    // Keep both reservations alive if the request is cancelled while decoding.
+    let (decoded, hold) = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let body = if br {
+            brotli(&data, max)
+        } else {
+            gzip(&data, max)
+        };
+        (body, hold)
+    })
+    .await
+    .map_err(|_| INVALID)?;
     trace.diagnostics.add("inflate", start.elapsed());
     let decoded = decoded.inspect_err(|e| {
         trace.diagnostics.failure = Some(if e.0 == 413 {
             "input_size"
+        } else if br {
+            "br_decode"
         } else {
             "gzip_decode"
         })
@@ -87,8 +143,25 @@ mod tests {
         let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
         gz.write_all(b"{}").unwrap();
         let data = gz.finish().unwrap();
-        assert_eq!(inflate(&data, 2).unwrap(), b"{}");
-        assert_eq!(inflate(&data, 1).unwrap_err().0, 413);
-        assert_eq!(inflate(&data[..data.len() - 1], 2).unwrap_err().0, 400);
+        assert_eq!(gzip(&data, 2).unwrap(), b"{}");
+        assert_eq!(gzip(&data, 1).unwrap_err().0, 413);
+        assert_eq!(gzip(&data[..data.len() - 1], 2).unwrap_err().0, 400);
+    }
+
+    #[test]
+    fn brotli_requires_one_complete_stream_within_limit() {
+        // 64 KiB of 'a', encoded with brotli -q 4 -w 22.
+        let data = b"\x1b\xff\xff\x00\x24\xc2\xe2\xb1\x40\x72\xef\x01\x00";
+        assert_eq!(brotli(data, 65536).unwrap(), vec![b'a'; 65536]);
+        assert_eq!(brotli(data, 65535).unwrap_err().0, 413);
+        for n in 0..data.len() {
+            assert_eq!(brotli(&data[..n], 65536).unwrap_err().0, 400);
+        }
+        assert_eq!(
+            brotli(&[data.as_slice(), b"x"].concat(), 65537)
+                .unwrap_err()
+                .0,
+            400
+        );
     }
 }

@@ -1096,7 +1096,7 @@
   "Провайдер отклонил запрошенное число токенов.": "Der Anbieter hat die angeforderte Tokenzahl abgelehnt.",
   "Проверка ключа": "Schlüsselprüfung",
   "Ожидание данных клиента": "Warten auf Clientdaten",
-  "Распаковка gzip": "gzip-Dekomprimierung",
+  "Распаковка запроса": "Anfrage entpacken",
   "Разбор и проверка JSON": "JSON lesen und prüfen",
   "Выбор узла": "Knotenauswahl",
   "Подготовка запроса": "Anfrage vorbereiten",
@@ -1105,6 +1105,9 @@
   "Чтение ответа узла": "Knotenantwort lesen",
   "Обработка ответа": "Antwort verarbeiten",
   "Паузы при выдаче потока": "Pausen bei der Stream-Ausgabe",
+  "Сжатие ответа": "Antwort komprimieren",
+  "Сжатый ответ, байт": "Komprimierte Antwort, Bytes",
+  "Ошибка сжатия ответа": "Antwortkomprimierung fehlgeschlagen",
   "Сжатый запрос, байт": "Komprimierte Anfrage, Byte",
   "Полный разбор SSE": "Vollständig analysierte SSE-Ereignisse",
   "Причины сбоев": "Fehlerursachen",
@@ -1129,5 +1132,6 @@
   "Конфигурация изменилась": "Konfiguration geändert",
   "Узел стал недоступен": "Knoten nicht mehr verfügbar",
   "Некорректный gzip": "Ungültiges gzip",
+  "Некорректный Brotli": "Ungültiger Brotli-Stream",
   "Таймаут загрузки запроса": "Zeitlimit beim Hochladen erreicht"
 }

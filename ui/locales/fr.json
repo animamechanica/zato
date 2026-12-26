@@ -1096,7 +1096,7 @@
   "Провайдер отклонил запрошенное число токенов.": "Le fournisseur a refusé le nombre de jetons demandé.",
   "Проверка ключа": "Vérification de la clé",
   "Ожидание данных клиента": "Attente des données client",
-  "Распаковка gzip": "Décompression gzip",
+  "Распаковка запроса": "Décompression de la requête",
   "Разбор и проверка JSON": "Analyse et validation JSON",
   "Выбор узла": "Sélection du nœud",
   "Подготовка запроса": "Préparation de la requête",
@@ -1105,6 +1105,9 @@
   "Чтение ответа узла": "Lecture de la réponse du nœud",
   "Обработка ответа": "Traitement de la réponse",
   "Паузы при выдаче потока": "Pauses de transmission du flux",
+  "Сжатие ответа": "Compression de la réponse",
+  "Сжатый ответ, байт": "Réponse compressée, octets",
+  "Ошибка сжатия ответа": "Échec de la compression de la réponse",
   "Сжатый запрос, байт": "Requête compressée, octets",
   "Полный разбор SSE": "Événements SSE analysés intégralement",
   "Причины сбоев": "Causes des échecs",
@@ -1129,5 +1132,6 @@
   "Конфигурация изменилась": "Configuration modifiée",
   "Узел стал недоступен": "Nœud devenu indisponible",
   "Некорректный gzip": "gzip invalide",
+  "Некорректный Brotli": "Brotli invalide",
   "Таймаут загрузки запроса": "Délai d’envoi dépassé"
 }
