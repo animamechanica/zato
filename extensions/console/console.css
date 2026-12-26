@@ -689,6 +689,14 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 .insights p {overflow-wrap:anywhere}
 .insights .warn {color:var(--danger);font-weight:750}
 .insights dl>div {grid-template-columns:1fr 1.2fr}
+.insights h3,.insights dl {margin-top:16px}
+.stageTable {margin-top:18px;overflow-x:auto}
+.stageTable td {height:44px}
+.stageTable th:first-child {white-space:normal}
+@container(max-width:480px){
+  #report .stageTable :is(th,td) {padding-inline:3px;font-size:12px}
+  .stageTable small {font-size:11px}
+}
 .modelTools {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .modelTools output {font:650 13px var(--font-mono);white-space:nowrap}
 .modelTools .secondary {font-size:14px}

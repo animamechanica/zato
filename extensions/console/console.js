@@ -9,6 +9,21 @@ const state = (text,tone='') => {
 const admin = '/admin/v1/';
 const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),nodes:msg("Узлы"),groups:msg("Группы"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
 const states = {closed:msg("Вне расписания"),ready:msg("Готов"),cold:msg("Холодный"),unavailable:msg("Недоступен"),unknown:msg("Неизвестно"),draining:msg("Выводится")};
+const rejectionLabels={outside_hours:msg("Вне расписания"),provider_pin:msg("Другой провайдер"),provider_policy:msg("Закрыт ключом"),not_ready:msg("Не готов"),group_capacity:msg("Группа занята"),node_capacity:msg("Узел занят"),
+        capacity:msg("Нет мест"),parameter_value:msg("Лимит вне диапазона"),parameters:msg("Параметр не поддержан"),
+        privacy_chain:msg("Ограничение приватности"),input_size:msg("Слишком большой запрос"),
+  cooldown:msg("Узел на паузе после ошибки"),contract_blocked:msg("Узел заблокирован после неверного ответа"),
+  probe_stale:msg("Проверка устарела"),probe_failed:msg("Проверка не прошла"),draining:states.draining,
+  model_missing:msg("Модель отсутствует на узле"),not_approved_or_enabled:msg("Маршрут отключён"),
+  headers_timeout:msg("Таймаут до заголовков"),headers_failed:msg("Нет заголовков ответа"),
+  connect_failed:msg("Нет соединения"),connect_timeout:msg("Таймаут подключения"),body_timeout:msg("Таймаут чтения ответа"),
+  upstream_read:msg("Обрыв при чтении ответа узла"),downstream_closed:msg("Клиент закрыл соединение"),
+  missing_terminal:msg("Поток без финального события"),invalid_event:msg("Некорректное событие SSE"),
+  stream_error:msg("Ошибка в потоке"),model_mismatch:msg("Узел ответил другой моделью"),
+  invalid_response:msg("Приложение вернуло некорректный ответ."),response_size:msg("Ответ слишком большой"),
+  config_changed:msg("Конфигурация изменилась"),availability_changed:msg("Узел стал недоступен"),
+  gzip_decode:msg("Некорректный gzip"),upload_timeout:msg("Таймаут загрузки запроса")};
+const reasonText=id=>Object.hasOwn(rejectionLabels,id)?rejectionLabels[id]:id;
 const short = k => k.length>18 ? k.slice(0,8)+'…'+k.slice(-6) : k;
 const total = u => u.complete ? u.prompt_tokens + (u.completion_tokens??0) : null;
 const keyName = k => snapshot.stand ? (k.id==='lab'?msg("Только lab"):msg("Все узлы")) : k.tenant+' · '+short(k.id);
@@ -326,8 +341,8 @@ async function scanAll(){
 function table(section,limit) {
   let records=snapshot[section].map((item,i)=>({item,i}));
   if(section==='requests' && page==='requests'){
-    records=records.filter(({item:r})=>(!filter||r.node===filter) &&
-      [r.id,r.model,r.resolved,r.node,r.code,r.outcome,r.key_id,r.tenant,appLabel(r.app)].join(' ').toLowerCase().includes(query.toLowerCase()));
+    records=records.filter(({item:r})=>(!filter||r.node===filter||r.rejected?.some(([,id])=>id===filter)) &&
+      [r.id,r.model,r.resolved,r.node,r.code,r.outcome,r.failure,reasonText(r.failure),...(r.rejected||[]).flatMap(([reason,node])=>[node,reason,reasonText(reason)]),r.key_id,r.tenant,appLabel(r.app)].join(' ').toLowerCase().includes(query.toLowerCase()));
   }
   if(!records.length) {
     const text=section==='requests' ? (snapshot.requests.length?msg("Совпадений нет"):
@@ -471,6 +486,8 @@ function inspect(section,v) {
       ms(c.ms),msg("{n} с назад").replace('{n}',number(c.age))].join(' · ');
     details(nodeLabel(v.id),[[msg("Тип узла"),v.kind==="zato"?"ZATO":"OpenAI Compatible"],[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],
       ...(v.state==='closed'?[[msg("Ближайшее открытие"),v.next_open?new Date(v.next_open*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Срок истёк")]]:[]),
+      ...(v.unavailable_reason?[[msg("Причина"),reasonText(v.unavailable_reason)+
+        (v.cooldown_secs>0?' · '+number(v.cooldown_secs)+' '+msg('с'):'')]]:[]),
       [msg("Проверка"),v.check?probe(v.check):msg("Нет данных")],
       ...(v.last_error?[[msg("Последний сбой проверки"),probe(v.last_error)]]:[]),
       [msg("В работе"),v.inflight],...(v.max_inflight?[[msg("Лимит узла"),v.max_inflight]]:[])]);
@@ -520,6 +537,7 @@ function inspect(section,v) {
       ...(v.output_limit ? [[msg("Лимит ответа"), v.output_limit+" "+msg("ток.")],
         ...(v.output_limit_exceeded ? [[msg("Нарушение"),msg("Узел превысил лимит на")+" "+(v.usage.completion_tokens-v.output_limit)+" "+msg("ток.")]] : [])] : []),
       [msg("Источник"),v.usage_source],[msg("Конфигурация"),'r'+v.revision]]);
+    $('detail').insertAdjacentHTML('afterbegin',requestDiagnostics(v));
     if(v.usage.service)$('detail').insertAdjacentHTML('beforeend',metricDetails(msg("Метрики приложения"),v.usage.service,serviceMetrics));
     if(v.usage.gufo)$('detail').insertAdjacentHTML('beforeend',metricDetails(msg("Метрики Gufo"),v.usage.gufo));
   }
@@ -686,12 +704,9 @@ function testRoute() {
       const data=live.simulation||live;
       if(sequence!==planSequence)return;
       const {model}=routes.get(selectedModel);
-      const reasons={outside_hours:msg("Вне расписания"),provider_pin:msg("Другой провайдер"),provider_policy:msg("Закрыт ключом"),not_ready:msg("Не готов"),group_capacity:msg("Группа занята"),node_capacity:msg("Узел занят"),
-        capacity:msg("Нет мест"),parameter_value:msg("Лимит вне диапазона"),parameters:msg("Параметр не поддержан"),
-        privacy_chain:msg("Ограничение приватности"),input_size:msg("Слишком большой запрос")};
       const rows=model.offers.filter(isChat).map(o=>{
         const reject=data.rejected.find(item=>item.offering===o.id);
-        const description=reject?state(reasons[reject.reason]||reject.reason,'warn'):
+        const description=reject?state(reasonText(reject.reason),'warn'):
           data.selected===o.id?state(msg("Выбран"),'ok'):state(msg("Доступен"));
         return '<div class="row">'+code(o.node+(o.external?" "+msg("· внешний"):''))+description+'</div>';
       });

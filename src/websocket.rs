@@ -125,7 +125,7 @@ pub async fn open(
     if q.model.is_empty() || q.model.len() > 256 {
         return Err(INVALID);
     }
-    let (target, offer) = s.reserve(&q, identity, None)?;
+    let (target, offer) = s.reserve(&q, identity, None, trace)?;
     let (d, o) = (target.deployment, target.offer);
     let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
     let key = generate_key();

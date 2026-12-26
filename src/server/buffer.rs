@@ -1,4 +1,4 @@
-//! Admission for large buffered payloads. Counters measure wire bytes, not
+//! Admission for large buffered payloads. Counters measure body bytes, not
 //! heap usage. Ordinary requests stay on the existing global slot budget.
 use super::{Fault, Permit, Scope, Server, Shared};
 use axum::{
@@ -19,6 +19,42 @@ const MEDIA_OUTPUT: usize = 64 * MIB;
 pub(super) enum Pool {
     Input,
     Output,
+}
+
+pub(crate) fn json_limit(route: &Binding, headers: &HeaderMap) -> Option<usize> {
+    use zato::registry::{CHAT, DECISION, SPEAKER};
+    if route.request != "json"
+        && !(route.operation == SPEAKER && crate::http::content_type(headers, "application/json"))
+    {
+        return None;
+    }
+    Some(match route.operation.as_str() {
+        SPEAKER => 12 * MIB,
+        CHAT => crate::chat::MAX_BYTES,
+        DECISION if route.profile == crate::decisions::NEURALDEEP => 256 * 1024,
+        DECISION | "image.generate" | "music.generate" => 8 * MIB,
+        _ => MIB,
+    })
+}
+
+impl Permit {
+    // The compressed buffer is gone. Keep only the normal charge for the
+    // decoded input while waiting for inference. Like drop, this only ever
+    // decreases shared counts, including during a supervised upgrade.
+    pub(crate) fn decoded_input(mut self, bytes: usize) -> Option<Self> {
+        if bytes <= MIB {
+            return None;
+        }
+        let Scope::Buffer(Pool::Input, reserved) = &mut self.scope else {
+            unreachable!("input reservation")
+        };
+        let mut live = self.server.live.lock().unwrap();
+        live.counts.buffers[Pool::Input as usize] -= *reserved - bytes;
+        *reserved = bytes;
+        let _ = live.publish();
+        drop(live);
+        Some(self)
+    }
 }
 
 impl Server {
@@ -47,21 +83,20 @@ impl Server {
         route: &Binding,
         headers: &HeaderMap,
     ) -> Result<Option<Permit>, Fault> {
-        if route.request != "json"
-            && !(route.operation == zato::registry::SPEAKER
-                && crate::http::content_type(headers, "application/json"))
-        {
+        let Some(max) = json_limit(route, headers) else {
             return Ok(None);
-        }
-        // Unknown-length bodies must fit at the route's maximum before reading.
-        let max = match route.operation.as_str() {
-            zato::registry::SPEAKER => 12 * MIB,
-            zato::registry::CHAT
-            | zato::registry::DECISION
-            | "image.generate"
-            | "music.generate" => 8 * MIB,
-            _ => MIB,
         };
+        // Compressed Content-Length does not bound the decoded document.
+        // Reserve both buffers even for tiny gzip bodies.
+        if headers.contains_key(header::CONTENT_ENCODING) {
+            let wire = crate::http::single(headers, "content-length")?
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(max);
+            if wire > max {
+                return Err(crate::http::TOO_LARGE);
+            }
+            return self.reserve_bytes(Pool::Input, max + wire);
+        }
         let bytes = crate::http::single(headers, "content-length")?
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(max);

@@ -111,10 +111,13 @@ report a generic `upstream_error`.
 
 The global limit is 64 concurrent requests. JSON bodies over 1 MiB also
 share a 32 MiB input budget. Send `Content-Length` when known. A chunked
-upload reserves the route maximum before reading. Large buffered responses
+upload reserves the route maximum before reading. For gzip, ZATO reserves
+the compressed size (the route maximum if unknown) plus the maximum expanded
+size. After decoding it releases the temporary reservation and charges the
+ordinary JSON rate for the actual expanded size. Large buffered responses
 share a separate 64 MiB budget. Two 32 MiB responses can be active, including
 bytes held for slow readers. The budgets are shared during upgrades between
-versions supporting them. They count wire bytes. Process memory also includes
+versions supporting them. They count body bytes. Process memory also includes
 parsed values, serialization, connections and runtime allocations.
 
 Use `limits.max_output_bytes` on an offer to reduce the buffered JSON cap.
@@ -181,7 +184,8 @@ path. Configure the route and certificate separately.
 
 For guest access, terminate TLS at Traefik. Route `/v1/` and `/api/v1/`
 to the data port. Preserve Authorization, X-Zato-Path, X-Zato-Target and
-Idempotency-Key. Pass WebSockets and streaming responses through without
+Idempotency-Key. Forward Content-Encoding with unmodified compressed JSON.
+Pass WebSockets and streaming responses through without
 buffering entire bodies. Keep the console, `/admin/v1/` and health checks
 on the management network. Test over HTTPS that requests without a key
 fail, a valid key can read the catalog and admin routes are inaccessible.

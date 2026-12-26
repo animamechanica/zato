@@ -50,6 +50,8 @@ impl Summary {
             "gateway_stream_ms",
             "sse_events",
             "upstream_ms",
+            "wire_bytes",
+            "sse_full_parse",
             "input_bytes",
             "output_bytes",
             "ms",
@@ -157,6 +159,10 @@ pub struct Totals {
     cache_input: u64,
     cached: u64,
     durations: Histogram,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stages: BTreeMap<String, Histogram>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    failures: BTreeMap<String, usize>,
     #[serde(default)]
     gateway_us: Histogram,
     #[serde(default)]
@@ -243,6 +249,12 @@ impl Totals {
         self.cache_input += other.cache_input;
         self.cached += other.cached;
         self.durations.merge(&other.durations);
+        for (stage, times) in &other.stages {
+            self.stages.entry(stage.clone()).or_default().merge(times);
+        }
+        for (reason, count) in &other.failures {
+            *self.failures.entry(reason.clone()).or_default() += count;
+        }
         self.gateway_us.merge(&other.gateway_us);
         self.gateway_ttft_us.merge(&other.gateway_ttft_us);
         self.stream.relay_us += other.stream.relay_us;
@@ -257,6 +269,37 @@ impl Totals {
         self.work.record(r);
         self.errors += usize::from(r["outcome"] != "ok");
         self.durations.observe(&r["ms"]);
+        if let Some(times) = r["stage_ms"].as_object() {
+            for (stage, v) in times {
+                self.stages
+                    .entry(stage.clone())
+                    .or_default()
+                    .observe_fractional_ms(v);
+            }
+        }
+        if r["gateway_stream_ms"].is_number() {
+            self.stages
+                .entry("stream".into())
+                .or_default()
+                .observe_fractional_ms(&r["gateway_stream_ms"]);
+        }
+        if r["outcome"] != "ok" {
+            let mut reasons = std::collections::BTreeSet::new();
+            if let Some(code) = r["failure"].as_str() {
+                reasons.insert(code);
+            }
+            if let Some(rejected) = r["rejected"].as_array() {
+                reasons.extend(rejected.iter().filter_map(|pair| pair[0].as_str()));
+            }
+            if reasons.is_empty()
+                && let Some(code) = r["outcome"].as_str()
+            {
+                reasons.insert(code);
+            }
+            for reason in reasons {
+                *self.failures.entry(reason.to_owned()).or_default() += 1;
+            }
+        }
         self.gateway_us.observe_fractional_ms(&r["gateway_ms"]);
         self.gateway_ttft_us
             .observe_fractional_ms(&r["gateway_ttft_ms"]);
@@ -288,7 +331,11 @@ impl Totals {
     }
 
     pub fn result(self) -> Value {
+        let stages=self.stages.into_iter().map(|(stage,h)| (stage,json!({
+            "samples":h.count(),"p50_ms":h.fractional_ms(50),"p95_ms":h.fractional_ms(95),"p99_ms":h.fractional_ms(99)
+        }))).collect::<serde_json::Map<_,_>>();
         json!({
+            "stages":stages,"failure_counts":self.failures,
             "requests": self.requests,"errors":self.errors,"complete":self.complete,
             "work_samples":self.work.known,"attempts":self.work.attempts,"model_calls":self.work.calls,
             "model_errors":self.work.failed,"generations":self.work.generations,
@@ -320,6 +367,26 @@ impl Totals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stages_merge_only_observed_samples_and_deduplicate_rejections() {
+        let mut a = Summary::default();
+        a.record(&json!({"outcome":"ok","ms":9}));
+        a.record(&json!({"stage_ms":{"auth":0.001},"outcome":"ok"}));
+        let mut b = Summary::default();
+        b.record(&json!({"stage_ms":{"auth":0.125},"outcome":"no_eligible",
+            "rejected":[["cooldown","a"],["cooldown","b"],["node_capacity","c"]]}));
+        a.merge(&serde_json::from_value(serde_json::to_value(b).unwrap()).unwrap());
+        let result = a.totals.result();
+        assert_eq!(
+            result["stages"]["auth"],
+            json!({"samples":2,"p50_ms":0.001,"p95_ms":0.125,"p99_ms":0.125})
+        );
+        assert_eq!(
+            result["failure_counts"],
+            json!({"cooldown":1,"node_capacity":1})
+        );
+    }
+
     #[test]
     fn stream_cost_is_event_weighted_and_old_buckets_stay_unknown() {
         let mut old = serde_json::to_value(Summary::default()).unwrap();

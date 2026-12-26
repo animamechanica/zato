@@ -39,7 +39,7 @@ pub struct Analysis {
     audio_base64: String,
 }
 
-pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload<'static>, Fault> {
     let (a, n) = read_json::<Analysis>(req, 12 << 20).await?;
     if a.model.is_empty()
         || a.model.len() > 256

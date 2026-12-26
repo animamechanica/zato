@@ -40,6 +40,7 @@ const metricNames={
   ms:msg("Общее время, мс"),gateway_ms:msg("Обработка в ZATO, мс"),upstream_ms:msg("Ожидание узла с сетью, мс"),
   gateway_ttft_ms:msg("ZATO до первого токена")+', '+msg("мс"),
   gateway_stream_ms:msg("ZATO при передаче SSE")+', '+msg("мс"),sse_events:msg("События SSE"),
+  wire_bytes:msg("Сжатый запрос, байт"),sse_full_parse:msg("Полный разбор SSE"),
   headers_ms:msg("До заголовков, мс"),ttfb_ms:msg("До первого байта, мс"),
   ttft_ms:msg("До первого токена SSE, мс"),input_bytes:msg("Вход, байт"),output_bytes:msg("Выход, байт"),
   attempts:msg("Попытки"),prompt_tokens:msg("Токены на входе"),completion_tokens:msg("Токены на выходе"),
@@ -301,6 +302,41 @@ function heatView(data){
   return '<p>'+msg("Сумма за выбранный период")+' · '+esc(zone)+'</p>'+note+
     (hours.length?hourGrid(cells):'<p>'+msg("Нет замеров за период")+'</p>');
 }
+const stageNames={
+  auth:msg("Проверка ключа"),upload:msg("Ожидание данных клиента"),inflate:msg("Распаковка gzip"),
+  parse:msg("Разбор и проверка JSON"),routing:msg("Выбор узла"),serialize:msg("Подготовка запроса"),
+  headers:msg("Ожидание заголовков узла"),connect:msg("В том числе подключение"),body:msg("Чтение ответа узла"),
+  response:msg("Обработка ответа"),stream:msg("ZATO при передаче SSE"),downstream:msg("Паузы при выдаче потока")
+};
+function requestDiagnostics(v){
+  const issues=(v.rejected||[]).map(([reason,id])=>nodeLabel(id)+' · '+reasonText(reason));
+  if(v.failure)issues.unshift(reasonText(v.failure));
+  const alert=issues.map(text=>'<p class="warn">'+esc(text)+'</p>').join('');
+  const times={...v.stage_ms,stream:v.gateway_stream_ms};
+  const rows=Object.entries(stageNames).filter(([k])=>Number.isFinite(times[k])).map(([k,title])=>[title,ms(times[k])]);
+  if(v.upstream_status!=null)rows.push([msg("Узел")+' · HTTP',v.upstream_status]);
+  if(v.retry_after_secs!=null)rows.push(['Retry-After',number(v.retry_after_secs)+' '+msg('с')]);
+  if(v.wire_bytes!=null)rows.push([msg("Сжатый запрос, байт"),number(v.wire_bytes)]);
+  if(v.input_bytes!=null)rows.push([msg("Вход, байт"),number(v.input_bytes)]);
+  if(v.sse_full_parse!=null)rows.push([msg("Полный разбор SSE"),number(v.sse_full_parse)]);
+  return alert+(rows.length?'<details class="metricDetails requestStages"><summary>'+msg("Время по этапам")+
+    '</summary><dl>'+detailRows(rows)+'</dl></details>':'');
+}
+function stageTable(stages){
+  const rows=Object.entries(stageNames).filter(([key])=>stages?.[key]?.samples).map(([key,title])=>{
+    const row=stages[key];
+    return '<tr><td>'+title+'<small>'+msg("Замеры")+' · '+number(row.samples)+'</small></td>'+
+      [50,95,99].map(p=>'<td>'+timeFmt.format(row['p'+p+'_ms'])+'</td>').join('')+'</tr>';
+  });
+  return rows.length?'<div class="stageTable"><table><thead><tr><th>'+msg("Длительность")+', '+msg("мс")+
+    '</th><th>p50</th><th>p95</th><th>p99</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'';
+}
+function failureSummary(counts){
+  const rows=Object.entries(counts||{}).sort((a,b)=>b[1]-a[1]);
+  if(!rows.length)return '';
+  return '<h3>'+msg("Причины сбоев")+'</h3><dl>'+detailRows(rows.map(([k,n])=>[reasonText(k),number(n)]))+
+    '</dl><p>'+msg("У одного запроса может быть несколько причин отказа.")+'</p>';
+}
 function latencyView(data){
   const stages={
     gateway_ms:msg("Обработка в ZATO, мс"),upstream_ms:msg("Ожидание узла с сетью, мс"),
@@ -313,8 +349,9 @@ function latencyView(data){
     const [sum,n]=data.metrics[key]||[];
     if(n)rows.push({title,value:sum/n,note:msg("Замеры")+' · '+number(n)});
   }
-  if(!rows.length)return '<p>'+msg("Нет замеров за период")+'</p>';
-  return '<p>'+msg("Среднее по замерам каждого этапа. Время сервиса входит в ожидание узла.")+'</p>'+metricBars(rows,ms);
+  const table=stageTable(data.total.stages);
+  if(!rows.length)return table||'<p>'+msg("Нет замеров за период")+'</p>';
+  return '<p>'+msg("Среднее по замерам каждого этапа. Время сервиса входит в ожидание узла.")+'</p>'+metricBars(rows,ms)+table;
 }
 function setChoices(field,entries){
   const html=options(entries);
@@ -515,7 +552,7 @@ function drawReport(data) {
   update(part('warning'),warning+unavailable+missing+marks);
   update(part('summary'),summary);
   update(part('notes'),notes);
-  update(part('insights'),insights(data));
+  update(part('insights'),insights(data)+failureSummary(t.failure_counts));
   function drawPlot(id,field){
     const el=$(id),{peak,body}=chart(data,field);
     el.parentElement.querySelector('.plotHead span').textContent=peak;

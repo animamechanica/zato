@@ -577,6 +577,8 @@ struct TraceEvent<'a> {
     service: &'static str,
     #[serde(flatten)]
     meta: &'a TraceMeta,
+    #[serde(flatten)]
+    diagnostics: &'a Diagnostics,
     event: &'a str,
     timestamp_ms: i64,
     outcome: &'a str,
@@ -602,7 +604,35 @@ struct TraceEvent<'a> {
     gateway_stream_ms: Option<f64>,
 }
 
+/// Only gateway-defined field names and reason codes. Never provider text.
+#[derive(Default, Serialize)]
+pub struct Diagnostics {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stage_ms: BTreeMap<&'static str, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wire_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_secs: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sse_full_parse: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rejected: Vec<(&'static str, String)>,
+}
+impl Diagnostics {
+    pub fn add(&mut self, stage: &'static str, duration: Duration) {
+        *self.stage_ms.entry(stage).or_default() += duration.as_micros() as f64 / 1000.;
+    }
+}
 pub struct Trace {
+    pub diagnostics: Diagnostics,
+    downstream: Duration,
+    header_wait: Duration,
     recent: Recent,
     pub id: Uuid,
     started: Instant,
@@ -650,6 +680,9 @@ impl Trace {
         path: &str,
     ) -> Self {
         let trace = Self {
+            diagnostics: Diagnostics::default(),
+            downstream: Duration::ZERO,
+            header_wait: Duration::ZERO,
             recent,
             id,
             started: Instant::now(),
@@ -675,7 +708,7 @@ impl Trace {
                 ..Default::default()
             },
         };
-        trace.emit("request_started", "started");
+        trace.emit("request_started", "started", trace.started);
         trace
     }
     pub fn output_limit(&mut self, limit: &Value) {
@@ -710,6 +743,10 @@ impl Trace {
         self.started.elapsed()
     }
 
+    pub fn upload_time(&self) -> Duration {
+        self.client_wait.elapsed()
+    }
+
     pub fn client_wait(&self) -> Arc<WaitTime> {
         self.client_wait.clone()
     }
@@ -731,7 +768,7 @@ impl Trace {
     pub async fn upstream<F: Future>(&mut self, future: F) -> F::Output {
         let start = Instant::now();
         if let Some(at) = self.handed_off.take() {
-            self.client_wait.add(start.duration_since(at));
+            self.downstream += start.duration_since(at);
         }
         self.upstream_wait.measure_since(start, future).await
     }
@@ -740,7 +777,9 @@ impl Trace {
     // not CPU time. Subtract waits once, before rounding to microseconds.
     fn gateway_time(&self, end: Instant) -> Duration {
         let elapsed = self.handed_off.unwrap_or(end).duration_since(self.started);
-        elapsed.saturating_sub(self.client_wait.elapsed() + self.upstream_wait.elapsed())
+        elapsed.saturating_sub(
+            self.client_wait.elapsed() + self.downstream + self.upstream_wait.elapsed(),
+        )
     }
 
     pub fn model_revision(&mut self, model: Option<&crate::registry::Model>) {
@@ -748,6 +787,11 @@ impl Trace {
     }
     pub fn generations(&mut self, count: usize) {
         self.meta.generations = Some(count);
+    }
+    pub fn requested(&mut self, requested: &str, model: &str, input: usize) {
+        self.meta.requested_model = Some(requested.to_owned());
+        self.meta.model = Some(model.to_owned());
+        self.meta.input_bytes = Some(input);
     }
     pub fn attempt(
         &mut self,
@@ -759,13 +803,12 @@ impl Trace {
     ) {
         self.attempt = Some(Instant::now());
         self.attempts += 1;
-        self.meta.requested_model = Some(requested.to_owned());
-        self.meta.model = Some(model.to_owned());
+        self.requested(requested, model, input);
         self.meta.provider = Some(provider.to_owned());
         self.meta.deployment = Some(deployment.to_owned());
-        self.meta.input_bytes = Some(input);
     }
     pub fn headers(&mut self, status: u16) {
+        self.header_wait = self.upstream_wait.elapsed();
         self.meta.upstream_status = Some(status);
         self.meta.headers_ms = Some(self.started.elapsed().as_millis());
     }
@@ -796,7 +839,7 @@ impl Trace {
         self.finish(101, outcome)
     }
     pub fn retry(&mut self) {
-        self.emit("attempt_finished", "connect_failed");
+        self.emit("attempt_finished", "connect_failed", Instant::now());
         self.attempt = None;
     }
     pub fn finish(&mut self, status: u16, outcome: &str) {
@@ -808,17 +851,38 @@ impl Trace {
             return;
         }
         self.finished = true;
+        let end = Instant::now();
+        let upload = self.client_wait.elapsed();
+        if !upload.is_zero() {
+            self.diagnostics.add("upload", upload);
+        }
+        if self.attempts > 0 {
+            let wait = self.upstream_wait.elapsed();
+            if self.meta.headers_ms.is_some() {
+                self.diagnostics.add("headers", self.header_wait);
+                self.diagnostics
+                    .add("body", wait.saturating_sub(self.header_wait));
+            } else {
+                self.diagnostics.add("headers", wait);
+            }
+        }
+        if self.status != Some(101) && (self.handed_off.is_some() || !self.downstream.is_zero()) {
+            let tail = self
+                .handed_off
+                .map_or(Duration::ZERO, |t| end.duration_since(t));
+            self.diagnostics.add("downstream", self.downstream + tail);
+        }
         if self.attempt.is_some() {
-            self.emit("attempt_finished", outcome);
+            self.emit("attempt_finished", outcome, end);
             self.attempt = None;
         }
-        self.emit("request_finished", outcome);
+        self.emit("request_finished", outcome, end);
     }
-    fn emit(&self, event: &str, outcome: &str) {
+    fn emit(&self, event: &str, outcome: &str, end: Instant) {
         if event != "request_finished" && !stderr_enabled() {
             return;
         }
-        let row = RecentRecord::new(self, Instant::now(), outcome);
+        let row = RecentRecord::new(self, end, outcome);
         if event == "request_finished" {
             self.recent.record(&row);
         }
@@ -829,6 +893,7 @@ impl Trace {
         let line = TraceEvent {
             service: "zato",
             meta: &self.meta,
+            diagnostics: &self.diagnostics,
             event,
             timestamp_ms: row.at,
             outcome,
@@ -864,6 +929,9 @@ impl Drop for Trace {
             if let Some(outcome) = self.stream_outcome {
                 self.end(outcome);
                 return;
+            }
+            if self.status != Some(101) && self.diagnostics.failure.is_none() {
+                self.diagnostics.failure = Some("downstream_closed");
             }
             self.meta.cancel_requested = Some(self.attempt.is_some());
             self.meta.cancel_confirmed = Some(None);

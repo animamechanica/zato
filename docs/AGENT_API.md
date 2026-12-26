@@ -965,6 +965,18 @@ only. They provide no identity or permission guarantees.
   Narrow the period if `events_truncated=true`. A node filter retains
   global configuration events. Timing alone cannot establish causation.
 
+### Compress large JSON inputs
+
+For JSON inference POSTs, encode the entire JSON document as UTF-8. Optionally
+compress it once with gzip, set `Content-Encoding: gzip` and keep
+`Content-Type: application/json`. If supplying Content-Length, use the
+compressed size. The gateway decompresses the request before validation and
+sends the usual validated request to the selected node. Both sizes must fit
+the route limit. The offering limit uses the expanded size. Corrupt or
+concatenated members and trailing bytes are rejected. Multipart uploads and
+the operator API do not accept gzip. Streaming responses are unchanged.
+Never retry an uncertain generation just to change its encoding.
+
 ### Separate gateway overhead from response time
 
 - `p95_ms` measures request duration. `gateway_p95_ms` measures ZATO work
@@ -990,6 +1002,38 @@ only. They provide no identity or permission guarantees.
   cache status. Compare `cache_samples` with `requests`. `metrics.long_input`
   counts inputs of 4096 tokens or more alongside requests with known
   input size. Keep node-wide metrics separate from individual clients.
+
+Inspect `total.stages` and each group's `stages` in the operator report.
+Use `samples` with `p50_ms`, `p95_ms` and `p99_ms`. An absent stage has no
+measurement. The console shows this breakdown under Analytics → Latency.
+For a single request, open the request log or read `requests[].stage_ms`
+from the console snapshot.
+
+- `upload` measures waiting for client input. `downstream` measures time
+  between handing off stream data and being polled again. Neither measures
+  end-to-end network latency.
+- `auth` includes both grant checks for synchronous inference. `inflate`
+  includes waiting for the decoder. Compare `wire_bytes` for gzip with
+  `input_bytes` after expansion. `parse` includes JSON validation,
+  `routing` includes reservation, and `serialize` covers request preparation.
+- `headers` includes upstream send and wait across attempts. `connect` is
+  the observed connection setup within that interval, including TLS when
+  used. A missing measurement can indicate a pooled connection. `body`
+  measures subsequent upstream waits. `response` covers local JSON response
+  handling. `stream` in reports corresponds to `gateway_stream_ms`.
+  `sse_full_parse` counts events that needed the general parser, including
+  usage and tool calls.
+- Check `failure_counts` by reason. A request can have several rejection
+  reasons. The request log records up to eight distinct `[reason, node]`
+  pairs in `rejected`. Check `upstream_status` and `retry_after_secs`
+  when available. `failure` distinguishes `downstream_closed`,
+  `upstream_read`, `body_timeout` and `missing_terminal` even when the
+  initial response was HTTP 200. Closing a stream does not confirm that
+  generation stopped on the node.
+- The operator console adds `unavailable_reason` for unknown or unavailable
+  nodes. After `cooldown_secs` expires, a successful probe is still required.
+  When the existing OTLP export is enabled, stage timings use the
+  `stage_ms.` prefix. Rejected node lists stay out of OTLP.
 
 In a latency report, include only the affected operation, duration, data
 coverage and observed effect. Label hypotheses separately from measurements.

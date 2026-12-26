@@ -41,7 +41,7 @@ test-integration: python debug
 	    forecast guest_limits image_app images job_credentials jobs limits logging_options \
 	    media media_keepalive music_app nodes operator_session optional_media peers pilot \
 	    probe_pool publication qualified_models quickstart restore_private serve_lock sharing \
-	    shutdown speech telemetry tenants text transport upgrade; do \
+	    shutdown speech stages telemetry tenants text transport upgrade; do \
 	    echo "== $$suite =="; $(PY) tests/$$suite.py; done
 	@if [ "$$(uname -s)" = Linux ]; then $(PY) tests/backup_crash.py; fi
 

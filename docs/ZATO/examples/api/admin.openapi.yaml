@@ -1345,6 +1345,24 @@ components:
           description: |
             Observed SSE data events including usage. Excludes comments,
             empty data, [DONE] and streams with parse failures.
+        stages:
+          type: object
+          description: |
+            Measured intervals only. Connect is part of headers. Stream is
+            local SSE work. Percentiles from separate stages are not additive.
+          additionalProperties:
+            type: object
+            required: [samples, p50_ms, p95_ms, p99_ms]
+            additionalProperties: false
+            properties:
+              samples: {type: integer, minimum: 0}
+              p50_ms: {type: [number, 'null'], minimum: 0}
+              p95_ms: {type: [number, 'null'], minimum: 0}
+              p99_ms: {type: [number, 'null'], minimum: 0}
+        failure_counts:
+          type: object
+          description: Requests per distinct failure reason. A request may have multiple rejected nodes.
+          additionalProperties: {type: integer, minimum: 0}
         gateway_ms_per_1k_events:
           type: [number, 'null']
           minimum: 0
@@ -1521,7 +1539,7 @@ components:
           propertyNames:
             anyOf:
             - enum: [headers_ms, gateway_ms, gateway_ttft_ms,
-                gateway_stream_ms, sse_events, upstream_ms, input_bytes,
+                gateway_stream_ms, sse_events, upstream_ms, input_bytes, wire_bytes, sse_full_parse,
                 output_bytes, ms, attempts, long_input,
                 ttfb_ms, ttft_ms, prompt_tokens, completion_tokens,
                 input_cache_read, input_cache_write, input_uncached,

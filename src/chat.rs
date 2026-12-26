@@ -2,7 +2,7 @@
 //! never the tool schemas, arguments, user identifiers or conversation bodies.
 use crate::http::{Fault, INVALID, present};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeMap;
 use zato::selection::{Controls, Request};
 pub mod media;
@@ -53,9 +53,10 @@ pub fn parameters(stream: bool) -> Vec<&'static str> {
 }
 
 #[derive(Deserialize, Serialize)]
-pub struct Chat {
+pub struct Chat<'a> {
     pub model: String,
-    messages: Vec<Message>,
+    #[serde(borrow)]
+    messages: Vec<Message<'a>>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -68,12 +69,59 @@ pub struct Chat {
     options: BTreeMap<String, Value>,
 }
 
+// Keep only a single JSON string token verbatim. The surrounding message,
+// tool calls, media arrays and provider controls still take the typed path.
+#[derive(Serialize, Default)]
+#[serde(untagged)]
+enum Content<'a> {
+    #[default]
+    Null,
+    Text(&'a RawValue),
+    Parts(Vec<Value>),
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Content<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let token = <&RawValue>::deserialize(d)?;
+        match token.get().as_bytes().first() {
+            Some(b'"') => Ok(Self::Text(token)),
+            Some(b'n') if token.get() == "null" => Ok(Self::Null),
+            Some(b'[') => serde_json::from_str(token.get())
+                .map(Self::Parts)
+                .map_err(D::Error::custom),
+            _ => Err(D::Error::custom("expected text or parts")),
+        }
+    }
+}
+
+fn text_chars(token: &RawValue) -> Result<usize, Fault> {
+    let json = token.get();
+    let text = &json[1..json.len() - 1];
+    let mut chars = text.chars().count();
+    if !text.as_bytes().contains(&b'\\') {
+        return Ok(chars);
+    }
+    // RawValue checks escape syntax but not UTF-16 surrogate pairs.
+    // Count each two-byte escape once. Delegate Unicode to the strict decoder.
+    let mut bytes = text.bytes();
+    while bytes.any(|b| b == b'\\') {
+        if bytes.next() == Some(b'u') {
+            return serde_json::from_str::<String>(json)
+                .map(|s| s.chars().count())
+                .map_err(|_| INVALID);
+        }
+        chars -= 1;
+    }
+    Ok(chars)
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Message {
+struct Message<'a> {
     role: String,
-    #[serde(default)]
-    content: Value,
+    #[serde(default, borrow)]
+    content: Content<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,7 +151,7 @@ struct Function {
     arguments: String,
 }
 
-impl Message {
+impl Message<'_> {
     fn check(&self, q: &mut Request) -> Result<usize, Fault> {
         let assistant = self.role == "assistant";
         let tool = self.role == "tool";
@@ -130,9 +178,9 @@ impl Message {
             return Err(INVALID);
         }
         match &self.content {
-            Value::Null if self.tool_calls.is_some() || self.refusal.is_some() => Ok(0),
-            Value::String(s) => Ok(s.chars().count()),
-            Value::Array(parts) if !parts.is_empty() => {
+            Content::Null if self.tool_calls.is_some() || self.refusal.is_some() => Ok(0),
+            Content::Text(s) => text_chars(s),
+            Content::Parts(parts) if !parts.is_empty() => {
                 let mut n = 0;
                 for part in parts {
                     n += media::part(part, self.role == "user", q)?;
@@ -194,7 +242,7 @@ fn valid(name: &str, value: &Value, stream: bool) -> bool {
     }
 }
 
-impl Chat {
+impl Chat<'_> {
     pub fn validate(&mut self, q: &mut Request, cap: Option<u32>) -> Result<(usize, usize), Fault> {
         if self.model.is_empty() || self.model.len() > 256 || self.messages.is_empty() {
             return Err(INVALID);
@@ -237,5 +285,41 @@ impl Chat {
         }
         q.parameters.extend(q.values.keys().cloned());
         Ok((system, other))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_relay_matches_decoded_unicode_and_escapes() {
+        for s in [
+            "",
+            "ёж😄",
+            "\"a\nb\tc\"",
+            "\\\"",
+            "\\\\\n",
+            "\\u1234",
+            "\0\u{1f}",
+            "x\\/",
+        ] {
+            let raw = serde_json::to_string(s).unwrap();
+            let Content::Text(t) = serde_json::from_str::<Content>(&raw).unwrap() else {
+                panic!("expected text")
+            };
+            assert_eq!(text_chars(t).unwrap(), s.chars().count());
+            assert_eq!(serde_json::to_string(&t).unwrap(), raw);
+        }
+        let raw = r#""\u00e9\/\ud834\udd1e""#;
+        let Content::Text(t) = serde_json::from_str::<Content>(raw).unwrap() else {
+            panic!("expected text")
+        };
+        assert_eq!(text_chars(t).unwrap(), 3);
+        assert!(serde_json::from_str::<Content>(r#""a\z""#).is_err());
+        let Content::Text(t) = serde_json::from_str::<Content>(r#""\ud800""#).unwrap() else {
+            panic!("expected text")
+        };
+        assert!(text_chars(t).is_err());
     }
 }

@@ -87,7 +87,7 @@ impl Speech {
     }
 }
 
-pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload<'static>, Fault> {
     if let Some(priority) = single(req.headers(), "x-ambient-priority")? {
         if priority != "background" {
             return Err(INVALID);
@@ -154,7 +154,7 @@ async fn scratch() -> Result<File, Fault> {
     Ok(File::from_std(file))
 }
 
-async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+async fn spool(req: Request, q: &mut selection::Request) -> Result<Payload<'static>, Fault> {
     let h = req.headers();
     if req.uri().query().is_some() || h.contains_key("content-encoding") {
         return Err(INVALID);

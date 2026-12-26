@@ -98,7 +98,7 @@ pub async fn parse(
     req: Request,
     q: &mut selection::Request,
     cap: Option<u32>,
-) -> Result<Payload, Fault> {
+) -> Result<Payload<'static>, Fault> {
     q.parameters.insert("input".into());
     let payload = if q.operation == EMBED {
         let (mut e, n) = read_json::<Embeddings>(req, MAX_JSON).await?;

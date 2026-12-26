@@ -24,6 +24,10 @@ pub(super) struct RecentRecord<'a> {
     code: Option<u16>,
     outcome: &'a str,
     pub ms: u128,
+    #[serde(flatten)]
+    diagnostics: &'a super::Diagnostics,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upstream_status: Option<u16>,
     tenant: Option<&'a str>,
     key_id: Option<&'a str>,
     app: Option<&'a str>,
@@ -72,6 +76,8 @@ impl<'a> RecentRecord<'a> {
             node: m.deployment.as_deref(),
             code: t.status,
             outcome,
+            diagnostics: &t.diagnostics,
+            upstream_status: m.upstream_status,
             ms: end
                 .duration_since(t.attempt.unwrap_or(t.started))
                 .as_millis(),

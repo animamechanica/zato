@@ -460,8 +460,19 @@ impl Server {
         q: &Request,
         identity: &Identity,
         skip: Option<&str>,
+        trace: &mut zato::usage::Trace,
     ) -> Result<(Candidate<'a>, Permit), Fault> {
-        self.reserve_inner(q, identity, skip, false)
+        let start = std::time::Instant::now();
+        let selected = self.reserve_inner(q, identity, skip, false, Some(&mut trace.diagnostics));
+        if selected.is_err()
+            && skip.is_none()
+            && !trace.diagnostics.rejected.is_empty()
+            && let Some((model, _)) = self.bundle.registry.resolve_model(&q.model)
+        {
+            trace.requested(&q.model, &model.id, q.input_bytes as usize);
+        }
+        trace.diagnostics.add("routing", start.elapsed());
+        selected
     }
 
     pub fn reserve_check<'a>(
@@ -469,7 +480,7 @@ impl Server {
         q: &Request,
         identity: &Identity,
     ) -> Result<(Candidate<'a>, Permit), Fault> {
-        self.reserve_inner(q, identity, None, true)
+        self.reserve_inner(q, identity, None, true, None)
     }
 
     fn reserve_inner<'a>(
@@ -478,9 +489,13 @@ impl Server {
         identity: &Identity,
         skip: Option<&str>,
         explicit: bool,
+        diagnostics: Option<&mut zato::usage::Diagnostics>,
     ) -> Result<(Candidate<'a>, Permit), Fault> {
         let mut live = self.live.lock().unwrap();
         if self.revision != live.revision {
+            if let Some(diag) = diagnostics {
+                diag.failure = Some("config_changed");
+            }
             return Err(UNAVAILABLE);
         }
         let peer = live.acquire()?;
@@ -515,6 +530,35 @@ impl Server {
             .into_iter()
             .find(|c| Some(c.deployment.id.as_str()) != skip)
         else {
+            if let Some(diag) = diagnostics {
+                if skip.is_some() {
+                    diag.failure = Some("connect_failed");
+                }
+                for r in &plan.rejected {
+                    let Some((node, _)) = self.bundle.registry.offer(&r.offering) else {
+                        continue;
+                    };
+                    let reason = match r.reason {
+                        "not_ready"
+                            if obs.states.get(&node.id).is_some_and(|s| s == "draining") =>
+                        {
+                            "draining"
+                        }
+                        "not_ready" => live
+                            .probes
+                            .get(&node.id)
+                            .map_or("not_ready", Probe::unavailable_reason),
+                        other => other,
+                    };
+                    let item = (reason, node.id.clone());
+                    if !diag.rejected.contains(&item) {
+                        diag.rejected.push(item);
+                    }
+                    if diag.rejected.len() == 8 {
+                        break;
+                    }
+                }
+            }
             if skip.is_some() {
                 return Err(http::UPSTREAM);
             }

@@ -18,7 +18,7 @@ use zato::{
 };
 
 const NATIVE: &str = "zato.decisions.v1";
-const NEURALDEEP: &str = "neuraldeep.decisions.v1";
+pub(crate) const NEURALDEEP: &str = "neuraldeep.decisions.v1";
 const TOLERANCE: f64 = 1e-6;
 
 // A sorted map would reorder choices before tokenization. A regular JSON
@@ -153,7 +153,7 @@ impl Decision {
     }
 }
 
-pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload, Fault> {
+pub async fn parse(req: Request, q: &mut selection::Request) -> Result<Payload<'static>, Fault> {
     let neuraldeep = q.profile == NEURALDEEP;
     let limit = if neuraldeep {
         256 * 1024

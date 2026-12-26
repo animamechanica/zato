@@ -218,7 +218,7 @@ pub async fn submit(
     if let Some(job) = s.store.job_replay(token.to_owned(), request).await? {
         return Ok(created(&job, false));
     }
-    let (target, _permit) = s.reserve(&q, identity, None)?;
+    let (target, _permit) = s.reserve(&q, identity, None, trace)?;
     let d = target.deployment;
     let o = target.offer;
     let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;

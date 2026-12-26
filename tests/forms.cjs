@@ -385,6 +385,12 @@ async function run(page) {
   assert.match(await page.locator('tr[data-section=requests]').first().innerText(),/zato-console/);
   await page.locator('tr[data-section=requests] .more').first().click();
   await shown('#detail progress.ui-cache');
+  await page.click('#detail .requestStages summary');
+  assert.match(await page.innerText('#detail .requestStages'),/Разбор и проверка JSON/);
+  await page.locator('#detail .requestStages').evaluate(el=>Promise.all(
+    el.getAnimations({subtree:true}).map(a=>a.finished)));
+  await shot('request-stages');
+  await page.click('#detail .requestStages summary');
   assert.match(await page.innerText('#detail'),/zato-console/);
   await page.getByText(/Состав входа в символах/).waitFor();
   await page.setViewportSize({width:390,height:844});
@@ -798,6 +804,15 @@ async function run(page) {
   await shown('#requestCount');
   assert.equal(await page.innerText('#requestCount'),'5');
   assert.equal(await page.inputValue('#chooseMetric'),'gateway_p95_ms');
+  await page.click('#chartView [value=latency]');
+  await shown('#analysisBody .stageTable');
+  assert.match(await page.innerText('.stageTable'),/Проверка ключа/);
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('.stageTable').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await shot('stages-390');
+  assert(await page.locator('.stageTable').evaluate(el=>el.scrollWidth===el.clientWidth));
+  await page.setViewportSize({width:1366,height:800});
+  await page.click('#chartView [value=heat]');
   assert.match(await page.innerText('#gatewayTime'),/\d+ мс$/);
   assert.match(await page.innerText('#upstreamTime'),/\d+ мс$/);
   assert.equal(await page.locator('#extra [title="gateway_ms"]').count(),1);

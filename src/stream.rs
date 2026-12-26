@@ -22,9 +22,9 @@ pub const MAX_ARTIFACT: usize = 256 * 1024 * 1024;
 // Responses terminal events can include the entire generated text.
 const MAX_OBSERVED: usize = 1024 * 1024;
 
-// Only skip building a Value for a fully validated, ordinary text delta
-// after TTFT is known. Unknown fields (including errors, timings and tools),
-// non-null usage and escaped strings fall back to the full parser. Serde's
+// Skip building a Value only for fully validated ordinary text deltas.
+// Unknown fields (including errors, timings and tools) and non-null
+// usage fall back to the full parser. Serde's
 // IgnoredAny would skip validation of some malformed strings and numbers.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,8 +35,7 @@ struct TextChunk<'a> {
     created: u64,
     model: &'a str,
     system_fingerprint: Option<&'a str>,
-    #[serde(borrow)]
-    choices: [TextChoice<'a>; 1],
+    choices: [TextChoice; 1],
     #[serde(default)]
     usage: (),
 }
@@ -44,10 +43,9 @@ struct TextChunk<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]
-struct TextChoice<'a> {
+struct TextChoice {
     index: u64,
-    #[serde(borrow)]
-    delta: TextDelta<'a>,
+    delta: TextDelta,
     #[serde(default)]
     logprobs: (),
     finish_reason: (),
@@ -55,11 +53,29 @@ struct TextChoice<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct TextDelta<'a> {
-    content: Option<&'a str>,
-    reasoning_content: Option<&'a str>,
-    reasoning: Option<&'a str>,
+struct TextDelta {
+    content: Option<Fragment>,
+    reasoning_content: Option<Fragment>,
+    reasoning: Option<Fragment>,
+}
+
+// Only the first non-empty fragment matters. Validate escapes and UTF-8 in
+// one pass, borrowing even the deserializer's temporary unescaped string.
+struct Fragment(bool);
+impl<'de> Deserialize<'de> for Fragment {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Text;
+        impl serde::de::Visitor<'_> for Text {
+            type Value = Fragment;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a text fragment")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Fragment, E> {
+                Ok(Fragment(!s.is_empty()))
+            }
+        }
+        d.deserialize_str(Text)
+    }
 }
 
 #[derive(Default)]
@@ -75,6 +91,7 @@ struct Observer {
     error: bool,
     token: bool,
     events: u64,
+    full_parse: u64,
 }
 
 impl Observer {
@@ -193,8 +210,7 @@ impl Observer {
             return;
         }
         self.events += 1;
-        if self.token
-            && self.response_model.is_none()
+        if self.response_model.is_none()
             && let Ok(delta) = serde_json::from_slice::<TextChunk>(event)
         {
             self.mismatch = self
@@ -202,8 +218,16 @@ impl Observer {
                 .as_deref()
                 .is_some_and(|id| id != delta.model);
             self.error = delta.object != "chat.completion.chunk";
+            if !self.token {
+                let t = &delta.choices[0].delta;
+                self.token = [&t.content, &t.reasoning_content, &t.reasoning]
+                    .into_iter()
+                    .flatten()
+                    .any(|f| f.0);
+            }
             return;
         }
+        self.full_parse += 1;
         let text = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
         match serde_json::from_slice::<Value>(event) {
             Ok(v) if !v["error"].is_null() => self.error = true,
@@ -354,6 +378,7 @@ pub fn relay(
             return match result {
                 Ok(Ok(Some(mut chunk))) => {
                     if limit.is_some_and(|max| chunk.len() > max.saturating_sub(trace.bytes)) {
+                        trace.diagnostics.failure = Some("response_size");
                         if !artifact {
                             permits
                                 .2
@@ -365,7 +390,15 @@ pub fn relay(
                     }
                     if let Some(obs) = &mut observer {
                         chunk = obs.forward(chunk, &mut trace.usage);
+                        trace.diagnostics.sse_full_parse = Some(obs.full_parse);
                         if obs.failed() {
+                            trace.diagnostics.failure = Some(if obs.mismatch {
+                                "model_mismatch"
+                            } else if obs.parse_failed {
+                                "invalid_event"
+                            } else {
+                                "stream_error"
+                            });
                             permits
                                 .2
                                 .report(Verdict::StreamContractError, trace.elapsed());
@@ -403,7 +436,13 @@ pub fn relay(
                     trace.finish(200, outcome);
                     None
                 }
-                _ => {
+                failure => {
+                    trace.diagnostics.failure = Some(match failure {
+                        Err(_) => "body_timeout",
+                        Ok(Err(e)) if e.is_timeout() => "body_timeout",
+                        Ok(Err(_)) => "upstream_read",
+                        _ => "missing_terminal",
+                    });
                     if !artifact {
                         permits.2.report(Verdict::StreamIncomplete, trace.elapsed());
                     }
@@ -425,6 +464,22 @@ pub fn relay(
 mod tests {
     use super::*;
     const TEXT: &str = r#"{"id":"a","object":"chat.completion.chunk","created":123,"model":"test","choices":[{"index":0,"delta":{"content":"ёж"},"finish_reason":null}]}"#;
+
+    #[test]
+    fn escaped_text_uses_one_pass_from_the_first_token() {
+        let mut observer = Observer {
+            check_model: Some("test".into()),
+            ..Default::default()
+        };
+        let mut usage = Usage::default();
+        for fragment in ["", r#"line\n\u00e9\""#, r#"\ud834\udd1e"#] {
+            let frame = TEXT.replace("ёж", fragment);
+            observer.event(frame.as_bytes(), &mut usage);
+            assert_eq!(observer.token, !fragment.is_empty());
+            assert!(!observer.failed());
+            assert_eq!(observer.full_parse, 0);
+        }
+    }
 
     #[test]
     fn fast_chat_path_matches_full_observation_across_event_boundaries() {

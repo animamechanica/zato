@@ -73,7 +73,15 @@ def check(raw, status, code, peer, path=ROUTE, delays=("17",), detail=None):
         node = next(n for n in view["nodes"] if n["id"] == ("relay" if peer else "a-01"))
         row = view["requests"][0]
         assert row["attempts"] == 1 and (row["code"], row["outcome"]) == (status, code)
+        assert row["upstream_status"] == (status if peer else raw) and row.get("retry_after_secs") == (17 if expected else None)
         assert "sensitive" not in json.dumps(view)
+        if raw == 503 and expected and not peer and path == ROUTE:
+            call(data, path, key, body, 503)
+            blocked_row = call(admin, CONSOLE, op)["requests"][0]
+            assert ["cooldown", "a-01"] in blocked_row["rejected"], blocked_row
+            assert app.calls[before:] == [raw]
+        if raw == 503 and expected:
+            assert node["unavailable_reason"] == "cooldown" and 0 < node["cooldown_secs"] <= 17
         blocked = raw in (401, 403, 429) or (raw == 503 and expected)
         assert node["state"] == ("unavailable" if blocked else "ready"), (raw, peer, node["state"])
 

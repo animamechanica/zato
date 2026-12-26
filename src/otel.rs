@@ -279,6 +279,7 @@ fn log_record(row: &Value) -> Option<Value> {
         "tenant",
         "key_id",
         "outcome",
+        "failure",
         "usage_source",
     ] {
         if let Some(s) = row[key].as_str().filter(|v| label(key, v)) {
@@ -296,6 +297,11 @@ fn log_record(row: &Value) -> Option<Value> {
                 "gateway_ttft_ms",
                 "gateway_stream_ms",
                 "sse_events",
+                "sse_full_parse",
+                "wire_bytes",
+                "upstream_status",
+                "retry_after_secs",
+                "dialed",
                 "upstream_ms",
                 "headers_ms",
                 "ttfb_ms",
@@ -304,6 +310,23 @@ fn log_record(row: &Value) -> Option<Value> {
                 "output_bytes",
                 "attempts",
                 "revision",
+            ][..],
+        ),
+        (
+            &row["stage_ms"],
+            "stage_ms.",
+            &[
+                "auth",
+                "upload",
+                "inflate",
+                "parse",
+                "routing",
+                "serialize",
+                "connect",
+                "headers",
+                "body",
+                "response",
+                "downstream",
             ][..],
         ),
         (
@@ -451,6 +474,7 @@ mod tests {
             "node":"192.168.1.1", "model":"chat/default", "provider":"zs_secret.hidden",
             "code":200, "input_bytes":6, "ms":5, "ttft_ms":null,
             "gateway_ms":0.157, "upstream_ms":4.968,
+            "stage_ms":{"auth":0.019,"hidden":42},"rejected":[["not_ready","hidden"]],
             "ip":"192.168.1.1", "authorization":"Bearer hidden", "body":"hidden",
             "usage":{"prompt_tokens":12,"complete":true,"output_text":"hidden",
                      "gufo":{"queue_ms":2.5,"cache_hit":false,"hidden":42}}
@@ -463,6 +487,7 @@ mod tests {
         let attr = |name| &attrs.iter().find(|a| a["key"] == name).unwrap()["value"];
         assert_eq!(attr("key_id")["stringValue"], id);
         assert_eq!(attr("gateway_ms")["doubleValue"], 0.157);
+        assert_eq!(attr("stage_ms.auth")["doubleValue"], 0.019);
         assert_eq!(attr("upstream_ms")["doubleValue"], 4.968);
         assert_eq!(attr("usage.prompt_tokens")["intValue"], "12");
         assert_eq!(attr("usage.gufo.queue_ms")["doubleValue"], 2.5);

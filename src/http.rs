@@ -1,9 +1,10 @@
 //! Public wire contracts and key-scoped model discovery.
+mod input;
 pub(crate) mod provider;
 use crate::{dispatch, forwarded::TrustedProxies, server::Shared};
 use axum::{
     Extension, Json, Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -329,20 +330,24 @@ fn track_upload(trace: &Trace, req: Request) -> Request {
 }
 
 pub async fn read_json<T: DeserializeOwned>(req: Request, max: usize) -> Result<(T, usize), Fault> {
+    let bytes = json_bytes(req, max).await?;
+    Ok((
+        serde_json::from_slice(&bytes).map_err(|_| INVALID)?,
+        bytes.len(),
+    ))
+}
+
+async fn json_bytes(req: Request, max: usize) -> Result<Bytes, Fault> {
     if req.uri().query().is_some()
         || !content_type(req.headers(), "application/json")
         || req.headers().contains_key("content-encoding")
     {
         return Err(INVALID);
     }
-    let bytes = timeout(Duration::from_secs(10), to_bytes(req.into_body(), max))
+    timeout(Duration::from_secs(10), to_bytes(req.into_body(), max))
         .await
         .map_err(|_| INVALID)?
-        .map_err(|_| TOO_LARGE)?;
-    Ok((
-        serde_json::from_slice(&bytes).map_err(|_| INVALID)?,
-        bytes.len(),
-    ))
+        .map_err(|_| TOO_LARGE)
 }
 
 async fn receipt(
@@ -623,7 +628,10 @@ async fn inference(
     let result = async {
         let global = s.global_permit()?;
         let token = bearer(req.headers())?;
-        let identity = s.store.authenticate(token.clone()).await?;
+        let started = std::time::Instant::now();
+        let identity = s.store.authenticate(token.clone()).await;
+        trace.diagnostics.add("auth", started.elapsed());
+        let identity = identity?;
         trace.identify(
             &identity.tenant_id,
             &identity.key_id,
@@ -660,28 +668,48 @@ async fn inference(
                 crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
             return Ok((switch, global, key));
         }
-        let _input = s.input_buffer(route, req.headers())?;
+        let input = s.input_buffer(route, req.headers())?;
         let req = track_upload(&trace, req);
+        let (req, _input) = input::prepare(req, route, input, &mut trace).await?;
         if route.response == "native-job" {
             let response =
                 crate::resources::submit(&s, req, q, &identity, &token, ip, &mut trace).await?;
             return Ok((dispatch::Reply::Job(response), global, key));
         }
-        let mut payload = if route.operation == CHAT {
-            let (mut chat, n) = read_json::<crate::chat::Chat>(req, crate::chat::MAX_BYTES).await?;
-            q.input_bytes = n as i64;
-            let (system, other) = chat.validate(&mut q, cap)?;
-            trace.context(system, other);
-            dispatch::Payload::Chat(chat)
-        } else if route.operation == "image.generate" {
-            dispatch::Payload::Image(crate::media::Image::parse(req, &mut q).await?)
-        } else if route.operation == DECISION {
-            crate::decisions::parse(req, &mut q).await?
-        } else if matches!(route.operation.as_str(), EMBED | RESPONSES) {
-            crate::text::parse(req, &mut q, cap).await?
-        } else {
-            crate::upload::parse(req, &mut q).await?
-        };
+        let started = std::time::Instant::now();
+        let before = trace.upload_time();
+        let json = content_type(req.headers(), "application/json");
+        let mut history = Bytes::new();
+        let parsed = async {
+            let payload = if route.operation == CHAT {
+                history = json_bytes(req, crate::chat::MAX_BYTES).await?;
+                let mut chat: crate::chat::Chat =
+                    serde_json::from_slice(&history).map_err(|_| INVALID)?;
+                q.input_bytes = history.len() as i64;
+                let (system, other) = chat.validate(&mut q, cap)?;
+                trace.context(system, other);
+                dispatch::Payload::Chat(chat)
+            } else if route.operation == "image.generate" {
+                dispatch::Payload::Image(crate::media::Image::parse(req, &mut q).await?)
+            } else if route.operation == DECISION {
+                crate::decisions::parse(req, &mut q).await?
+            } else if matches!(route.operation.as_str(), EMBED | RESPONSES) {
+                crate::text::parse(req, &mut q, cap).await?
+            } else {
+                crate::upload::parse(req, &mut q).await?
+            };
+            Ok::<_, Fault>(payload)
+        }
+        .await;
+        if json {
+            trace.diagnostics.add(
+                "parse",
+                started
+                    .elapsed()
+                    .saturating_sub(trace.upload_time() - before),
+            );
+        }
+        let mut payload = parsed?;
         // Old bundles bind JSON to a separate analysis profile. A newly
         // discovered speaker offer serves both encodings from one binding.
         if matches!(payload, dispatch::Payload::Analysis(_))
@@ -737,7 +765,9 @@ async fn inference(
             _global,
             _key,
         )) => {
+            let started = std::time::Instant::now();
             let mut response = buffer.response(body);
+            trace.diagnostics.add("response", started.elapsed());
             response.headers_mut().extend(audio_headers);
             if let Some(fp) = fingerprint {
                 response

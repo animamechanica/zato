@@ -8,7 +8,7 @@ use crate::{
     text::{self, Embeddings, Responses},
 };
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::timeout;
 use zato::{
     auth::{Identity, NodeSettings},
@@ -21,8 +21,8 @@ const TOTAL: Duration = Duration::from_secs(120);
 // A cold embedding engine may page in the weights on the first request.
 pub(crate) const EMBED_HEADERS_SECS: u64 = 60;
 
-pub enum Payload {
-    Chat(Chat),
+pub enum Payload<'a> {
+    Chat(Chat<'a>),
     Image(crate::media::Image),
     Decision(crate::decisions::Decision),
     Embeddings(Embeddings),
@@ -53,7 +53,7 @@ fn transport(e: reqwest::Error) -> Fault {
 pub async fn send(
     s: &Shared,
     q: &Request,
-    payload: &mut Payload,
+    payload: &mut Payload<'_>,
     identity: &Identity,
     token: &str,
     client_ip: std::net::IpAddr,
@@ -61,7 +61,7 @@ pub async fn send(
 ) -> Result<Reply, Fault> {
     let mut previous = None;
     for attempt in 1..=2 {
-        let (target, permit) = s.reserve(q, identity, previous)?;
+        let (target, permit) = s.reserve(q, identity, previous, trace)?;
         let d = target.deployment;
         let o = target.offer;
         let binding = s.bundle.binding(d, o).ok_or(UNAVAILABLE)?;
@@ -76,10 +76,18 @@ pub async fn send(
         } else {
             request
         };
+        let start = Instant::now();
         let request = match payload {
             Payload::Chat(chat) => {
                 chat.model.clone_from(&o.upstream_model);
-                request.json(chat)
+                // Reuse the known input size rather than growing a buffer for
+                // every copy of a long chat history. Always serialize the
+                // validated projection, never forward provider controls.
+                let mut bytes = Vec::with_capacity(q.input_bytes as usize + 64);
+                serde_json::to_writer(&mut bytes, chat).map_err(|_| UPSTREAM)?;
+                request
+                    .header("content-type", "application/json")
+                    .body(bytes)
             }
             Payload::Image(i) => {
                 i.model.clone_from(&o.upstream_model);
@@ -131,12 +139,17 @@ pub async fn send(
                 request.multipart(form)
             }
         };
+        trace.diagnostics.add("serialize", start.elapsed());
         // Check the grant after upload, slot reservation and serialization.
         // A retry is a new dispatch even if the first connect never succeeded.
-        if s.store.authenticate(token.to_owned()).await? != *identity {
+        let start = Instant::now();
+        let grant = s.store.authenticate(token.to_owned()).await;
+        trace.diagnostics.add("auth", start.elapsed());
+        if grant? != *identity {
             return Err(Fault(401, "invalid_key"));
         }
         if !permit.ready() {
+            trace.diagnostics.failure = Some("availability_changed");
             return Err(UNAVAILABLE);
         }
         let (total, headers) = match payload {
@@ -189,12 +202,24 @@ pub async fn send(
             request.timeout(budget)
         };
         let result = trace
-            .upstream(timeout(headers.min(budget), request.send()))
+            .upstream(timeout(
+                headers.min(budget),
+                crate::transport::send(request),
+            ))
             .await;
-        if !matches!(&result, Ok(Ok(_))) {
+        if !matches!(&result, Ok((Ok(_), _))) {
             permit.report(Verdict::TransportError, trace.elapsed());
         }
-        let result = result.map_err(|_| TIMEOUT)?;
+        let (result, dial) = result.map_err(|_| {
+            trace.diagnostics.failure = Some("headers_timeout");
+            TIMEOUT
+        })?;
+        if let Some(duration) = dial {
+            trace.diagnostics.add("connect", duration);
+            trace.diagnostics.dialed = Some(true);
+        } else if result.is_ok() && trace.diagnostics.dialed.is_none() {
+            trace.diagnostics.dialed = Some(false);
+        }
         let upstream = match result {
             Ok(res) => res,
             Err(e)
@@ -209,24 +234,39 @@ pub async fn send(
                 previous = Some(d.id.as_str());
                 continue;
             }
-            Err(e) => return Err(transport(e)),
+            Err(e) => {
+                trace.diagnostics.failure = Some(match (e.is_connect(), e.is_timeout()) {
+                    (true, true) => "connect_timeout",
+                    (true, false) => "connect_failed",
+                    (false, true) => "headers_timeout",
+                    _ => "headers_failed",
+                });
+                return Err(transport(e));
+            }
         };
         trace.headers(upstream.status().as_u16());
         if upstream.status() != 200 {
             let mut error =
                 crate::http::provider::Rejection::from_response(&upstream, o.relay.is_some());
+            trace.diagnostics.retry_after_secs = error.retry_after;
             if matches!(error.status, 400 | 413 | 422)
                 && matches!(payload, Payload::Chat(_) | Payload::Responses(_))
             {
-                if let Some(fault) =
-                    crate::http::provider::token_error(upstream, o.relay.is_some()).await
+                if let Some(fault) = trace
+                    .upstream(crate::http::provider::token_error(
+                        upstream,
+                        o.relay.is_some(),
+                    ))
+                    .await
                 {
                     error.fault = fault;
                 }
             } else if matches!(error.status, 429 | 503)
                 && matches!(payload, Payload::Multipart(_) | Payload::Analysis(_))
                 && !s.upstreams[&d.id].external
-                && let Some(fault) = crate::audio::scheduler_error(upstream).await
+                && let Some(fault) = trace
+                    .upstream(crate::audio::scheduler_error(upstream))
+                    .await
             {
                 if fault.1 == "preempted" {
                     trace.usage.service.insert("preemptions", 1.into());
@@ -244,6 +284,9 @@ pub async fn send(
             Ok(None) => decode_json(s, q, payload, o, upstream, trace, buffer).await,
             Err(error) => Err(error),
         };
+        if reply.is_err() && trace.diagnostics.failure.is_none() {
+            trace.diagnostics.failure = Some("invalid_response");
+        }
         let verdict = match &reply {
             Ok(_) => Verdict::Valid,
             Err(Fault(504, _)) => Verdict::TransportError,
@@ -256,7 +299,7 @@ pub async fn send(
 }
 
 fn response_kind(
-    payload: &Payload,
+    payload: &Payload<'_>,
     offer: &Offer,
     upstream: &reqwest::Response,
     stream: Option<Kind>,
@@ -306,7 +349,7 @@ fn response_kind(
 async fn decode_json(
     s: &Shared,
     q: &Request,
-    payload: &Payload,
+    payload: &Payload<'_>,
     o: &Offer,
     upstream: reqwest::Response,
     trace: &mut Trace,
@@ -337,6 +380,7 @@ async fn decode_json(
         None
     };
     let bytes = read_response(upstream, trace, buffer.limit).await?;
+    let start = Instant::now();
     let mut body = if let Payload::Image(i) = payload {
         i.response(&bytes)?
     } else if decision {
@@ -396,8 +440,10 @@ async fn decode_json(
             Usage::from_transcription(&body, q.diarized())
         }
         Payload::Chat(_) => {
-            crate::chat::validate_chat_completion(&body, o.response_model())
-                .map_err(|_| UPSTREAM)?;
+            crate::chat::validate_chat_completion(&body, o.response_model()).map_err(|reason| {
+                trace.diagnostics.failure = Some(reason);
+                UPSTREAM
+            })?;
             let mut usage = Usage::default();
             usage.observe_chat(&body);
             usage
@@ -416,6 +462,7 @@ async fn decode_json(
     if matches!(payload, Payload::Multipart(_) | Payload::Analysis(_)) {
         trace.usage.audio_metrics(q.audio_ms, trace.upstream_ms());
     }
+    trace.diagnostics.add("response", start.elapsed());
     Ok(Reply::Json {
         audio_headers,
         body,
@@ -434,12 +481,26 @@ pub(crate) async fn read_response(
     limit: usize,
 ) -> Result<Vec<u8>, Fault> {
     if upstream.content_length().is_some_and(|n| n > limit as u64) {
+        trace.diagnostics.failure = Some("response_size");
         return Err(UPSTREAM);
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = trace.upstream(upstream.chunk()).await.map_err(transport)? {
+    let mut bytes = Vec::with_capacity(
+        upstream
+            .content_length()
+            .unwrap_or_default()
+            .min(1024 * 1024) as usize,
+    );
+    while let Some(chunk) = trace.upstream(upstream.chunk()).await.map_err(|e| {
+        trace.diagnostics.failure = Some(if e.is_timeout() {
+            "body_timeout"
+        } else {
+            "upstream_read"
+        });
+        transport(e)
+    })? {
         trace.record(chunk.len());
         if trace.bytes > limit {
+            trace.diagnostics.failure = Some("response_size");
             return Err(UPSTREAM);
         }
         bytes.extend_from_slice(&chunk);

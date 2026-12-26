@@ -1,5 +1,7 @@
 //! The operator's network allowlist is separate from the file bundle. A config
 //! upload cannot authorize a destination, trust root or credential on its own.
+mod dial;
+pub(crate) use dial::send;
 use reqwest::{Client, Method, RequestBuilder, Url, header::HeaderValue};
 use serde::Deserialize;
 use std::{
@@ -257,6 +259,7 @@ impl Upstream {
             return Err(bad);
         }
         let mut client = Client::builder()
+            .connector_layer(tower::layer::layer_fn(dial::Measured))
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())

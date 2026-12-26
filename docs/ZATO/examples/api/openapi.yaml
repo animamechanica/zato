@@ -7,8 +7,12 @@ info:
     depends on the active bundle and the data key. The server URL is an
     example. The operator API has a separate specification.
 
-    Use a data bearer on every request, including downloads. Send JSON by default
-    without content encoding or query parameters. Generation and decision
+    Use a data bearer on every request, including downloads. Send JSON without
+    query parameters. JSON inference POSTs accept a single gzip member with
+    Content-Encoding gzip and Content-Type application/json. Both the compressed
+    and expanded body must fit the route limit. Policy and offering limits apply
+    to expanded bytes. This does not enable compressed multipart or event streams.
+    Generation and decision
     requests allow up to 8 MiB, subject to tighter offering limits. The
     gateway returns X-Request-ID and Cache-Control no-store.
 servers:

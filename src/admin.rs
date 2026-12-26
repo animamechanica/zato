@@ -142,6 +142,10 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
             node["telemetry"] = sample;
         }
         node["discovery"] = discovery;
+        if matches!(node["state"].as_str(), Some("unavailable" | "unknown")) {
+            node["unavailable_reason"] = json!(probe.unavailable_reason());
+            node["cooldown_secs"] = json!(probe.cooldown_secs());
+        }
         node["probe_age"] = json!(probe.age());
         node["check"] = json!(probe.check.map(|c| c.view()));
         node["last_error"] = json!(probe.last_error.map(|c| c.view()));

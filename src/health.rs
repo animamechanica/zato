@@ -105,6 +105,28 @@ impl Probe {
         }
     }
 
+    pub fn cooldown_secs(&self) -> Option<u64> {
+        self.cooldown.map(|t| {
+            t.saturating_duration_since(Instant::now())
+                .as_millis()
+                .div_ceil(1000) as u64
+        })
+    }
+
+    pub fn unavailable_reason(&self) -> &'static str {
+        if self.cooldown.is_some() {
+            "cooldown"
+        } else if self.blocked() {
+            "contract_blocked"
+        } else if self.freshness() == "stale" {
+            "probe_stale"
+        } else if self.check.is_some_and(|c| !c.ok()) {
+            "probe_failed"
+        } else {
+            "not_ready"
+        }
+    }
+
     pub fn blocked(&self) -> bool {
         self.contracts.iter().any(|f| f.count >= THRESHOLD)
     }
