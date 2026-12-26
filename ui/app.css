@@ -295,16 +295,18 @@ button:not(:disabled),select:not(:disabled) { cursor:pointer; }
 .logs-toolbar { align-items:center; flex-wrap:wrap; gap:12px; }
 .logs-toolbar>div:first-child { flex:1 1 360px; min-width:0; }
 .logs-toolbar .logs-actions { flex:0 0 auto; }
+/* The scrollport must include the outline and its offset on every side. */
+.app-sidebar .sidebar-groups {padding:6px;scroll-padding:6px;margin-inline:-6px}
 @media (min-width:1024px) {
   .shell-grid { grid-template-columns:248px minmax(0,1fr); }
   .app-sidebar { position:sticky; top:0; align-self:start; height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
   .app-sidebar .sidebar-brand,.app-sidebar .connection-card { flex:none; }
-  .app-sidebar .sidebar-groups { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+  .app-sidebar .sidebar-groups { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; margin-block:14px -6px; }
 }
 @media (max-width:1023px) {
   .app-sidebar { position:sticky; top:0; z-index:40; align-self:start; padding:12px; }
   .app-sidebar .sidebar-brand { padding:0; }
-  .app-sidebar .sidebar-groups { display:flex; flex-wrap:nowrap; gap:6px; margin-top:8px; padding-bottom:2px; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; }
+  .app-sidebar .sidebar-groups { display:flex; flex-wrap:nowrap; gap:6px; margin-block:2px -4px; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; }
   .app-sidebar .sidebar-group { display:contents; }
   .app-sidebar .sidebar-label,.app-sidebar .connection-card { display:none; }
   .app-sidebar .sidebar-items { display:contents; }
@@ -425,12 +427,16 @@ button.ui-button.icon {width:40px;padding:0;--button-icon:22px}
 .chart-plot g:focus .zone {stroke:var(--focus-ring);stroke-width:1}
 .chart-plot .trendLine {stroke:var(--series-color);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .chart-plot .trendLine.series-secondary {stroke-dasharray:7 5}
+.chart-plot .trendGap {stroke:var(--series-color);stroke-opacity:.55;stroke-width:1.5;stroke-dasharray:3 4;stroke-linecap:round}
+.chart-plot .sparse .trendLine {stroke-width:2.5}
+.chart-plot .trendPoint.edge {opacity:1;stroke:var(--ink);stroke-width:7}
+.chart-plot .trendCenter {stroke:var(--chart-fill);stroke-linecap:round;stroke-width:3.5}
 .chart-plot .trendFill {fill:var(--chart-fill);fill-opacity:.65}
 .chart-plot .trendPoint {stroke:var(--series-color);stroke-width:6;stroke-linecap:round;opacity:0}
 .chart-plot .isolated,.chart-plot g:is(:hover,:focus) .trendPoint {opacity:1}
 .chart-plot .bar {fill:var(--chart-fill);stroke:var(--ink);stroke-width:2}
 .chart-plot svg:has(g:nth-of-type(50)) .bar {stroke-width:.8}
-.chart-plot .zero {stroke:var(--muted-foreground);stroke-width:2}
+.chart-plot g:is(:hover,:focus) .zero {stroke:var(--chart-line);stroke-width:2}
 .chart-plot [data-quality=current] .bar {fill:var(--accent-muted);stroke:var(--chart-line)}
 .chart-plot [data-quality=loss] .bar,.chart-plot [data-quality=gap] .bar {stroke-dasharray:3 2}
 .chart-plot g:is(:hover,:focus) .bar {fill:var(--chart-line)}

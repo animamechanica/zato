@@ -69,7 +69,8 @@ async function run(page) {
   assert.equal(await page.locator('#sampleSeries .trendFill').count(),1);
   await shot('kit-charts');
   await page.locator('#seriesMetric [value=line]').press('ArrowLeft');
-  assert.equal(await page.locator('#sampleSeries svg[data-chart=area] .trendFill').count(),2);
+  assert.equal(await page.locator('#sampleSeries svg[data-chart=area] .trendGap').count(),1);
+  assert.equal(await page.locator('#sampleSeries .trendFill').count(),0);
   assert.match(await page.innerText('#sampleSeries .chart-scale'),/100%/);
   await page.keyboard.press('ArrowLeft');
   assert.equal(await page.locator('#sampleSeries svg[data-chart=bars] .bar').count(),12);

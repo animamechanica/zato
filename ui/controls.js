@@ -211,12 +211,15 @@ function chartScale(values,kind){
   return Array.from({length:Math.max(1,last-first)+1},(_,i)=>(first+i)*step);
 }
 
-// Split both the stroke and the fill at every missing interval.
+// Only adjacent samples share a solid line. A dashed guide across an
+// internal gap has no fill, focus target or implied value of its own.
 function trendPath(ys,step,baseline,kind,secondary=false){
-  let html='',d='',start=0;
+  let html='',d='',start=0,last=-1,bridges='';
   ys.forEach((y,i)=>{
     if(y===null)return;
     const x=(i+.5)*step;
+    if(last>=0&&last<i-1)bridges+='M'+(last+.5)*step+' '+ys[last]+'L'+x+' '+y;
+    last=i;
     if(!d)start=kind==='area'?i*step:x;
     if(kind==='area'&&!secondary){
       d+=(d?'V':'M'+start+' ')+y+'H'+(i+1)*step;
@@ -224,20 +227,23 @@ function trendPath(ys,step,baseline,kind,secondary=false){
       d+=(d?'L':'M')+x+' '+y;
     }
     if(Number.isFinite(ys[i+1]))return;
-    if(!secondary){
+    if(!secondary&&kind!=='sparse'){
       const end=kind==='area'?(i+1)*step:x;
       html+='<path class="trendFill" d="'+d+'L'+end+' '+baseline+'H'+start+'Z"/>';
     }
     html+='<path class="trendLine '+(secondary?'series-secondary':'series-primary')+'" d="'+d+'"/>';
     d='';
   });
-  return html;
+  return (bridges?'<path class="trendGap '+(secondary?'series-secondary':'series-primary')+'" d="'+bridges+'"/>':'')+html;
 }
 
 // A round stroke stays round even in a stretched SVG view box.
-function trendPoint(x,ys,i,kind){
+function trendPoint(x,ys,i,kind,sparse=false){
   const isolated=ys[i-1]==null&&ys[i+1]==null;
-  return '<path class="trendPoint '+kind+(isolated?' isolated':'')+'" d="M'+x+' '+ys[i]+'h0"/>';
+  const edge=sparse&&(ys[i-1]==null||ys[i+1]==null);
+  const dot='M'+x+' '+ys[i]+'h0';
+  return '<path class="trendPoint '+kind+(isolated?' isolated':'')+(edge?' edge':'')+'" d="'+dot+'"/>'+
+    (edge?'<path class="trendCenter" d="'+dot+'"/>':'');
 }
 
 // Round only the two top corners, like the compact .ui-bars example.
@@ -261,13 +267,17 @@ function seriesChart({label,kind,values,peaks,ratio=kind==='area',date,info,qual
   const scale=samples.length?ticks.map(v=>'<span>'+esc(tick(v))+'</span>').join(''):'';
   const grid=samples.length?'<path class="guides" d="'+ticks.map(v=>'M0 '+y(v)+'H300').join('')+'"/>':'';
   const empty=samples.length?'':'<span class="chart-empty">'+msg('Нет замеров за период')+'</span>';
-  const primary=kind==='bars'?'':trendPath(ys,w,y(0),kind);
+  // Avoid thin, disconnected wedges when only a few intervals have data.
+  const firstSample=ys.findIndex(Number.isFinite),lastSample=ys.findLastIndex(Number.isFinite);
+  const sparse=kind!=='bars'&&firstSample>=0&&
+    (lastSample-firstSample<2||ys.slice(firstSample,lastSample).includes(null));
+  const primary=kind==='bars'?'':trendPath(ys,w,y(0),sparse?'sparse':kind);
   const secondary=tops?trendPath(tops,w,y(0),'line',true):'';
   const marks=ys.map((height,i)=>{
     const text=esc(info(i)),cx=(i+.5)*w;
     let mark='';
     if(height!==null){
-      mark=kind==='bars'?chartBar(cx,height,w):trendPoint(cx,ys,i,tops?'mean':'sample');
+      mark=kind==='bars'?chartBar(cx,height,w):trendPoint(cx,ys,i,tops?'mean':'sample',sparse);
       if(tops)mark+=trendPoint(cx,tops,i,'series-secondary');
     }
     return '<g data-quality="'+esc(quality[i]||'')+'" tabindex="'+(i===ys.length-1?0:-1)+
@@ -287,7 +297,7 @@ function seriesChart({label,kind,values,peaks,ratio=kind==='area',date,info,qual
   const times=[0,.25,.5,.75,1].map(t=>'<span>'+esc(date(t*ys.length))+'</span>').join('');
   return '<div class="chart-frame'+(flags?' annotated':'')+'">'+
     '<div class="chart-scale" aria-hidden="true">'+scale+'</div><div class="chart-plot">'+
-    '<svg role="group" data-chart="'+kind+'" aria-label="'+esc(label)+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
+    '<svg role="group" data-chart="'+kind+'"'+(sparse?' class="sparse"':'')+' aria-label="'+esc(label)+'" viewBox="0 0 300 100" preserveAspectRatio="none">'+
     grid+primary+secondary+marks+'</svg>'+flags+empty+'</div>'+
     '<div class="chart-dates" aria-hidden="true">'+times+'</div></div>';
 }

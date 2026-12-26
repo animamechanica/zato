@@ -74,6 +74,14 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     // narrow to one app. The table still lets us switch or clear in place.
     const ready=()=>page.waitForSelector('#report:not([aria-busy])');
     await ready();
+    await page.locator('nav a[href="#keys"]').focus();
+    await page.keyboard.press('Tab');
+    assert(await page.locator('#statsLink').evaluate(link=>{
+      const nav=link.closest('nav').getBoundingClientRect(),box=link.getBoundingClientRect();
+      const style=getComputedStyle(link),ring=parseFloat(style.outlineWidth)+parseFloat(style.outlineOffset);
+      return link.matches(':focus-visible')&&ring>0&&Math.min(box.left-nav.left,nav.right-box.right,
+        box.top-nav.top,nav.bottom-box.bottom)>=ring;
+    }),'sidebar must leave space for the keyboard focus ring');
     await page.selectOption('#period','6');
     await ready();
     await page.selectOption('#by-tenant','test');
@@ -135,9 +143,12 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       assert.equal(await page.locator('#requestsPlot .chart-marker').count(),2);
       assert.equal(await page.locator('#requestsPlot .chart-marker b').count(),1);
       assert.deepEqual(await page.locator('#cachePlot .chart-scale span').allTextContents(),['0%','25%','50%','75%','100%']);
-      assert.equal(await page.locator('#cachePlot .trendFill').count(),4);
-      assert.equal(await page.locator('#thirdPlot .trendLine').count(),4);
-      assert.equal(await page.locator('#thirdPlot .trendFill').count(),4);
+      for(const chart of ['#cachePlot','#thirdPlot']){
+        assert.equal(await page.locator(chart+' .trendFill').count(),0);
+        assert.equal(await page.locator(chart+' .trendLine').count(),4);
+        const gaps=await page.getAttribute(chart+' .trendGap','d');
+        assert.equal(gaps.match(/M/g).length,3);
+      }
       assert.equal(await page.locator('#thirdPlot .isolated').count(),1);
       assert.equal(await page.locator('#thirdPlot .trendPoint').count(),27);
       assert.equal(await page.locator('#cachePlot .isolated').count(),1);
@@ -159,6 +170,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       for(const field of ['gateway_ttft_p95_ms','gateway_ttft_p50_ms','gateway_ms_per_1k_events']){
         await page.selectOption('#chooseMetric',field);
         assert.equal(await page.locator('#thirdPlot .isolated').count(),1);
+        assert.equal(await page.locator('#thirdPlot :is(.trendGap,.trendFill)').count(),0);
         const info=await page.getAttribute('#thirdPlot g[data-info*="#18"]','data-info');
         assert.match(info,/5 \/ 7/);
         if(field==='gateway_ms_per_1k_events')assert.match(info,/12[.,]45.*SSE.*2\D?080/);
@@ -228,9 +240,15 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       const point=page.locator('#requestsPlot g[data-info*="#18"]');
       const tip=page.locator('#requestsPlot .ui-chart-tip');
       assert.equal(await point.locator('title').count(),0);
-      for(const width of [1366,1024,390,320]){
+      for(const width of [1366,1270,1024,390,320]){
         await page.setViewportSize({width,height:840});
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        const rows=await page.locator('.split vetka-segments').evaluate(menu=>{
+          const buttons=Array.from(menu.querySelectorAll('button'));
+          if(menu.scrollWidth>menu.clientWidth+1||buttons.some(b=>b.scrollWidth>b.clientWidth+1))return [];
+          return [...new Set(buttons.map(b=>b.offsetTop))].map(top=>buttons.filter(b=>b.offsetTop===top).length);
+        });
+        assert.deepEqual(rows,width>=1270?[10]:width===1024?[5,5]:[2,2,2,2,2],lang+' comparison at '+width);
         await page.locator('[data-part=summary] .reportStats').evaluate(el=>el.scrollIntoView({block:'start'}));
         const heading=page.locator('.stat:has(#gatewayFirst) .metric-label');
         assert.equal(await heading.innerText(),'ZATO TTFT · p95');

@@ -59,7 +59,7 @@ button[aria-busy=true]:before {content:"";width:13px;height:13px;border-radius:5
 .brand-mark img {width:30px;height:30px}
 .brand-name {font:850 19px/1.3 var(--font-display);letter-spacing:-.03em;display:block}
 .brand small {font-size:14px;color:var(--muted-foreground);display:block}
-.sidebar-groups {margin-top:20px;display:grid;align-content:start;gap:20px}
+.sidebar-groups {display:grid;align-content:start;gap:20px}
 .sidebar-group {display:grid;gap:4px}
 .sidebar-label {color:var(--faint-foreground);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.13em;padding:0 12px;margin-bottom:2px}
 .sidebar-groups :is(a,button) {color:var(--muted-foreground);border:2px solid transparent;
@@ -579,7 +579,7 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
   .plot h3 {font-size:16px}
   #chooseMetric {font-size:13px;padding-right:28px;background-position:right 6px center}
 }
-.split .detailAction {margin-bottom:14px}
+.split .detailAction {margin-bottom:14px;column-gap:16px}
 .comparisonFilters {display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-bottom:14px}
 .comparisonFilters:empty {display:none}
 .comparisonFilters :is([data-clear-filters],[data-show-charts]) {font-size:14px;min-height:32px;padding-inline:4px}
@@ -710,14 +710,14 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 .workCounts {display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:14px;font-size:14px}
 .workCounts span {white-space:nowrap}
 .configurationKey::before {content:'▼';margin-right:6px;color:var(--foreground)}
-#report .split vetka-segments {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-radius:20px}
+#report .split vetka-segments {display:grid;grid-template-columns:repeat(10,auto);flex:1 1 max-content;min-width:0;border-radius:20px}
 #report .split vetka-segments button {padding-inline:6px;font-size:14px}
-@container(min-width:990px){
-  #report .split vetka-segments {display:flex}
+@container(max-width:890px){
+  #report .split vetka-segments {grid-template-columns:repeat(5,auto)}
 }
-@container(max-width:485px){
-  #report .split vetka-segments {width:100%}
-  #report .split vetka-segments button {font-size:clamp(11px,3.8cqw,14px);padding-inline:1px;overflow-wrap:anywhere}
+@container(max-width:535px){
+  #report .split vetka-segments {grid-template-columns:repeat(2,minmax(0,1fr));flex-basis:100%}
+  #report .split vetka-segments button {font-size:clamp(12px,4cqw,14px);padding-inline:2px;overflow-wrap:anywhere}
 }
 @media(max-width:740px){
   #moreFilters>div {grid-template-columns:repeat(2,minmax(0,1fr))}
