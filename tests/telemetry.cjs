@@ -74,14 +74,15 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     // narrow to one app. The table still lets us switch or clear in place.
     const ready=()=>page.waitForSelector('#report:not([aria-busy])');
     await ready();
-    await page.locator('nav a[href="#keys"]').focus();
-    await page.keyboard.press('Tab');
-    assert(await page.locator('#statsLink').evaluate(link=>{
+    const focusFits=tab=>tab.evaluate(link=>{
       const nav=link.closest('nav').getBoundingClientRect(),box=link.getBoundingClientRect();
       const style=getComputedStyle(link),ring=parseFloat(style.outlineWidth)+parseFloat(style.outlineOffset);
       return link.matches(':focus-visible')&&ring>0&&Math.min(box.left-nav.left,nav.right-box.right,
         box.top-nav.top,nav.bottom-box.bottom)>=ring;
-    }),'sidebar must leave space for the keyboard focus ring');
+    });
+    await page.locator('nav a[href="#keys"]').focus();
+    await page.keyboard.press('Tab');
+    assert(await focusFits(page.locator('#statsLink')),'sidebar must leave space for the keyboard focus ring');
     await page.selectOption('#period','6');
     await ready();
     await page.selectOption('#by-tenant','test');
@@ -110,6 +111,14 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     await page.evaluate(()=>refresh());
     await ready();
     await page.locator('.split').evaluate(el=>el.scrollIntoView({block:'center'}));
+    const beforeTabs=await page.evaluate(()=>scrollY);
+    const [firstTab,...tabs]=await page.locator('nav a:visible,nav button:visible').all();
+    await firstTab.focus();
+    for(const tab of tabs){
+      await page.keyboard.press('Tab');
+      assert(await focusFits(tab),'horizontal navigation must reveal the whole focused tab');
+    }
+    assert.equal(await page.evaluate(()=>scrollY),beforeTabs);
     await shot('app-filter-390');
     await page.click('[data-show-charts]');
     assert(await page.locator('.plots').evaluate(el=>el.getBoundingClientRect().top>=

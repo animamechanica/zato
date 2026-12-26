@@ -38,6 +38,9 @@ document.addEventListener('pointerout',e=>{
 });
 document.addEventListener('click',e=>showMetricTip(e.target.closest('button.metric-label')));
 document.addEventListener('focusin',e=>{
+  // Browsers can leave a partly visible tab clipped in a scrollable sidebar.
+  if(e.target.matches('.sidebar-groups :focus-visible'))
+    e.target.scrollIntoView({block:'nearest',inline:'nearest'});
   if(e.target.matches('button.metric-label'))showMetricTip(e.target);
 });
 document.addEventListener('focusout',e=>hideMetricTip(e.target));
