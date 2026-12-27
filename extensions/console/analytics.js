@@ -308,10 +308,30 @@ const stageNames={
   headers:msg("Ожидание заголовков узла"),connect:msg("В том числе подключение"),body:msg("Чтение ответа узла"),
   response:msg("Обработка ответа"),compress:msg("Сжатие ответа"),stream:msg("ZATO при передаче SSE"),downstream:msg("Паузы при выдаче потока")
 };
+function requestAdvice(v){
+  const help={
+    key_limit:msg("Заняты все места ключа. Проверьте активные запросы и параллельность ключа."),
+    tenant_limit:msg("Достигнут общий лимит клиента. Проверьте остальные ключи."),
+    invalid_request:msg("Сверьте формат и параметры с каталогом модели."),
+    no_eligible_offering:msg("Проверьте маршрут с тем же ключом и моделью."),
+    outside_hours:msg("Проверьте расписание узла."),
+    operation_forbidden:msg("Проверьте разрешённые операции ключа."),
+    model_not_found:msg("Выберите модель из каталога этого ключа."),
+    stream_unsupported:msg("Отключите потоковый режим."),
+    media_unsupported:msg("Проверьте тип вложения и формат ответа."),
+    incomplete:msg("Не получен полный ответ. Проверьте этап обрыва перед повтором."),
+    upstream_timeout:msg("Узел мог принять запрос. Проверьте результат перед повтором."),
+    provider_unavailable:msg("Проверьте состояние узла и время следующей попытки.")
+  };
+  if(v.outcome==='operator_stopped')return msg("Соединение закрыто оператором. Остановка вычислений не подтверждена.");
+  if(v.outcome==='disconnected'&&v.cancel_requested)return msg("Клиент отключился. Остановка вычислений не подтверждена.");
+  return Object.hasOwn(help,v.outcome)?help[v.outcome]:'';
+}
 function requestDiagnostics(v){
   const issues=(v.rejected||[]).map(([reason,id])=>nodeLabel(id)+' · '+reasonText(reason));
   if(v.failure)issues.unshift(reasonText(v.failure));
-  const alert=issues.map(text=>'<p class="warn">'+esc(text)+'</p>').join('');
+  const advice=requestAdvice(v);
+  const alert=(advice?'<p class="inset">'+esc(advice)+'</p>':'')+issues.map(text=>'<p class="warn">'+esc(text)+'</p>').join('');
   const times={...v.stage_ms,stream:v.gateway_stream_ms};
   const codec=name=>name==="br"?"Brotli":name==="gzip"?"gzip":null;
   const encoding={inflate:codec(v.encoding),compress:codec(v.response_encoding)};
@@ -500,7 +520,9 @@ function drawReport(data) {
       "<section class=\"sheet split\"><div class=\"detailAction\"><h2>"+msg("Сравнение")+"</h2>"+
       "<vetka-segments aria-label=\""+msg("Группировать по")+"\">"+tabs+'</vetka-segments></div>'+
       '<div data-part="filters" class="comparisonFilters"></div><div data-part="groups"></div></section>'+
-      analysisPanel()+'<div data-part="metrics"></div><div data-part="nodes"></div>'+
+      '<details class="sheet cacheCompare" hidden><summary>'+msg("Кеш по приложениям")+'</summary>'+
+      '<label>'+msg("Модель, узел и размер входа")+'<select class="ui-control" id="cacheBand"></select></label>'+
+      '<div data-part="cacheRows"></div></details>'+analysisPanel()+'<div data-part="metrics"></div><div data-part="nodes"></div>'+
       "<p class=\"help\">"+msg("Статистика хранится 2 года независимо от журнала. Прочерк означает, что замеров нет.")+"</p>";
     root.querySelector('vetka-segments').addEventListener('select-option',e=>{
       statsQuery.group=e.detail;
@@ -556,6 +578,7 @@ function drawReport(data) {
   update(part('warning'),warning+unavailable+missing+marks);
   update(part('summary'),summary);
   update(part('notes'),notes);
+  renderCache(data,part('cacheRows'));
   update(part('insights'),insights(data)+failureSummary(t.failure_counts));
   function drawPlot(id,field){
     const el=$(id),{peak,body}=chart(data,field);
@@ -743,4 +766,37 @@ function diagnosis(before,after,comparison){
       after.long-before.long>=.1)
     reasons.push(msg("Выросла доля запросов с длинным входом."));
   return reasons;
+}
+
+// Only compare measured calls on the same operation, destination, revision,
+// deployment and input-size band. Unknown cache counters never become misses.
+function renderCache(data,body){
+  const select=$('cacheBand'),panel=select.closest('details'),groups=new Map();
+  for(const row of data.cache_comparison||[]){
+    const id=JSON.stringify([row.operation,row.model,row.revision,row.node,row.min_tokens]);
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id).push(row);
+  }
+  panel.hidden=!groups.size;
+  if(panel.hidden)return;
+  const labels=[...groups].map(([id,[r]])=>{
+    const ends={1:1023,1024:4095,4096:16383,16384:65535};
+    const range=number(r.min_tokens)+(ends[r.min_tokens]?'–'+number(ends[r.min_tokens]):'+');
+    return [id,[r.model,r.operation,r.node,r.revision,range+' '+msg("ток.")].filter(Boolean).join(' · ')];
+  });
+  const selected=groups.has(select.value)?select.value:labels[0][0];
+  const html=options(labels,selected);
+  if(select.markup!==html){select.innerHTML=html;select.markup=html}
+  select.onchange=()=>{
+    const rows=groups.get(select.value);
+    const info=labels.find(([id])=>id===select.value)[1];
+    body.innerHTML='<small>'+esc(info)+'</small>'+rows.map(({app,stats:s})=>
+      '<div class="cacheApp"><strong>'+esc(appLabel(app))+'</strong><dl>'+
+      detailRows([[msg("Замеры"),number(s.samples)],[msg("Из кеша"),number(s.cached)+' · '+pct(s.cached/s.input)],
+        [msg("Обработано вне кеша"),number(s.uncached)],
+        ['TTFT · p50 / p95',s.ttft_samples?elapsed(s.ttft_p50_ms)+' / '+elapsed(s.ttft_p95_ms)+' · '+number(s.ttft_samples):'—']])+
+      '</dl></div>').join('')+'<p class="help">'+msg("Только успешные запросы с данными о кеше. Для TTFT указано число замеров.")+
+      (data.cache_truncated?' '+msg("Показаны первые 200 строк. Уточните фильтры."):'')+'</p>';
+  };
+  select.onchange();
 }

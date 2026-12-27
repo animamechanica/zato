@@ -21,6 +21,9 @@ pub type Metrics = BTreeMap<String, (f64, usize)>;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Summary {
     pub totals: Totals,
+    // Preserve the joint distribution. Older summaries cannot be split retrospectively.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cache_bands: BTreeMap<u32, CacheBand>,
     pub metrics: Metrics,
     // Preserve hour-of-day counts when merging hourly summaries into days.
     // Previously compacted days have no known hours.
@@ -28,6 +31,26 @@ pub struct Summary {
     pub hours: BTreeMap<u8, usize>,
 }
 
+#[derive(Default, Serialize, Deserialize)]
+pub struct CacheBand {
+    pub samples: usize,
+    pub input: u64,
+    pub cached: u64,
+    ttft: Histogram,
+}
+impl CacheBand {
+    pub fn merge(&mut self, other: &Self) {
+        self.samples += other.samples;
+        self.input += other.input;
+        self.cached += other.cached;
+        self.ttft.merge(&other.ttft);
+    }
+    pub fn report(&self) -> Value {
+        json!({"samples":self.samples,"input":self.input,"cached":self.cached,
+          "uncached":self.input-self.cached,"ttft_samples":self.ttft.count(),
+          "ttft_p50_ms":self.ttft.percentile(50),"ttft_p95_ms":self.ttft.percentile(95)})
+    }
+}
 impl Summary {
     pub fn record(&mut self, row: &Value) {
         self.totals.record(row);
@@ -63,6 +86,27 @@ impl Summary {
             observe(field, &row[field]);
         }
         let usage = &row["usage"];
+        if row["outcome"] == "ok"
+            && matches!(
+                row["operation"].as_str(),
+                Some("llm.chat" | "llm.responses")
+            )
+            && let Some(n) = tokens(&usage["prompt_tokens"]).filter(|n| *n > 0)
+            && let Some(hit) = tokens(&usage["input_cache_read"]).filter(|hit| *hit <= n)
+        {
+            let lower = match n {
+                ..=1023 => 1,
+                1024..=4095 => 1024,
+                4096..=16383 => 4096,
+                16384..=65535 => 16384,
+                _ => 65536,
+            };
+            let band = self.cache_bands.entry(lower).or_default();
+            band.samples += 1;
+            band.input += n;
+            band.cached += hit;
+            band.ttft.observe(&row["ttft_ms"]);
+        }
         if let Some(tokens) = usage["prompt_tokens"].as_u64() {
             observe("long_input", &json!(tokens >= 4096));
         }
@@ -92,6 +136,9 @@ impl Summary {
 
     pub fn merge(&mut self, source: &Self) {
         self.totals.merge(&source.totals);
+        for (&lower, band) in &source.cache_bands {
+            self.cache_bands.entry(lower).or_default().merge(band);
+        }
         for (&hour, &count) in &source.hours {
             *self.hours.entry(hour).or_default() += count;
         }
@@ -368,6 +415,39 @@ impl Totals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cache_comparison_preserves_joint_samples_and_length_boundaries() {
+        let mut a = Summary::default();
+        for (n, cached, outcome) in [
+            (0, 0, "ok"),
+            (1, 2, "ok"),
+            (1023, 500, "ok"),
+            (1024, 0, "ok"),
+            (4096, 4096, "ok"),
+            (16384, 500, "ok"),
+            (65536, 1, "ok"),
+            (65536, 0, "disconnected"),
+        ] {
+            a.record(
+                &json!({"outcome":outcome,"operation":"llm.chat","ttft_ms":7,
+                             "usage":{"prompt_tokens":n,"input_cache_read":cached}}),
+            );
+        }
+        let mut b = Summary::default();
+        b.record(&json!({"outcome":"ok","operation":"llm.responses",
+                         "usage":{"prompt_tokens":4097,"input_cache_read":0}}));
+        b.merge(&serde_json::from_value(json!(a)).unwrap());
+        assert_eq!(
+            b.cache_bands.keys().copied().collect::<Vec<_>>(),
+            [1, 1024, 4096, 16384, 65536]
+        );
+        assert_eq!(b.cache_bands[&1].samples, 1);
+        assert_eq!(b.cache_bands[&65536].samples, 1);
+        let row = b.cache_bands[&4096].report();
+        assert_eq!(row["samples"], 2);
+        assert_eq!(row["uncached"], 4097);
+        assert_eq!(row["ttft_samples"], 1);
+    }
     #[test]
     fn stages_merge_only_observed_samples_and_deduplicate_rejections() {
         let mut a = Summary::default();

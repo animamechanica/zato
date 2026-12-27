@@ -104,6 +104,7 @@ class Contract(Engine):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         fault = getattr(self.server, "fault", None)
         self.server.calls.append(fault)
+        self.server.last_body = body
         stream = body.get("stream")
         content = "forbidden-payload" if fault else "ok"
         answer = dict(model=body["model"], error=None, extension=True,
@@ -150,10 +151,10 @@ def stream_request(url, token, model, valid):
         conn.close()
 
 
-def probe(admin, owner, node, model, stream, status=200):
+def probe(admin, owner, node, model, stream, status=200, case="basic"):
     rev = call(admin, CONFIG, owner)["revision"]
     return change(admin, owner, rev, ADMIN+"/check-model",
-                  dict(model=model, node=node, stream=stream, external=False), status)
+                  dict(model=model, node=node, stream=stream, external=False, case=case), status)
 
 
 def matrix(peer):
@@ -175,6 +176,9 @@ def matrix(peer):
                     result = probe(admin, owner, node, model, stream)
                     assert (result["outcome"] == "ok") == (not fault), result
                     assert len(leaf.calls) == count + 2
+            assert probe(admin, owner, node, model, stream, case="unicode")["outcome"] == "ok"
+            assert "茶" in leaf.last_body["messages"][0]["content"]
+            probe(admin, owner, node, model, stream, 400, "unknown")
         print("PASS JSON/SSE contracts, split events, operator probes,", "peer" if peer else "direct")
 
 

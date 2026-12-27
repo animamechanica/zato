@@ -128,6 +128,15 @@ def test(root, app, peer):
         assert {"audio", "modalities"} <= set(row["parameters"])
         call(data, ROUTE, key, chat(model="tiny", max_tokens=32768, reasoning_effort="low"))
         assert peer.calls[-1][2]["max_tokens"] == 32768
+        for stream in (False, True):
+            for case in ("tools", "reasoning"):
+                check = dict(node="peer", model="tiny", stream=stream, external=False, case=case)
+                assert post(check,path=ADMIN+"/check-model")["outcome"]=="ok"
+                body = peer.calls[-1][2]
+                if case=="tools":
+                    assert body["tools"][0]["function"]["name"] == "ping"
+                else:
+                    assert body["reasoning_effort"] == "none"
         peer.catalog["data"][1].update(context_length=8192, top_provider={}, max_tokens=999)
         post(dict(node="peer", action="scan"), path=ADMIN + "/discovery")
         assert call(data, "/api/v1/catalog", key)["offers"][0]["token_hints"] == {"context": 8192}

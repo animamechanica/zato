@@ -100,6 +100,12 @@ def reports(admin, op, ids, rows):
         return call(admin, REPORT, op, dict(hours=hours, group=group, filters=filters))
 
     full = report()
+    bands = full["cache_comparison"]
+    assert bands and not full["cache_truncated"]
+    assert all(r["min_tokens"] == 1 and r["model"] == MODEL and r["stats"]["ttft_samples"] == 0 for r in bands)
+    assert [sum(r["stats"][field] for r in bands)
+            for field in ("samples","input","cached","uncached")] == [2,100,20,80]
+    assert not report(tenant="beta")["cache_comparison"]
     total = full["total"]
     assert total["cache_coverage"] == 2 / 21
     assert full["series"][-1]["quality"]["current"]

@@ -16,7 +16,7 @@ use std::{
 use tokio::sync::Semaphore;
 use zato::{
     history::History,
-    rollup::{DIMENSIONS, Metrics, Summary, Totals},
+    rollup::{CacheBand, DIMENSIONS, Metrics, Summary, Totals},
 };
 
 static READERS: Semaphore = Semaphore::const_new(2);
@@ -154,6 +154,7 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
     let mut buckets: Vec<_> = (0..columns).map(|_| Summary::default()).collect();
     let mut hours = BTreeMap::<i64, usize>::new();
     let mut models = BTreeMap::<(String, String, String), Summary>::new();
+    let mut cache = BTreeMap::<_, CacheBand>::new();
     let mut groups = BTreeMap::<String, (Totals, Metrics)>::new();
     let mut options = BTreeMap::<&str, BTreeSet<String>>::new();
     let mut truncated = false;
@@ -224,6 +225,12 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
             && summary.totals.calls() > 0
         {
             let id = (labels[4].clone(), labels[5].clone(), labels[6].clone());
+            for (&lower, band) in &summary.cache_bands {
+                cache
+                    .entry((id.clone(), labels[2].clone(), lower, labels[8].clone()))
+                    .or_default()
+                    .merge(band);
+            }
             models.entry(id).or_default().merge(&summary);
         }
         let bucket = ((at - start) / step) as usize;
@@ -301,7 +308,12 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
             row
         })
         .collect::<Vec<_>>();
+    let truncated_cache = cache.len() > 200;
+    let cache_rows:Vec<_>=cache.into_iter().take(200).map(|((op,node,lower,app),band)|{
+        json!({"operation":op.0,"model":op.1,"revision":op.2,"node":node,"min_tokens":lower,"app":app,"stats":band.report()})
+    }).collect();
     Ok(json!({
+        "cache_comparison":cache_rows,"cache_truncated":truncated_cache,
         "start":start,"end":end,"step":step,"covered_ms":covered,"lost":lost.iter().sum::<i64>(),"comparison":comparison,"dropped":history.dropped(),
         "total":total.totals.result(),"series":series,
         "filters":options,"filters_truncated":truncated,"groups":rows,"group_count":group_count,

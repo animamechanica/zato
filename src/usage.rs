@@ -477,6 +477,7 @@ fn timing_fields(header: &str, separator: char) -> impl Iterator<Item = &str> {
     })
 }
 
+mod active;
 mod recent;
 pub(crate) use recent::Encoded;
 pub use recent::Recent;
@@ -525,6 +526,8 @@ struct TraceMeta {
     profile: String,
     route: String,
     request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace_id: Option<String>,
     config_revision: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_limit: Option<u64>,
@@ -533,7 +536,7 @@ struct TraceMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     app: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    check_mode: Option<&'static str>,
+    check_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -660,6 +663,7 @@ pub struct Trace {
     meta: TraceMeta,
     attempt: Option<Instant>,
     attempts: usize,
+    tracked: bool,
     finished: bool,
     stream_outcome: Option<&'static str>,
     pub status: Option<u16>,
@@ -709,6 +713,7 @@ impl Trace {
             first_token: false,
             attempt: None,
             attempts: 0,
+            tracked: false,
             finished: false,
             stream_outcome: None,
             status: None,
@@ -736,9 +741,14 @@ impl Trace {
             messages,
         });
     }
-    pub fn check_mode(&mut self, stream: bool) {
+    pub fn check_mode(&mut self, stream: bool, variant: &str) {
         self.meta.app = Some("zato-check".to_owned());
-        self.meta.check_mode = Some(if stream { "sse" } else { "json" });
+        let format = if stream { "sse" } else { "json" };
+        self.meta.check_mode = Some(if variant.is_empty() {
+            format.to_owned()
+        } else {
+            format!("{format} · {variant}")
+        });
     }
     pub fn task(&mut self, id: Uuid) {
         self.meta.task_id = Some(id.to_string());
@@ -821,10 +831,12 @@ impl Trace {
         self.requested(requested, model, input);
         self.meta.provider = Some(provider.to_owned());
         self.meta.deployment = Some(deployment.to_owned());
+        self.stage("headers");
     }
     pub fn headers(&mut self, status: u16) {
         self.header_wait = self.upstream_wait.elapsed();
         self.meta.upstream_status = Some(status);
+        self.stage("body");
         self.meta.headers_ms = Some(self.started.elapsed().as_millis());
     }
     pub fn record(&mut self, n: usize) {
@@ -866,6 +878,13 @@ impl Trace {
             return;
         }
         self.finished = true;
+        if self.tracked {
+            self.recent.active.lock().unwrap().remove(&self.id);
+        }
+        if outcome == "operator_stopped" {
+            self.meta.cancel_requested = Some(true);
+            self.meta.cancel_confirmed = Some(None);
+        }
         let end = Instant::now();
         let upload = self.client_wait.elapsed();
         if !upload.is_zero() {

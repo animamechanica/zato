@@ -52,6 +52,9 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       }
       data.filters.node=['c-01']; // a and b have telemetry but no gateway traffic
       data.heatmap={unplaced:2,hours:Array.from({length:24},(_,i)=>[data.end-(i+1)*3600000,1+i%9])};
+      data.cache_comparison=['demo-a','demo-b','app-c'].map((app,i)=>({app,operation:'llm.chat',node:'a-01',model:'demo/chat',revision:'r1',
+        min_tokens:i===2?4096:1024,stats:{input:12000,cached:8000-i*250,uncached:4000+i*250,samples:6,
+          ttft_p50_ms:31,ttft_p95_ms:94,ttft_samples:i?0:4}}));
       data.performance=[
         {model:'demo/chat',operation:'llm.chat',revision:'r1',p50_ms:120,p95_ms:414,calls:8,generation:[120,4]},
         {model:'demo/chat',operation:'llm.chat',revision:'r2',p50_ms:80,p95_ms:290,calls:7,generation:[400,8]},
@@ -139,6 +142,18 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     await page.setViewportSize({width:1366,height:840});
     await page.selectOption('#period','24');
     await ready();
+    const cache=page.locator('details:has(#cacheBand)');
+    await cache.locator('summary').click();
+    assert.equal(await page.locator('.cacheApp').count(),2);
+    assert.match(await page.locator('.cacheApp').first().innerText(),/TTFT/);
+    await page.selectOption('#cacheBand',{index:1});
+    await page.setViewportSize({width:390,height:840});
+    await cache.evaluate(el=>el.scrollIntoView());
+    await shot('cache-band');
+    assert.equal(await page.locator('.cacheApp').count(),1);
+    assert.match(await cache.innerText(),/app-c/);
+    await cache.locator('summary').click();
+    await page.setViewportSize({width:1366,height:840});
     for(const lang of ['ru','en']){
       if(lang==='en'){
         await Promise.all([page.waitForEvent('load'),page.selectOption('#language',lang)]);
@@ -350,6 +365,36 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       await page.selectOption('#by-node','');
       await page.waitForSelector('.telemetry');
     }
+    const ids=['5f29a88b-f281-43bd-895c-c494511d4801','5f29a88b-f281-43bd-895c-c494511d4802'];
+    let stopped='';
+    await page.route(admin+'/admin/v1/requests/active',route=>route.fulfill({json:{requests:ids.filter(id=>id!==stopped)
+      .map(id=>({id,model:'demo/chat',operation:'llm.chat',app:'sample',tenant:'demo',node:'a-01',ms:4520,stage:'sse'}))}}));
+    await page.route(admin+'/admin/v1/requests/*/stop',route=>{
+      stopped=route.request().url().split('/').at(-2);
+      return route.fulfill({json:{state:'stop_requested',id:stopped,cancel_confirmed:null}});
+    });
+    await page.setViewportSize({width:1366,height:840});
+    await page.click('nav a[href="#requests"]');
+    const chosen=page.locator('[data-call="'+ids[1]+'"]');
+    await chosen.locator('[data-ask]').click();
+    await chosen.locator('[data-back]').click();
+    assert.equal(stopped,'');
+    await chosen.locator('[data-ask]').click();
+    await chosen.locator('[data-stop]').waitFor();
+    await page.setViewportSize({width:390,height:840});
+    for(const width of [320,390]){
+      await page.setViewportSize({width,height:840});
+      assert(await chosen.evaluate(el=>el.firstElementChild.clientWidth>=el.clientWidth-2&&
+        el.scrollWidth<=el.clientWidth&&el.querySelector('strong').getClientRects().length===1),
+        'Confirmation must not squeeze model names into a column of single letters');
+    }
+    await chosen.scrollIntoViewIfNeeded();
+    await shot('active-confirm');
+    await chosen.locator('[data-stop]').click();
+    await chosen.waitFor({state:'detached'});
+    assert.equal(stopped,ids[1]);
+    assert.equal(await page.locator('[data-call]').count(),1);
+    await page.unrouteAll({behavior:'wait'});
     assert.deepEqual(errors,[]);
     console.log('PASS',engine,'app selection and reset, RU/EN live and stale telemetry, history, heatmap, model and stage charts, filtering, stable hover, keyboard and touch');
   }finally{await browser.close()}

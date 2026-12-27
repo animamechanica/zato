@@ -343,7 +343,7 @@ function table(section,limit) {
   let records=snapshot[section].map((item,i)=>({item,i}));
   if(section==='requests' && page==='requests'){
     records=records.filter(({item:r})=>(!filter||r.node===filter||r.rejected?.some(([,id])=>id===filter)) &&
-      [r.id,r.model,r.resolved,r.node,r.code,r.outcome,r.failure,reasonText(r.failure),...(r.rejected||[]).flatMap(([reason,node])=>[node,reason,reasonText(reason)]),r.key_id,r.tenant,appLabel(r.app)].join(' ').toLowerCase().includes(query.toLowerCase()));
+      [r.id,r.trace_id,r.model,r.resolved,r.node,r.code,r.outcome,r.failure,reasonText(r.failure),...(r.rejected||[]).flatMap(([reason,node])=>[node,reason,reasonText(reason)]),r.key_id,r.tenant,appLabel(r.app)].join(' ').toLowerCase().includes(query.toLowerCase()));
   }
   if(!records.length) {
     const text=section==='requests' ? (snapshot.requests.length?msg("Совпадений нет"):
@@ -404,7 +404,7 @@ function render() {
     if(!$('search')){
       $('view').innerHTML='<section class="registry"><div class="filter"><label>'+icon('find')+
         "<input class=\"ui-control\" type=\"search\" id=\"search\" aria-label=\""+msg("Поиск по запросам")+"\" placeholder=\""+msg("Клиент, ключ, приложение, модель, ID или статус")+"\"></label>"+
-        "<select class=\"ui-control\" id=\"filter\" aria-label=\""+msg("Фильтр по узлу")+"\"></select></div><div id=\"results\"></div></section>";
+        "<select class=\"ui-control\" id=\"filter\" aria-label=\""+msg("Фильтр по узлу")+"\"></select></div><section id=\"activeRequests\" hidden></section><div id=\"results\"></div></section>";
       $('search').value=query;
       $('search').oninput=e=>{query=e.target.value.trim();render()};
       $('filter').onchange=e=>{filter=e.target.value;render()};
@@ -413,6 +413,9 @@ function render() {
     if(!ids.has(filter))filter='';
     $('filter').innerHTML=options([['',msg("Все узлы")],...Array.from(ids,id=>[id,nodeLabel(id)])],filter);
     $('results').innerHTML=table('requests');
+    const live=$('activeRequests');
+    if(live.calls)renderActive(live,live.calls,token);
+    else refreshActive();
   } else $('view').innerHTML=table(page);
   restoreRowAction(focused);
 }
@@ -522,7 +525,7 @@ function inspect(section,v) {
       msg("Токены по моделям")+'</summary>'+routes.map(r=>'<p class="help">'+esc(r)+'</p>').join('')+'</details>');
   }else{
     const handshake=v.code===101?" "+msg("· подключение"):'';
-    details(msg("Запрос ·")+" "+time(v.at),[['ID',v.id],[msg("Клиент"),v.tenant],[msg("Приложение"),appLabel(v.app)],
+    details(msg("Запрос ·")+" "+time(v.at),[['ID',v.id],...(v.trace_id&&v.trace_id!==v.id?[[msg("Сквозной ID"),v.trace_id]]:[]),[msg("Клиент"),v.tenant],[msg("Приложение"),appLabel(v.app)],
       [msg("ID ключа"),v.key_id],[msg("Операция"),v.operation],[msg("Модель"),v.model],[msg("Версия"),v.resolved],
       [msg("Узел"),v.node],['HTTP',v.code],[msg("Результат"),v.outcome],[msg("Попыток"),v.attempts],
       [msg("Общее время"),elapsed(v.ms)],[msg("Обработка в ZATO")+handshake,ms(v.gateway_ms)],
@@ -740,3 +743,77 @@ function testRoute() {
   preview();
 }
 $('test').onclick=testRoute;
+
+// Live calls are independent of the history buffer. Keep the confirmation
+// bound to the local UUID even when the list changes during a refresh.
+async function refreshActive(){
+  const root=$('activeRequests');
+  if(!root||page!=='requests'||!snapshot||snapshot.stand||document.hidden||!$('panel').hidden||root.busy)return;
+  root.busy=true;
+  const session=token;
+  try{
+    const {requests}=await api(admin+'requests/active');
+    if(!root.isConnected||session!==token)return;
+    root.calls=requests;
+    renderActive(root,requests,session);
+  }catch{
+    if(root.isConnected&&session===token){
+      root.hidden=false;
+      root.calls=null;
+      root.markup=null;
+      root.textContent=msg("Активные запросы недоступны");
+    }
+  }finally{root.busy=false}
+}
+function renderActive(root,requests,session){
+  const matches=requests.filter(r=>(!filter||r.node===filter)&&[r.id,r.trace_id,r.tenant,r.app,r.model,r.node,r.key_id,r.operation,r.stage]
+    .join(' ').toLowerCase().includes(query.toLowerCase()));
+  root.hidden=!matches.length;
+  if(!matches.some(r=>r.id===root.confirming))root.confirming=null;
+  const stages={routing:msg("Маршрутизация"),headers:msg("Ожидание узла"),body:msg("Чтение ответа"),sse:'SSE',websocket:'WebSocket',binary:msg("Передача"),stream:msg("Передача")};
+  const active=document.activeElement;
+  const action=active.hasAttribute('data-stop')?'[data-stop]':'button';
+  const focus=root.contains(active)?active.closest('[data-call]')?.dataset.call:null;
+  const html='<h2>'+msg("В работе")+' · '+matches.length+'</h2>'+matches.map(r=>{
+    const who=r.tenant||snapshot.keys.find(k=>k.id===r.key_id)?.tenant||(r.key_id?short(r.key_id):'');
+    const stopping=r.stopping||root.pending===r.id;
+    const warn=root.confirming===r.id&&!stopping;
+    const actions=warn?'<button class="ui-button secondary" data-back>'+msg("Назад")+'</button>'+
+      '<button class="ui-button secondary bad" data-stop>'+msg("Подтвердить отмену")+'</button>':
+      '<button class="ui-button secondary" data-ask'+(stopping?' disabled':'')+'>'+(stopping?msg("Остановка…"):msg("Остановить"))+'</button>';
+    return '<div class="liveRow" data-call="'+esc(r.id)+'"><div><strong>'+esc(r.model||r.operation||short(r.id))+'</strong>'+
+      '<small>'+esc([who,r.app&&appLabel(r.app),r.node].filter(Boolean).join(' · '))+'</small>'+
+      '<small title="'+esc(r.id)+'">'+esc([r.operation,short(r.id)].filter(Boolean).join(' · '))+'</small></div>'+
+      '<div>'+esc(stages[r.stage]||r.stage)+' <b class="liveTime"></b></div><div class="actions">'+actions+'</div>'+
+      (warn?'<small>'+msg("ZATO закроет соединение. Вычисление на узле может продолжиться.")+'</small>':'')+'</div>';
+  }).join('');
+  if(root.markup!==html){
+    root.innerHTML=html;
+    root.markup=html;
+    if(focus)root.querySelector('[data-call="'+CSS.escape(focus)+'"] '+action)?.focus({preventScroll:true});
+  }
+  root.querySelectorAll('.liveTime').forEach((el,i)=>{
+    const time=matches[i].ms;
+    el.textContent=time==null?'':' · '+number(Math.floor(time/1000))+' '+msg('с');
+  });
+  root.onclick=async e=>{
+    const b=e.target.closest('button');
+    if(!b||root.pending)return;
+    const id=b.closest('[data-call]').dataset.call;
+    root.confirming=b.hasAttribute('data-ask')?id:null;
+    if(b.hasAttribute('data-stop')){
+      root.pending=id;
+      b.disabled=true;
+      try{
+        await api(admin+'requests/'+encodeURIComponent(id)+'/stop',{});
+        if(session===token)toast(msg("Запрошена остановка"));
+      }catch(error){
+        if(session===token)toast(error.message==='404'?msg("Запрос уже завершён"):msg("Не удалось остановить запрос"));
+      }finally{root.pending=null}
+    }
+    if(!root.isConnected||session!==token)return;
+    if(b.hasAttribute('data-stop'))refreshActive();
+    else renderActive(root,root.calls,session);
+  };
+}
+setInterval(refreshActive,2000);

@@ -54,6 +54,11 @@ impl Overlap {
         Ok(serde_json::from_slice(&fs::read(&self.peer)?)?)
     }
 
+    pub fn stop_one(&self, id: uuid::Uuid) -> bool {
+        let id = id.to_string();
+        self.read().is_ok_and(|peer| peer.streams.contains_key(&id))
+            && File::create(self.dir.join(id)).is_ok()
+    }
     pub fn stop(&self, key: &str) -> usize {
         let Ok(peer) = self.read() else { return 0 };
         peer.streams

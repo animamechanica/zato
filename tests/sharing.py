@@ -138,6 +138,8 @@ def main():
                           features=["sse"] if i%2 else []) for i in range(20)]
             run = call(admin, ADMIN + "/rehearse", op,
                        dict(digest=cfg["digest"], cases=cases))
+            before=run["cases"][0]["before"]
+            assert before["resolved"]==MODEL and before["model_revision"] and before["node"]
             assert len(run["cases"]) == 20 and all(
                 c["before"] == c["after"] and not c["lost"] for c in run["cases"])
             assert call(data, ROUTE, token, chat(max_tokens=17), 400)["error"]["code"] == "output_limit"

@@ -487,9 +487,30 @@ the secret. Select the appropriate check before making changes.
   route-preview bodies without `offline` or `busy_group`. Compare `before`,
   `after`, `lost`, `became_external`, `new_external_providers`, `space_changed`
   and `space_conflict`. Rehearsal assumes ready nodes and makes no network
-  calls to models.
+  calls to models. Check `node`, `resolved` and `model_revision` on each
+  side even when the offer ID is unchanged. The console builds synthetic
+  cases per key, alias or model, operation and profile. Use the same
+  parameter names, scalar values, features and input size as your client.
+  Never include actual messages, recordings or tool arguments.
 - `POST check-model` with `If-Match`, `node`, `model`, `stream` and `external`
-  sends a real Chat probe. Confirm permission to consume resources first.
+  sends one real Chat probe, pinned to that node with no fallback.
+  Confirm permission to consume resources first. Optional `case` is
+  `basic` (default), `unicode`, `tools` (a harmless ping definition)
+  or `reasoning` (effort `none`). Each accepts `stream` true or false.
+  A passing outcome checks the response envelope, upstream model and
+  stream completion. It does not evaluate quality or execute a tool.
+- `GET requests/active` returns `requests` with local `id`, `trace_id`,
+  `ms` elapsed and `stage` during routing, header wait, response read,
+  SSE, WebSocket and binary transfers. Streams from a previous worker
+  can have just `id`, `key_id` and `stage`. The list excludes request
+  uploads and bodies. Use it for current work, not historical accounting.
+- After confirming the exact local ID, send `POST requests/{id}/stop`
+  with an empty JSON object. A 404 means the ID is no longer active.
+  `stop_requested` only acknowledges the signal. Look for `operator_stopped`
+  in `GET console`. A buffered call may receive HTTP 409, an open stream
+  can end without a final event. `cancel_confirmed: null` means the node
+  may still be computing. Do not retry automatically. Other requests,
+  keys and remote background jobs stay intact.
 - `POST config/validate` can return HTTP 200 with `valid=false`. Review
   `errors` before publishing. `GET console/packages` shows `base`, `previous`
   and up to 100 staged directories. Validate a bundle regardless of its
@@ -637,6 +658,20 @@ def prepare_peer(origin, names, node="office"):
     draft = admin("connect", trial, revision)
     return admin("console/inspect", {"digest": draft["digest"]})
 ```
+
+To share a node, issue a gateway key, open the connection instructions
+and specify its client-facing HTTPS origin. Download the ZATO offer card
+and send the secret separately. The unsigned JSON file contains contact,
+address, expiry, suggested concurrency and public model/operation pairs
+with processing mode. Import it under Nodes, verify the host independently
+and authorize sending the key. ZATO checks the live catalog against the
+advertised pairs and privacy modes before showing the import draft.
+The issuing gateway remains authoritative for expiry and limits.
+
+On a validated gateway path, the root request UUID travels in `X-Request-ID`.
+Each hop keeps a separate local ID for receipts and stopping a request.
+Use `trace_id` to correlate operator records across gateways. This value
+is a search aid only. Direct clients cannot choose it.
 
 Gateways send `X-Zato-Path` with a list of UUIDs and `X-Zato-Target` with
 the expected recipient UUID. Preserve both at the proxy. Client apps
@@ -871,6 +906,15 @@ grant = {
 ## Investigate latency and usage
 
 Send `POST analytics` with a body such as `{"hours":24,"group":"node"}`.
+
+For cache comparisons, filter to a key and read `cache_comparison`.
+Compare apps within the same operation, resolved model, revision, node and
+`min_tokens` band (1, 1024, 4096, 16384, 65536). `stats` includes `samples`,
+`input`, `cached`, `uncached`, `ttft_samples`, `ttft_p50_ms` and `ttft_p95_ms`.
+Only successful Chat and Responses calls with known cache counts contribute.
+Missing timings and older summaries without bands stay unknown. Narrow
+the filters if `cache_truncated` is true (200 rows).
+
 Valid hour counts are 1, 6, 24, 168, 720, 2160, 8760 and 17520. Use
 `tenant`, `key_id`, `app`, `node`, `provider`, `model` (requested name), `operation`,
 `resolved` (destination), `model_revision` or `outcome` in `group` and

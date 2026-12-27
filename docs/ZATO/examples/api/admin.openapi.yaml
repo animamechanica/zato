@@ -1018,6 +1018,25 @@ paths:
               required: [tenant, enabled, reason]
       responses:
         '200': {description: Updated client access}
+  /admin/v1/requests/active:
+    get:
+      operationId: activeRequests
+      summary: In-flight inference and streams, without request or response content
+      responses:
+        '200': {description: Local IDs, trace IDs, stages and elapsed milliseconds}
+  /admin/v1/requests/{id}/stop:
+    post:
+      operationId: stopRequest
+      summary: Signal one local request or draining stream without revoking its key
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Local stop requested only. Upstream cancellation remains unknown.
+        '404': {description: Request is not active}
   /admin/v1/rehearse:
     post:
       operationId: rehearseRoutes
@@ -1052,6 +1071,7 @@ paths:
                 model: {type: string}
                 stream: {type: boolean}
                 external: {type: boolean}
+                case: {type: string, enum: [basic, tools, reasoning, unicode], default: basic}
               required: [node, model, stream, external]
       responses:
         '200': {description: Check ran. Inspect outcome for the provider result.}

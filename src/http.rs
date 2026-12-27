@@ -221,6 +221,9 @@ impl IntoResponse for Fault {
             StatusCode::from_u16(self.0).unwrap(),
             Json(json!({"error":{"code":self.1,"message":match self.1 {
                 "receipt_unavailable"=>"Квитанция недоступна с этим ключом или вытеснена.",
+                "operator_stopped"=>"The operator closed this request. Upstream cancellation is unconfirmed.",
+                "invalid_request"=>"Check the request format and the parameters listed in /api/v1/catalog.",
+                "no_eligible_offering"=>"No route is currently available. Check the model, schedule and supported features in /api/v1/catalog.",
                 "invalid_key"=>"Проверьте ключ и срок его действия.",
                 "realtime_model_required"=>"Несколько моделей Realtime. Укажите model в адресе или настройте realtime/default.",
                 "realtime_model_forbidden"=>"У ключа нет доступа к модели Realtime.",
@@ -641,6 +644,16 @@ async fn inference(
             crate::application::label(req.headers()),
         );
         let hops = crate::peer::incoming(req.headers(), s.gateway_id, identity.policy.gateway)?;
+        // Correlation is separate from local request IDs, receipts and cancellation.
+        // Only a validated gateway hop can supply the root UUID.
+        if !hops.is_empty()
+            && let Ok(Some(root)) = single(req.headers(), "x-request-id")
+            && let Ok(id) = Uuid::parse_str(root)
+            && !id.is_nil()
+            && id.to_string() == root
+        {
+            trace.link(id);
+        }
         let key = s.admit(&identity)?;
         if !identity.policy.operations.contains(&route.operation) {
             return Err(policy_error("operation_forbidden"));
@@ -667,8 +680,12 @@ async fn inference(
             }
         }
         if route.response == "websocket" {
-            let switch =
-                crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace).await?;
+            let mut stop = trace.track();
+            let switch = tokio::select! {
+                biased;
+                _=stop.changed()=>return Err(Fault(409,"operator_stopped")),
+                r=crate::websocket::open(&s, req, q, &identity, &token, ip, &mut trace)=>r?,
+            };
             return Ok((switch, global, key));
         }
         let input = s.input_buffer(route, req.headers())?;
@@ -739,8 +756,12 @@ async fn inference(
         {
             trace.output_limit(limit);
         }
-        let response =
-            dispatch::send(&s, &q, &mut payload, &identity, &token, ip, &mut trace).await?;
+        let mut stop = trace.track();
+        let response = tokio::select! {
+            biased;
+            _=stop.changed()=>return Err(Fault(409,"operator_stopped")),
+            r=dispatch::send(&s, &q, &mut payload, &identity, &token, ip, &mut trace)=>r?,
+        };
         Ok((response, global, key))
     }
     .await;
@@ -790,7 +811,7 @@ async fn inference(
         Err(e) => {
             let e: Fault = e;
             let mut response = buffered(trace, e, e.1);
-            if matches!(e.0, 502 | 504 | 508) {
+            if matches!(e.0, 502 | 504 | 508) || e.1 == "operator_stopped" {
                 provider::no_replay(&mut response);
             }
             if e.1 == "music_daily_limit" {

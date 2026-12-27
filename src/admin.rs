@@ -43,6 +43,8 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         .route("/admin/v1/console/logout", post(forget))
         .route("/admin/v1/console", get(console))
         .route("/admin/v1/analytics", post(crate::analytics::report))
+        .route("/admin/v1/requests/active", get(active_requests))
+        .route("/admin/v1/requests/{id}/stop", post(stop_request))
         .route("/admin/v1/logging", post(logging))
         .route("/admin/v1/deployments", get(deployments))
         .route("/admin/v1/groups", post(edit_group))
@@ -60,6 +62,36 @@ pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .with_state(s)
+}
+
+async fn active_requests(State(s): State<Shared>) -> Json<Value> {
+    let mut rows = s.recent.active();
+    // Includes streams that are closing on a previous worker during an upgrade.
+    let known: BTreeSet<_> = rows
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_owned())
+        .collect();
+    for mut stream in s.streams() {
+        if !known.contains(stream["id"].as_str().unwrap()) {
+            stream["stage"] = json!("stream");
+            rows.push(stream);
+        }
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r["ms"].as_u64()));
+    Json(json!({"requests":rows}))
+}
+
+async fn stop_request(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, Fault> {
+    let id = Uuid::parse_str(&id).map_err(|_| INVALID)?;
+    if !s.stop_request(id) {
+        return Err(Fault(404, "request_not_active"));
+    }
+    Ok(Json(
+        json!({"id":id.to_string(),"state":"stop_requested","cancel_confirmed":null}),
+    ))
 }
 
 async fn remember(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, Fault> {
@@ -818,6 +850,8 @@ async fn rehearse(
                         })
                         .collect();
                     json!({"selected":target.map(|c|&c.offer.id),"provider":target.map(|c|&c.deployment.provider),
+                       "resolved":target.map(|c|&c.offer.model),"node":target.map(|c|&c.deployment.id),
+                       "model_revision":target.and_then(|c|r.model(&c.offer.model)).map(|m|&m.revision),
                        "external":target.and_then(|c|r.provider(&c.deployment.provider)).map(|p|p.data_policy!="private" || !p.processing_chain_private),
                        "external_providers":external_providers,"fingerprint":fp,"rejected":plan.rejected})
                 }
@@ -846,10 +880,22 @@ async fn rehearse(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckModel {
+    #[serde(default)]
+    case: ChatProbe,
     node: String,
     model: String,
     stream: bool,
     external: bool,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChatProbe {
+    #[default]
+    Basic,
+    Tools,
+    Reasoning,
+    Unicode,
 }
 
 async fn check_model(
@@ -891,17 +937,30 @@ async fn check_model(
         deployment_pin: Some(d.id.clone()),
         ..Default::default()
     };
-    q.parameters.insert("messages".into());
-    q.parameters.insert("max_tokens".into());
-    q.values.insert("max_tokens".into(), json!(16));
-    let mut body =
-        json!({"messages":[{"role":"user","content":"Reply with pong."}],"max_tokens":16});
+    // Exercise the same parser and constraints as real traffic. No user-supplied content.
+    let mut body = json!({"model":check.model,"messages":[{"role":"user","content":"Reply with pong."}],"max_tokens":16});
+    let variant = match check.case {
+        ChatProbe::Basic => "",
+        ChatProbe::Tools => {
+            body["tools"] = json!([{"type":"function","function":{"name":"ping","parameters":{"type":"object","properties":{}}}}]);
+            "tools"
+        }
+        ChatProbe::Reasoning => {
+            body["reasoning_effort"] = json!("none");
+            "reasoning_effort"
+        }
+        ChatProbe::Unicode => {
+            body["messages"][0]["content"] = json!("🍵 茶 · Reply with pong.");
+            "unicode"
+        }
+    };
     if check.stream {
-        q.parameters.insert("stream".into());
-        q.values.insert("stream".into(), json!(true));
-        q.features.insert("sse".into());
         body["stream"] = json!(true);
     }
+    let input = serde_json::to_vec(&body).map_err(|_| INVALID)?;
+    let mut chat: crate::chat::Chat = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+    chat.validate(&mut q, None)?;
+    q.input_bytes = input.len() as i64;
     let (candidate, permit) = s.reserve_check(&q, &identity)?;
     let o = candidate.offer;
     body["model"] = json!(o.upstream_model);
@@ -918,7 +977,7 @@ async fn check_model(
         CHAT_PROFILE,
         "/admin/v1/check-model",
     );
-    trace.check_mode(check.stream);
+    trace.check_mode(check.stream, variant);
     trace.model_revision(s.bundle.registry.model(&o.model));
     trace.attempt(&o.model, &o.model, &d.provider, &d.id, len);
     let request = s.upstreams[&d.id]

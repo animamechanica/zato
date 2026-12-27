@@ -76,7 +76,52 @@ const {op,admin,digest:remote,browser:engine}=JSON.parse(readFileSync(0,'utf-8')
     await page.locator('#secret').waitFor();
     assert(await page.isHidden('#tryKey'));
     assert.match(await page.innerText('#detail .inset'),/http:\/\/127\.0\.0\.1:/);
+    await page.click('#issuedNext summary');
+    await page.fill('#entry','https://peer.invalid');
+    await page.fill('#offerOwner','Demo');
+    const [download]=await Promise.all([page.waitForEvent('download'),page.click('#exportOffer')]);
+    assert.equal(download.suggestedFilename(),'zato-offer.json');
+    const bytes=readFileSync(await download.path()),card=JSON.parse(bytes);
+    assert.equal(card.owner,'Demo');
+    assert.equal(card.offer.version,1);
+    assert(card.offer.models.length>0);
+    assert(!/zk_|relay-test|127\.0\.0\.1/.test(bytes.toString()));
     await page.click('#dismiss');
+    await close();
+    await page.click('nav a[href="#nodes"]');
+    await page.click('#action');
+    let connections=0;
+    await page.route(admin+'/admin/v1/connect',async route=>{
+      const body=route.request().postDataJSON();
+      assert.equal(body.origin,card.origin);
+      assert(!('offer' in body));
+      connections++;
+      const models=card.offer.models.map(({model,operation,private:isPrivate})=>({id:model,
+        capabilities:[{operation,private:isPrivate,ready:true,supported:true,available:true}]}));
+      await route.fulfill({json:{models:connections===1?[]:models}});
+    });
+    const load=c=>page.setInputFiles('#cardFile',{name:'offer.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(c))});
+    for(const bad of [{key:'forbidden'},{expires_at:1},{version:2}]){
+      await load({...card,offer:{...card.offer,...bad}});
+      await page.locator('#feedback:visible').waitFor();
+      assert.equal(await page.locator('#trustOffer').count(),0);
+    }
+    await load(card);
+    await page.locator('#trustOffer').waitFor();
+    assert.equal(await page.inputValue('#serverUrl'),card.origin);
+    assert.equal(await page.inputValue('#serverKey'),'');
+    await page.fill('#serverKey',remote.key);
+    await submit();
+    assert.equal(connections,0);
+    await page.check('#trustOffer');
+    await shot('peer-offer-preview');
+    await submit();
+    await page.locator('#feedback:visible').waitFor();
+    assert.match(await page.innerText('#feedback'),/Каталог или режим обработки изменился/);
+    await submit();
+    await page.locator('#peerModels').waitFor();
+    assert.equal(connections,2);
+    await page.keyboard.press('Escape');
     await close();
     assert(await page.evaluate(secrets=>secrets.every(value=>![sessionStorage,localStorage].some(s=>JSON.stringify(s).includes(value))),[remote.key,remote.replacement]));
     assert.deepEqual(errors,[]);

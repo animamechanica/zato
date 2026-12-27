@@ -69,7 +69,7 @@ pub async fn send(
         let buffer = s.output_buffer(q, o)?;
         let request = s.upstreams[&d.id]
             .routed(&binding.path, s.gateway_id, &q.hops, o)?
-            .header("x-request-id", trace.id.to_string())
+            .header("x-request-id", trace.trace_id())
             .header(crate::forwarded::XFF, client_ip.to_string());
         let request = if q.background {
             request.header("x-ambient-priority", "background")

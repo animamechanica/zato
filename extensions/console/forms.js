@@ -453,7 +453,8 @@ function issueKey(existing='',keyToEdit=null) {
       if(policy.gateway){
         $('secret').parentElement.insertAdjacentHTML('beforebegin','<div class="inset"><strong>'+msg("Для другого ZATO")+
           '</strong><small>'+msg("Адрес API")+'</small>'+code(dataOrigin())+'</div>');
-      }else connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
+      }
+      connectionCard({policy,expires,tenant,id:key.key_id,limits:key.limits},true);
       refresh(true);
     },{note:keyToEdit?'':external.size?msg("По умолчанию только частная сеть"):(operations.length===1?operations[0]+' · ':'')+msg("Только частная сеть")});
   const monday=new Date();
@@ -919,9 +920,79 @@ function packageChanges(next,probe,focus) {
     ' · '+esc([...external].join(', '))+'</strong>'+msg("Проверьте права ключей на передачу данных.")+'</div></div>':'';
   return warning+section(true)+(other?'<h3>'+msg("Другие изменения")+'</h3>'+other:'');
 }
+// Derive the tests from currently authorized offers. An alias can move while
+// the canonical route remains untouched, so both names are selectable.
+function trialRoutes(focus){
+  const routes=[];
+  for(const key of snapshot.keys){
+    for(const model of snapshot.models){
+      const profiles=new Map();
+      for(const o of model.offers){
+        if(!allowedBy(key.policy,model,o))continue;
+        const id=o.operation+' '+o.profile;
+        if(!profiles.has(id))profiles.set(id,[]);
+        profiles.get(id).push(o);
+      }
+      for(const offers of profiles.values()){
+        if(focus&&!offers.some(o=>o.node===focus))continue;
+        for(const name of [...model.aliases,model.id]){
+          routes.push({key,name,offers});
+        }
+      }
+    }
+  }
+  return routes;
+}
+function trialCases({key,name,offers}){
+  const {operation,profile}=offers[0],cases=[],labels=[];
+  const base=operation==='llm.chat'?{messages:null}:operation==='llm.responses'?{input:null,store:false}:
+    operation==='decision.evaluate'?{state:null,questions:null}:
+    Object.fromEntries(['input','file'].filter(k=>offers.some(o=>o.parameters.includes(k))).map(k=>[k,null]));
+  function add(label,params={},features=[],input_bytes=1024,extra={}){
+    const row={key_id:key.id,model:name,operation,profile,parameters:{...base,...params},features,input_bytes,...extra};
+    labels.push(label);
+    cases.push(row);
+  }
+  add(msg("Базовый запрос"));
+  if(generatesText(offers[0]))add('SSE',{stream:true},['sse']);
+  if(operation==='llm.chat'){
+    const tools=[{type:'function',function:{name:'ping'}}];
+    add('tools',{tools});
+    add('response_format · json_object',{response_format:{type:'json_object'}});
+    add('tools + SSE',{tools,stream:true},['sse']);
+    add('reasoning_effort',{reasoning_effort:'none'});
+    for(const feature of ['input_image','input_audio','input_video','input_file'])add(feature,{},[feature]);
+  }
+  if(operation==='audio.transcribe')add('diarized_json',{response_format:'diarized_json',chunking_strategy:'auto'},['diarization']);
+  for(const size of [65536,1048576])add(number(size)+' '+msg("Б"),{},[],size);
+  if(operation==='audio.speak')add('input · 4096',{},[],4096,{input_chars:4096});
+  const seen=new Set(cases.map(c=>JSON.stringify(c)));
+  const encoder=new TextEncoder();
+  let bytes=encoder.encode(JSON.stringify(cases)).length,truncated=false;
+  const unique=(label,...args)=>{
+    if(truncated)return;
+    add(label,...args);
+    const id=JSON.stringify(cases.at(-1));
+    if(!seen.has(id))truncated=cases.length>64||(bytes+=encoder.encode(id).length+1)>125000;
+    if(truncated||seen.has(id)){cases.pop();labels.pop()}else seen.add(id);
+  };
+  for(const o of offers){
+    if(truncated)break;
+    for(const feature of o.features)if(feature!=='sse')unique(feature,{},[feature]);
+    for(const [field,domain] of Object.entries(o.domains||{})){
+      for(const value of (Array.isArray(domain)?domain:[domain.min,domain.max]))
+        unique(field+' · '+value,{[field]:value});
+    }
+    for(const field of o.parameters){
+      if(!['stream','tools','max_tokens','max_output_tokens','max_completion_tokens'].includes(field)&&
+        !Object.hasOwn(base,field)&&!Object.hasOwn(o.domains||{},field))unique(field,{[field]:null});
+    }
+  }
+  return {cases,labels,truncated};
+}
+
 function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node) {
-  const eligible=chatKeys().flatMap(k=>snapshot.models.filter(m=>k.policy.models.includes(m.id)&&
-    m.offers.some(o=>isChat(o)&&(!focus||o.node===focus))).map(m=>[k,m]));
+  const eligible=trialRoutes(focus);
   const prev=snapshot.nodes;
   const impact=next.impact;
   const right=r=>esc([r.model,...r.aliases,r.operation,r.provider,
@@ -936,11 +1007,11 @@ function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node) {
     (probe?probeSummary(probe):next.elapsed_ms!=null?'<p>'+msg('Проверка пройдена')+' · '+ms(next.elapsed_ms)+'</p>':'')+
     packageChanges(next,probe,focus)+
     "<div class=\"inset\"><h3>"+msg("Права доступа")+"</h3>"+(changes||"<p>"+msg("Без изменений")+"</p>")+'</div>'+
-    (!probe&&eligible.length?'<details class="inset nodeInfo"><summary>'+msg("Сравнить маршруты Chat")+'</summary>'+
+    (eligible.length?'<details class="inset nodeInfo"><summary>'+msg("Совместимость маршрутов")+'</summary>'+
       '<label>'+msg("Ключ и модель")+'<select id="trial">'+
-      options(eligible.map(([k,m],i)=>[String(i),keyName(k)+' · '+(m.aliases[0]||m.id)]),'0')+
-      "</select></label><button type=\"button\" class=\"secondary\" id=\"rehearse\">"+msg("Сравнить 20 примеров")+"</button>"+
-      "<p id=\"trialResult\" role=\"status\">"+msg("Без сетевых вызовов модели и временных ограничений узлов.")+"</p></details>":'')+
+      options(eligible.map(({key,name,offers},i)=>[String(i),[keyName(key),name,offers[0].operation,offers[0].profile].join(' · ')]),'0')+
+      "</select></label><button type=\"button\" class=\"secondary\" id=\"rehearse\">"+msg("Сравнить маршруты")+"</button>"+
+      "<small>"+msg("Без сетевых вызовов модели и временных ограничений узлов.")+"</small><div id=\"trialResult\" role=\"status\"></div></details>":'')+
     (impact.jobs.length?"<details class=\"metricDetails\"><summary>"+msg("Недоступные задания ·")+" "+impact.jobs.length+
       '</summary>'+impact.jobs.map(j=>'<p>'+esc(j.tenant)+' · '+code(j.id)+'</p>').join('')+'</details>':'')+
     (impact.resets.length?"<p class=\"warn\">"+msg("Настройки и блокировка сбросятся для узлов")+" "+esc(impact.resets.join(', '))+'.</p>':'')+
@@ -952,30 +1023,33 @@ function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node) {
       const result=await api(admin+'config/activate',{digest,confirmation:impact.confirmation},revision);
       await complete(msg("Активна конфигурация r")+result.revision);
     });
-  if(probe||!eligible.length)return;
+  if(!eligible.length)return;
   const trial=$('trial'), output=$('trialResult'), button=$('rehearse');
   trial.onchange=()=>output.textContent='';
   button.onclick=async()=>{
     button.disabled=trial.disabled=true;
-    const [key,model]=eligible[Number(trial.value)];
-    const cases=[64,1024,4096,16384,65536].flatMap(input_bytes=>[false,true].flatMap(stream=>
-      [1,16].map(max_tokens=>({key_id:key.id,model:model.aliases[0]||model.id,operation:'llm.chat',
-        profile:'openai.chat.v1',parameters:{messages:null,max_tokens,...(stream?{stream}: {})},
-        features:stream?['sse']:[],input_bytes}))));
+    const {cases,labels,truncated}=trialCases(eligible[Number(trial.value)]);
     output.textContent=msg("Сравнение…");
     try{
       const data=await api(admin+'rehearse',{digest,cases});
-      if(data.revision!==revision)throw Error();
-      const changes=data.cases.flatMap((c,i)=>{
-        const test=cases[i], newRoutes=c.new_external_providers;
-        if(!c.lost&&!newRoutes.length&&c.before.selected===c.after.selected)return [];
-        return [test.input_bytes+" "+msg("Б ·")+" "+(test.features.length?'SSE':'JSON')+' · '+test.parameters.max_tokens+
-          " "+msg("ток. ·")+" "+(c.before.selected||'—')+' → '+(c.after.selected||'—')+
-          (newRoutes.length?" "+msg("· внешние")+" "+newRoutes.join(', '):'')];
+      if(data.revision!==revision||data.digest!==digest)throw Error();
+      const changed=[],other=[];
+      data.cases.forEach((c,i)=>{
+        const flags=[c.lost&&msg("Потеря доступа"),c.space_changed&&msg("Изменилось пространство векторов"),
+          c.became_external&&msg("Внешняя обработка"),...c.new_external_providers].filter(Boolean);
+        const reason=!c.after.selected&&(c.after.error||c.after.rejected?.find(r=>r.reason!=='provider_policy')?.reason);
+        const destination=r=>r.selected?[r.node,r.resolved,r.model_revision,r.selected].filter(Boolean).join(' · '):'—';
+        const from=destination(c.before),to=destination(c.after);
+        const row='<p><strong>'+esc(labels[i])+'</strong> · '+esc(from)+(from===to?'':' → '+esc(to))+
+          (reason?' · '+esc(reasonText(reason)):'')+(flags.length?'<br><span class="warn">'+esc(flags.join(' · '))+'</span>':'')+'</p>';
+        (flags.length||from!==to?changed:other).push(row);
       });
-      output.innerHTML=msg("Было доступно")+" "+data.cases.filter(c=>c.before.selected).length+msg("/20 · станет")+" "+
-        data.cases.filter(c=>c.after.selected).length+msg("/20 · потеряно")+" "+data.cases.filter(c=>c.lost).length+
-        changes.map(line=>'<br>'+esc(line)).join('');
+      const n=cases.length;
+      output.innerHTML='<p>'+msg("Было доступно")+" "+data.cases.filter(c=>c.before.selected).length+'/'+n+msg(" · станет")+" "+
+        data.cases.filter(c=>c.after.selected).length+'/'+n+msg(" · потеряно")+" "+data.cases.filter(c=>c.lost).length+'</p>'+
+        (data.space_conflict?'<p class="warn">'+msg("Конфликт пространств векторов")+'</p>':'')+
+        (truncated?'<p>'+msg("Показаны первые 64 проверки.")+'</p>':'')+
+        changed.join('')+(other.length?'<details><summary>'+msg("Без изменений")+' · '+other.length+'</summary>'+other.join('')+'</details>':'');
     }catch{output.textContent=msg("Сравнение недоступно. Проверьте ревизию, ключ и лимиты.")}
     finally{button.disabled=trial.disabled=false}
   };
@@ -1281,16 +1355,40 @@ function connectionCard(item,inline=false){
     card.className='formGroup';
     card.innerHTML="<label>"+msg("Адрес входа для клиента")+"<input class=\"ui-control\" id=\"entry\" type=\"url\" placeholder=\"HTTPS\"></label>"+
       "<p>"+msg("Ключ передайте отдельно.")+"</p><pre class=\"reply\">"+esc(text)+'</pre><p role="alert" id="entryError"></p>';
+    if(policy.gateway)card.insertAdjacentHTML('beforeend','<label>'+msg("Контакт для связи")+
+      '<input id="offerOwner" maxlength="128" placeholder="'+msg("Необязательно")+'"></label>');
     if(inline)button.append(card);
     else {show(msg("Как подключиться"),'');$('detail').append(card)}
     const input=$('entry');
     input.oninput=()=>{
-      card.querySelector('button,textarea')?.remove();
+      card.querySelectorAll('button,textarea').forEach(el=>el.remove());
       try{
         const url=new URL(input.value);
         if(url.protocol!=='https:'||url.password||url.username||url.search||url.hash||url.pathname!=='/')throw Error();
         $('entryError').textContent='';
         copyText(msg("Скопировать без ключа"),url.origin+'/v1\n'+text,card);
+        if(policy.gateway){
+          card.insertAdjacentHTML('beforeend','<button class="ui-button secondary" type="button" id="exportOffer">'+
+            icon('download')+msg("Скачать карточку ZATO без ключа")+'</button>');
+          $('exportOffer').onclick=()=>{
+            const rows=snapshot.models.flatMap(m=>m.offers.filter(o=>allowedBy(policy,m,o))
+              .map(o=>({model:m.id,operation:o.operation,private:!o.external&&o.processing_chain_private})));
+            const models=[...new Map(rows.map(r=>[routeKey(r),r])).values()];
+            const c={kind:'zato',node:'peer',origin:url.origin,owner:$('offerOwner').value.trim(),
+              slots:Math.min(64,policy.max_inflight,limits.parallel||64),external:models.some(r=>!r.private),
+              offer:{version:1,expires_at:item.expires??null,models}};
+            const blob=new Blob([JSON.stringify(c,null,2)],{type:'application/json'});
+            if(blob.size>offerSize||!validOffer(c)){
+              $('entryError').textContent=msg("Проверьте срок, контакт и список доступных моделей.");
+              return;
+            }
+            const link=document.createElement('a');
+            link.href=URL.createObjectURL(blob);
+            link.download='zato-offer.json';
+            link.click();
+            setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+          };
+        }
       }catch{$('entryError').textContent=msg("Укажите HTTPS-адрес без пути, пароля и параметров.")}
     };
     if(snapshot.guest_origin){
@@ -1327,7 +1425,7 @@ function requestTools(r) {
     $('detail').insertAdjacentHTML('beforeend',"<div class=\"inset\"><h3>"+msg("Задача ·")+" "+rows.length+" "+msg("выз.")+"</h3>"+code(r.task_id)+
       summary.join('')+"<small>"+msg("Только последние 50 запросов шлюза. В скобках — покрытие.")+"</small></div>");
   }
-  copyText(msg("Скопировать квитанцию"),[r.id,new Date(r.at).toISOString(),r.model||'—',r.outcome,'r'+r.revision].join(' · '));
+  copyText(msg("Скопировать квитанцию"),[r.id,...(r.trace_id&&r.trace_id!==r.id?['trace '+r.trace_id]:[]),new Date(r.at).toISOString(),r.model||'—',r.outcome,'r'+r.revision].join(' · '));
 }
 function nodeModels(node,models,list) {
   const revision=snapshot.config.revision;
@@ -1352,9 +1450,12 @@ function nodeModels(node,models,list) {
       form(msg("Проверить модель"),'pulse','<div class="inset">'+code(node.id+' · '+model.id)+history+'</div>'+
         "<p>"+msg("Один запрос «Reply with pong.» до 16 токенов, без резерва.")+" "+
         (node.external?msg("Внешний провайдер может списать плату."):msg("Частный узел."))+'</p>'+
+        '<label>'+msg("Проверить")+'<select id="probeCase">'+options([['basic',msg("Базовый запрос")],['unicode','Unicode'],
+          ...(offer.parameters.includes('tools')?[['tools','tools']]:[]),
+          ...(offer.parameters.includes('reasoning_effort')?[['reasoning','reasoning_effort · none']]:[])],'basic')+'</select></label>'+
         (offer.features.includes('sse')?"<label class=\"switchRow\"><input id=\"probeSSE\" type=\"checkbox\"><span>"+msg("Проверить SSE")+"</span></label>":''),
         msg("Отправить тест"),async()=>{
-          const data=await api(admin+'check-model',{node:node.id,model:model.id,stream:!!$('probeSSE')?.checked,external:node.external},revision);
+          const data=await api(admin+'check-model',{case:$('probeCase').value,node:node.id,model:model.id,stream:!!$('probeSSE')?.checked,external:node.external},revision);
           await complete(data.outcome==='ok'?msg("Модель ответила, ID совпал"):msg("Проверка не пройдена ·")+" "+data.outcome);
         });
     };
@@ -1537,7 +1638,26 @@ function scheduleLabel(w){
   return w.days.map(i=>weekDays()[i]).join(', ')+' · '+w.start+':00–'+w.end+':00 UTC'+
     (w.until?' · '+msg('До')+' '+new Date(w.until*1000).toLocaleString(uiLocale,{timeZone:'UTC'})+' UTC':'');
 }
+const offerSize=128*1024;
+function routeKey(r){return [r.model,r.operation,r.private].join(' ')}
+function validOffer(c){
+  const o=c.offer;
+  return c.kind==='zato'&&c.node==='peer'&&Number.isInteger(c.slots)&&
+    c.origin.length<=512&&c.origin.startsWith('https://')&&new URL(c.origin).origin===c.origin&&
+    typeof c.owner==='string'&&c.owner.length<=128&&!/[\x00-\x1f]|zk_|op_/i.test(c.owner)&&
+    !Object.hasOwn(c,'window')&&o?.version===1&&Object.keys(o).length===3&&
+    (o.expires_at===null||Number.isSafeInteger(o.expires_at)&&o.expires_at*1000>Date.now()&&o.expires_at<=253402300799)&&
+    Array.isArray(o.models)&&o.models.length>0&&o.models.every(r=>Object.keys(r).length===3&&
+      typeof r.model==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]{0,255}$/.test(r.model)&&
+      typeof r.operation==='string'&&/^[a-z][a-z0-9_.-]{0,63}$/.test(r.operation)&&typeof r.private==='boolean')&&
+    new Set(o.models.map(routeKey)).size===o.models.length&&c.external===o.models.some(r=>!r.private);
+}
+function matchesOffer(offer,catalog){
+  const actual=new Set(catalog.models.flatMap(m=>m.capabilities.map(o=>routeKey({...o,model:m.id}))));
+  return actual.size===offer.models.length&&offer.models.every(r=>actual.has(routeKey(r)));
+}
 function addServer(values={}){
+  const offer=values.offer;
   const revision=snapshot.config.revision;
   let kind=values.kind||'openai';
   const w=values.window;
@@ -1549,6 +1669,12 @@ function addServer(values={}){
       ['openai','zato'].map(k=>'<button type="button" value="'+k+'" aria-pressed="'+(kind===k)+'">'+
          (k==='zato'?'ZATO':'OpenAI Compatible')+'</button>').join('')+'</vetka-segments></div>'+
     '<label>'+msg("Адрес API")+'<input id="serverUrl" autofocus required type="url" maxlength="512" placeholder="http://127.0.0.1:11434/v1" value="'+esc(values.origin||'')+'"></label>'+
+    (offer?'<details class="inset"><summary>'+msg("Модели и операции")+' · '+offer.models.length+' · '+
+      (offer.expires_at?msg("До")+' '+new Date(offer.expires_at*1000).toLocaleString(uiLocale):msg("Без срока"))+
+      '</summary>'+offer.models.map(r=>'<p>'+esc(r.model)+' · '+esc(r.operation)+' · '+
+        (r.private?msg("частная обработка"):msg("внешняя обработка"))+'</p>').join('')+'</details>'+
+      '<label class="switchRow"><input type="checkbox" id="trustOffer" required><span>'+
+      msg("Я проверил адрес и разрешаю отправить ключ этому ZATO.")+'</span></label>':'')+
     '<label><span id="serverKeyLabel"></span><input id="serverKey" type="password" maxlength="4096" autocomplete="new-password" placeholder="'+msg('Необязательно')+'"><small id="serverKeyHelp" hidden></small></label>'+
     '<div class="fields"><label>'+msg("Имя узла")+'<input id="serverId" required maxlength="64" placeholder="office" value="'+esc(values.node||'')+'"></label>'+
     '<label>'+msg("Владелец")+'<input id="serverOwner" maxlength="128" value="'+esc(values.owner||'')+'" placeholder="'+msg('Необязательно')+'"></label></div>'+
@@ -1582,8 +1708,12 @@ function addServer(values={}){
         card.window={days,start,end,until};
       }
       try{
+        if(offer&&(kind!=='zato'||origin!==values.origin||!$('trustOffer').checked||!validOffer(values)))
+          return feedback(msg("Проверьте адрес и срок действия карточки."),$('trustOffer'));
         const catalog=await api(admin+'connect',card,revision);
-        if(kind==='zato')return peerModels(card,catalog,revision,()=>addServer(card));
+        if(offer&&!matchesOffer(offer,catalog))
+          return feedback(msg("Каталог или режим обработки изменился. Запросите новую карточку."));
+        if(kind==='zato')return peerModels(card,catalog,revision,()=>addServer(offer?values:card));
         const {models}=catalog;
         if(!models.some(m=>m.profiles.length))return feedback(msg("Сервер ответил, но совместимых моделей нет."));
         chooseModel(card,models,revision,()=>addServer(card));
@@ -1613,6 +1743,10 @@ function addServer(values={}){
     updateKind();
   });
   updateKind();
+  if(offer){
+    $('serverUrl').readOnly=true;
+    $('serverKind').querySelector('[value=openai]').disabled=true;
+  }
   $('staged').onclick=()=>packageForm();
   $('serverKey').value=values.key||'';
   $('serverUrl').oninput=()=>{$('serverKey').value=''};
@@ -1624,14 +1758,18 @@ function addServer(values={}){
     e.target.value='';
     if(!file)return;
     try{
-      if(file.size>8192)throw Error();
+      if(file.size>offerSize)throw Error();
       const c=JSON.parse(await file.text());
       if(!e.target.isConnected)return;
-      if(!c||Object.keys(c).some(k=>!['node','origin','owner','window','external','slots','kind'].includes(k))||
+      if(!c||Object.keys(c).some(k=>!['node','origin','owner','window','external','slots','kind','offer'].includes(k))||
         c.kind!=null&&!['openai','zato'].includes(c.kind)||
         typeof c.origin!=='string'||typeof c.node!=='string'||typeof c.external!=='boolean'||
         c.owner!=null&&typeof c.owner!=='string'||c.slots!=null&&(!Number.isInteger(c.slots)||c.slots<1||c.slots>64))throw Error();
+      if(Object.hasOwn(c,'offer')){
+        if(!validOffer(c))return feedback(msg("Проверьте адрес и срок действия карточки."));
+      }else if(file.size>8192)throw Error();
       const w=c.window;
+      if(w&&Object.keys(w).some(k=>!['days','start','end','until'].includes(k)))throw Error();
       if(w!=null&&(!Array.isArray(w.days)||!w.days.length||!w.days.every(i=>Number.isInteger(i)&&i>=0&&i<7)||
         !Number.isInteger(w.start)||!Number.isInteger(w.end)||w.start<0||w.start>=w.end||w.end>24||
         w.until!=null&&(!Number.isSafeInteger(w.until)||w.until*1000<=Date.now()||w.until>253402300799)))throw Error();

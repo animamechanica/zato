@@ -1,4 +1,5 @@
 """Edit shared capacity and an existing grant against two disposable nodes."""
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -103,11 +104,42 @@ def test(root, a, b):
             rev = change(admin, op, rev, GROUPS, dict(group, limit=3, reserve_for=''))['revision']
             change(admin, op, rev, edit, dict(body, previous=new, settings=prev))
             call(data, ROUTE, secret, chat(), 429)
+            active = ADMIN + '/requests/active'
+            call(admin, active, secret, status=401)
+            call(data, active, op, status=404)
+            running = call(admin, active, op)['requests']
+            assert len(running) == 10 and all(r['stage'] == 'sse' and r['key_id'] == key for r in running)
+            conn, stream = streams.pop(4)
+            target = stream.getheader('x-request-id')
+            assert target in {r['id'] for r in running}
+            stop = ADMIN + '/requests/' + target + '/stop'
+            call(admin, stop, secret, {}, 401)
+            call(data, stop, op, {}, 404)
+            assert call(admin, stop, op, {}) == dict(id=target,state='stop_requested',cancel_confirmed=None)
+            try:
+                assert b'[DONE]' not in stream.read()
+            except IncompleteRead:
+                pass
+            conn.close()
+            wait_until(lambda: len(call(admin, active, op)['requests']) == 9)
+            call(admin, stop, op, {}, 404)
+            record, = (r for r in call(admin, CONSOLE, op)['requests'] if r['id']==target)
+            assert record['outcome']=='operator_stopped' and record['cancel_requested'] and record['cancel_confirmed'] is None
         finally:
             a.release.set()
             for conn, stream in streams:
                 assert b'[DONE]' in stream.read()
                 conn.close()
+        # A buffered call is cancellable before the first byte as well.
+        with ThreadPoolExecutor(1) as pool:
+            delayed = pool.submit(call, data, ROUTE, secret, chat('stall'), 409)
+            wait_until(lambda: any(r['stage']=='headers' for r in call(admin, active, op)['requests']))
+            row, = call(admin, active, op)['requests']
+            assert 'stall' not in json.dumps(row) and row['model'] and row['node'] in ('a-01', 'b-01'), row
+            call(admin, ADMIN + '/requests/' + row['id'] + '/stop', op, {})
+            assert delayed.result(timeout=3)['error']['code']=='operator_stopped'
+        assert call(admin, active, op)['requests']==[]
+        call(data, ROUTE, secret, chat())
     with serve(root, db, env) as (admin, data):
         view = call(admin, CONSOLE, op)
         assert view['config']['revision'] == rev

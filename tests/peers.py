@@ -112,6 +112,10 @@ def test(root, leaf, other):
             body = chat(model="remote/"+MODEL, max_tokens=65537)
             assert call(data, ROUTE, key, body)["model"] == "a-internal"
             assert leaf.calls[-1][2]["max_tokens"] == 65537
+            parent=call(admin, CONSOLE, op)["requests"][0]
+            child=call(admin_b, CONSOLE, owner)["requests"][0]
+            assert parent["id"] == parent["trace_id"] == child["trace_id"] != child["id"]
+            assert dict((k.lower(), v) for k,v in leaf.calls[-1][1].items())["x-request-id"] == parent["id"]
             error = call(data, ROUTE, key, dict(body, max_tokens=70001), 400)
             assert error["error"]["code"] == "output_limit"
             assert call(admin_b, CONSOLE, owner)["requests"][0]["outcome"] == "output_limit"

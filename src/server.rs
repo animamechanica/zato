@@ -366,6 +366,16 @@ impl Server {
         }
         rows
     }
+    pub fn stop_request(&self, id: uuid::Uuid) -> bool {
+        if self.recent.stop(id) {
+            return true;
+        }
+        let live = self.live.lock().unwrap();
+        if let Some((_, tx)) = live.streams.get(&id) {
+            return tx.send(true).is_ok();
+        }
+        live.pair.as_ref().is_some_and(|p| p.stop_one(id))
+    }
     pub fn stop_streams(&self, key: &str) -> usize {
         let live = self.live.lock().unwrap();
         live.streams
@@ -1448,18 +1458,16 @@ pub async fn serve(
 
 pub struct StreamStop(Shared, uuid::Uuid, pub tokio::sync::watch::Receiver<bool>);
 impl Permit {
-    pub fn watch(&self, id: uuid::Uuid) -> StreamStop {
-        self.watch_stream(id, None)
-    }
     pub fn watch_stream(
         &self,
         id: uuid::Uuid,
+        tx: tokio::sync::watch::Sender<bool>,
         realtime: Option<BTreeMap<String, String>>,
     ) -> StreamStop {
         let Scope::Key(key, _) = &self.scope else {
             unreachable!()
         };
-        let (tx, rx) = tokio::sync::watch::channel(false);
+        let rx = tx.subscribe();
         let mut live = self.server.live.lock().unwrap();
         if let Some(labels) = realtime {
             live.counts.realtime.insert(id.to_string(), labels);

@@ -58,7 +58,12 @@ class App(BaseHTTPRequestHandler):
         if body.get("stream"):
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.end_headers()
-            self.stream(result, prompt, body)
+            try:
+                self.stream(result, prompt, body)
+            except (BrokenPipeError, ConnectionResetError):
+                if prompt != "pause":
+                    raise
+                self.server.cancelled.set()
             return
         self.send_header("Content-Type", "application/json")
         if prompt == "invalid":

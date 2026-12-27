@@ -131,7 +131,7 @@ pub async fn open(
     let key = generate_key();
     let request = s.upstreams[&d.id]
         .routed(&binding.path, s.gateway_id, &q.hops, o)?
-        .header("x-request-id", trace.id.to_string())
+        .header("x-request-id", trace.trace_id())
         .header(crate::forwarded::XFF, client_ip.to_string())
         .version(Version::HTTP_11)
         .query(&[("model", &o.upstream_model)])
@@ -294,7 +294,11 @@ impl Upgrade {
         // gateway and upstream latency only for the HTTP upgrade handshake.
         trace.hand_off();
         let mut session = self.session;
-        let mut stop = key.watch_stream(trace.id, Some(std::mem::take(&mut session.labels)));
+        let mut stop = key.watch_stream(
+            trace.id,
+            trace.stream_signal("websocket"),
+            Some(std::mem::take(&mut session.labels)),
+        );
         tokio::spawn(async move {
             let _permits = (global, key, self.offer);
             let Ok(Ok(socket)) = timeout(WRITE, self.client).await else {
@@ -311,7 +315,7 @@ impl Upgrade {
             let mut app = App::from_raw_socket(self.upstream, Role::Client, Some(config)).await;
             let mut input = 0;
             let end = tokio::select! {
-                _=stop.2.changed()=>End::Stop(1001,"operator_stopped"),
+                _=stop.2.wait_for(|v|*v)=>End::Stop(1001,"operator_stopped"),
                 result=timeout(TOTAL,relay(&mut client,&mut app,&mut trace,&mut input,self.limit,&mut session))=>
                     result.unwrap_or(End::Stop(1001,"deadline")),
             };

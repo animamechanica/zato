@@ -14,6 +14,11 @@ use std::{
 #[derive(Serialize)]
 pub(super) struct RecentRecord<'a> {
     id: &'a str,
+    trace_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel_requested: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel_confirmed: Option<Option<bool>>,
     pub at: i64,
     operation: &'a str,
     model: Option<&'a str>,
@@ -50,7 +55,7 @@ pub(super) struct RecentRecord<'a> {
     context_chars: Option<&'a Context>,
     revision: i64,
     task_id: Option<&'a str>,
-    check_mode: Option<&'static str>,
+    check_mode: Option<String>,
 }
 
 impl<'a> RecentRecord<'a> {
@@ -67,6 +72,9 @@ impl<'a> RecentRecord<'a> {
             .filter(|_| !t.usage.from_timings);
         Self {
             id: &m.request_id,
+            trace_id: t.trace_id(),
+            cancel_requested: m.cancel_requested,
+            cancel_confirmed: m.cancel_confirmed,
             at: crate::history::now(),
             operation: &m.operation,
             model: m.requested_model.as_deref(),
@@ -105,7 +113,7 @@ impl<'a> RecentRecord<'a> {
             context_chars: m.context_chars.as_ref(),
             revision: m.config_revision,
             task_id: m.task_id.as_deref(),
-            check_mode: m.check_mode,
+            check_mode: m.check_mode.clone(),
         }
     }
 }
@@ -133,6 +141,7 @@ impl Encoded {
 
 #[derive(Clone, Default)]
 pub struct Recent {
+    pub(super) active: Arc<Mutex<std::collections::HashMap<uuid::Uuid, super::active::Active>>>,
     rows: Arc<Mutex<VecDeque<Arc<Encoded>>>>,
     pub history: Option<History>,
 }
@@ -157,6 +166,7 @@ impl Recent {
         Self {
             rows: Arc::new(Mutex::new(rows)),
             history: Some(history),
+            active: Default::default(),
         }
     }
 

@@ -377,7 +377,11 @@ pub fn relay(
         trace.diagnostics.add("compress", start.elapsed());
         writer
     });
-    let stop = permits.1.watch(trace.id);
+    let stop = permits.1.watch_stream(
+        trace.id,
+        trace.stream_signal(if observer.is_some() { "sse" } else { "binary" }),
+        None,
+    );
     let initial = Some((upstream, trace, permits, observer, stop, encoder));
     let stream = unfold(initial, move |state| async move {
         let (mut upstream, mut trace, permits, mut observer, mut stop, mut encoder) = state?;
@@ -385,7 +389,7 @@ pub fn relay(
             let next = tokio::time::timeout(std::time::Duration::from_secs(120), upstream.chunk());
             let result = tokio::select! {
                 biased;
-                _=stop.2.changed()=>{ trace.finish(200,"operator_stopped");return Some((Err(io::Error::other("stream stopped")),None)) },
+                _=stop.2.wait_for(|v|*v)=>{ trace.finish(200,"operator_stopped");return Some((Err(io::Error::other("stream stopped")),None)) },
                 r=trace.upstream(next)=>r
             };
             return match result {
