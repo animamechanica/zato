@@ -51,7 +51,7 @@ browsers:
 
 test-browser: python debug browsers
 	@set -e; for browser in $(BROWSERS); do \
-	    for mode in default first review telemetry peers layout; do \
+	    for mode in default first review telemetry peers layout map; do \
 	        echo "== $$browser / $$mode =="; \
 	        set --; if [ "$$mode" != default ]; then set -- "--$$mode"; fi; \
 	        $(PY) tests/forms.py --browser "$$browser" "$$@"; \

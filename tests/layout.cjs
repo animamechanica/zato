@@ -168,7 +168,7 @@ async function checkInspector(page,check){
   await page.click('#dismiss');
   await page.locator('#panel').waitFor({state:'hidden'});
   await page.setViewportSize({width:1340,height:700});
-  for(const section of ['overview','models','nodes','groups','keys','requests','analytics']){
+  for(const section of ['overview','map','models','nodes','groups','keys','requests','analytics']){
     await page.click('nav a[href="#'+section+'"]');
     await page.waitForSelector('nav a[aria-current][href="#'+section+'"]');
     if(section==='analytics')await page.waitForSelector('#report:not([aria-busy]) .drill');
@@ -310,7 +310,7 @@ async function checkInspector(page,check){
         assert.equal(new URL(page.url()).hash,'#analytics');
         assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),lang);
       }
-      for(const section of ['keys','overview','nodes','groups','models','requests','analytics']){
+      for(const section of ['keys','overview','map','nodes','groups','models','requests','analytics']){
         await page.click('nav a[href="#'+section+'"]');
         await page.waitForSelector('nav a[aria-current][href="#'+section+'"]');
         assert.equal(await page.locator('.app-header p').count(),0);
@@ -318,7 +318,8 @@ async function checkInspector(page,check){
           await page.click('[data-group=model]');
           await page.waitForSelector('#report:not([aria-busy]) .drill');
           await page.click('#extra summary');
-        }else await page.waitForSelector('tr[data-section='+(section==='overview'?'nodes':section)+']');
+        }else if(section==='map')await page.waitForSelector('#routes .graphPick');
+        else await page.waitForSelector('tr[data-section='+(section==='overview'?'nodes':section)+']');
         if(section==='overview'){
           assert.equal(await page.locator('.nodes tbody tr').count(),6);
           assert.equal(await page.locator('.nodes button').count(),6);
@@ -389,6 +390,6 @@ async function checkInspector(page,check){
     assert.equal(await page.innerText('#pageTitle'),titles.ru);
     assert.equal(await page.evaluate(()=>localStorage.getItem('zato.language')),langs.at(-1));
     assert.deepEqual(failures,[]);
-    console.log('PASS '+engine+' '+langs.join('/')+', groups, long IDs, key details and all seven screens');
+    console.log('PASS '+engine+' '+langs.join('/')+', groups, long IDs, key details and all eight screens');
   }finally{await browser.close()}
 })().catch(err=>{console.error(err.message);process.exit(1)});

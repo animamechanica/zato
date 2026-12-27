@@ -109,6 +109,10 @@ function configureActions() {
     return;
   }
   $('test').className='ui-button secondary';
+  if(page==='map'){
+    button.hidden=true;
+    return;
+  }
   $('test').hidden=page==='nodes'||!chatKeys().length||!chatModels().length;
   const modes=Object.keys(textOperations).filter(op=>snapshot.keys.some(k=>!k.policy.gateway&&k.policy.operations.includes(op))&&
     snapshot.models.some(m=>m.offers.some(o=>o.operation===op)));

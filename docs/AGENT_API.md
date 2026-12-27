@@ -479,6 +479,19 @@ for JSON and omit query strings. `GET console` returns an overview.
 `GET deployments/{id}/settings` returns the address and bindings without
 the secret. Select the appropriate check before making changes.
 
+The console's `#map` view connects active keys to published models and
+nodes. `GET console` lists the latest 100 active keys and sets `more_keys`
+when truncated. Match the canonical model ID, operation and provider
+against the same key policy and offer. If either `policy.private_only`
+or `offer.requires_private` is true, require both `!offer.external` and
+`offer.processing_chain_private`. Node health and capacity can change
+independently. Check actual availability with a route preview.
+
+Dragging a key's plus to a model opens a review. Adding a provider or
+operation can expose new routes for other models on the same key.
+Review the entire policy difference before saving. Removing a model
+leaves the key's provider and operation lists intact.
+
 - `POST route-preview` evaluates the active configuration by `key_id`.
   `selected` is an offer ID or null. Inspect `rejected[].reason` and
   `order`. To simulate a failure, set `offline` to a node ID or

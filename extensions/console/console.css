@@ -838,3 +838,23 @@ tr:has(.more[aria-expanded=true]) {background:var(--accent-muted)}
 .cacheApp dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px;margin-top:8px}
 .cacheApp dl div {display:block;border:0;padding:0}
 .cacheApp dd {text-align:left;margin:0;font-variant-numeric:tabular-nums}
+/* Route map */
+.mapBar {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mapBar label {position:relative;flex:1 1 270px;min-width:0}
+.mapBar label svg {position:absolute;top:50%;left:13px;transform:translateY(-50%);color:var(--muted-foreground)}
+#mapSearch {padding-left:40px}
+#mapHelp {margin:12px 0 6px;overflow-wrap:anywhere}
+#mapLimit:empty,#linkDiff:has(ul:empty) {display:none}
+#linkDiff ul {margin:0;padding:0;list-style:none}
+#linkDiff li {border-bottom:1px solid var(--border-subtle);padding-block:8px}
+#linkDiff code {display:block}
+#linkDiff strong {font-size:13px;color:var(--warning)}
+@container(max-width:520px){
+  .mapBar label {flex-basis:100%}
+  .mapBar button {font-size:14px;min-width:0;overflow-wrap:anywhere}
+}
+#mapCompact[aria-pressed=true] {color:var(--ink);background:var(--accent);border-color:var(--ink)}
+@container(max-width:660px){
+  #mapCompact {display:none}
+  .mapBar button {font-size:14px;padding-inline:8px}
+}

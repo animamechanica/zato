@@ -184,6 +184,8 @@ def static_assets(admin, html):
         else:
             versioned(link(page, "/ui/kit.js"))
     i18n = versioned(link(html, "/i18n.js")).decode()
+    for path in ("/map.js", "/ui/route-graph.js", "/ui/route-graph.css"):
+        versioned(link(html, path))
     assert json.loads(versioned(link(i18n, "/ui/locales/en.json")))["Язык"]
     css = versioned(link(html, "/ui/app.css")).decode()
     fonts = versioned("/ui/" + link(css, "fonts.css")).decode()
@@ -225,6 +227,7 @@ def access(data, admin, op, a, b):
     view = call(admin, CONSOLE, op, headers={"Accept-Encoding": "gzip"})
     assert [k["id"] for k in view["keys"]] == [key["key_id"]]
     assert view["models"][0]["aliases"] == [ALIAS] and view["requests"] == []
+    assert all(o["requires_private"] is False for o in view["models"][0]["offers"])
     assert all(n.pop("probe_age") is not None for n in view["nodes"])
     for node in view["nodes"]:
         assert node.pop("discovery")["mode"] == "manual"

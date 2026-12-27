@@ -1,0 +1,68 @@
+/* Vetka-style cards and edge ports share one coordinate space with the SVG. */
+route-graph {position:relative;display:grid;grid-template-columns:26fr 36fr 26fr;gap:clamp(54px,8cqw,128px);
+  padding:12px 8px;isolation:isolate;min-width:0}
+.graphLines {position:absolute;inset:0;width:100%;height:100%;z-index:-1;overflow:visible;
+  pointer-events:none;stroke-width:1.75;stroke:var(--muted-foreground)}
+.graphLines path {opacity:.55}
+.graphLines .lit,.graphLines .graphPreview {opacity:1;stroke:var(--foreground);stroke-width:3}
+.graphLines .graphPreview {stroke-dasharray:6 6}
+.graphLines .faint {opacity:.12}
+.graphColumn {display:flex;flex-direction:column;min-width:0;gap:14px}
+.graphColumn h3 {font:800 16px/22px var(--font-display);display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.graphColumn h3 span {font:600 12px/1 var(--font-mono);color:var(--muted-foreground)}
+.graphStack {display:flex;flex-direction:column;justify-content:space-around;flex:1;gap:14px}
+.connecting .graphColumn:first-of-type .graphStack {justify-content:start}
+.graphCard {position:relative;min-width:0}
+.graphPick {display:grid;justify-content:stretch;gap:3px;text-align:left;width:100%;
+  border-radius:var(--radius-md);border:2px solid var(--border-strong);padding:10px 16px;
+  background:var(--surface-1);color:var(--foreground);box-shadow:0 3px 0 color-mix(in srgb,var(--ink) 14%,transparent);
+  overflow-wrap:anywhere}
+.graphPick strong {font:850 15px/1.26 var(--font-display)}
+.graphPick :is(span,small) {font:550 12px/1.4 var(--font-mono);color:var(--muted-foreground)}
+.graphPick small {font-family:var(--font-sans);font-weight:700}
+.graphCard[data-status] .graphPick small::before {content:"";display:inline-block;width:8px;height:8px;
+  margin-right:6px;border-radius:50%;background:var(--warning)}
+.graphCard[data-status=ready] .graphPick small::before {background:var(--success)}
+.graphCard.related .graphPick {background:var(--surface-3)}
+.graphCard .graphPick:is([aria-pressed=true],:focus-visible),.graphCard.landing .graphPick {
+  background:var(--accent);color:var(--ink);border-color:var(--ink);box-shadow:0 3px 0 var(--ink)}
+.graphCard .graphPick:is([aria-pressed=true],:focus-visible) :is(span,small),.graphCard.landing .graphPick :is(span,small) {color:var(--ink)}
+.graphCard.landing .graphPick {outline:3px solid var(--accent);outline-offset:3px}
+.graphCard:not([data-kind=keys])::before,.graphCard[data-kind=models]::after,.graphHandle {
+  content:"";position:absolute;top:50%;width:13px;height:13px;border:2px solid var(--border-strong);
+  border-radius:50%;background:var(--surface-2);transform:translateY(-50%);pointer-events:none}
+.graphCard::before {left:-6px}
+.graphCard::after {right:-6px}
+.graphCard.related::before,.graphCard.related::after {background:var(--accent);border-color:var(--ink)}
+.graphCard[data-kind=keys] .graphPick {padding-right:26px}
+.graphHandle {right:-16px;width:32px;height:32px;cursor:crosshair;pointer-events:auto;
+  color:var(--foreground);touch-action:none;user-select:none;box-shadow:0 2px 0 var(--border-strong)}
+.graphHandle::before {content:"";position:absolute;inset:-6px}
+.graphHandle:is(:hover,:focus-visible,:active),.graphTarget::before {background:var(--accent);border-color:var(--ink);color:var(--ink)}
+.graphHandle svg {width:17px;height:17px;stroke-width:2.6}
+.graphTarget .graphPick {background:var(--surface-2)}
+@media(prefers-reduced-motion:no-preference){
+  .graphLines path {transition:opacity var(--duration-fast),stroke var(--duration-fast)}
+}
+@container(max-width:660px){
+  route-graph {grid-template-columns:1fr;gap:16px;padding:8px 0}
+  .graphLines,.graphCard::before,.graphCard::after {display:none}
+  .graphColumn,.graphStack {gap:9px}
+  .graphColumn:not(:first-of-type) {border-top:1px solid var(--border-subtle);padding-top:12px}
+  .graphCard[data-kind=keys] .graphPick {padding-right:60px}
+  .graphHandle {right:10px;width:36px;height:36px;cursor:pointer;touch-action:manipulation}
+}
+.graphShort,.graphDest {display:none}
+@container(max-width:660px){
+  .graphDest {display:block}
+}
+@container(min-width:660.01px){
+  .condensed .graphStack {gap:8px}
+  .condensed .graphPick {display:flex;justify-content:space-between;padding-block:6px;min-height:36px}
+  .condensed .graphPick strong {font-size:14px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;min-width:0}
+  .condensed .graphPick :is(span,small):not(.graphShort) {display:none}
+  .condensed .graphPick .graphShort {display:block;font-size:11px}
+  .condensed .graphCard[data-status] .graphPick small {display:block;font-size:0}
+  .condensed .graphCard[data-status] .graphPick small::before {margin:0}
+  .condensed .graphHandle {width:28px;height:28px;right:-14px}
+}

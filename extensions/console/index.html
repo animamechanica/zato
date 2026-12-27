@@ -7,8 +7,11 @@
   <link rel="icon" type="image/svg+xml" href="/ui/brand.svg">
   <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/console.css">
+  <link rel="stylesheet" href="/ui/route-graph.css">
   <script defer src="/i18n.js"></script>
   <link rel="preload" as="script" href="/ui/controls.js">
+  <link rel="preload" as="script" href="/ui/route-graph.js">
+  <link rel="preload" as="script" href="/map.js">
   <link rel="preload" as="script" href="/console.js">
   <link rel="preload" as="script" href="/analytics.js">
   <link rel="preload" as="script" href="/forms.js">
@@ -60,6 +63,7 @@
     <div class="sidebar-group">
       <p class="sidebar-label">Управление</p>
       <a href="#overview"><svg><use href="#grid"/></svg>Обзор</a>
+      <a href="#map"><svg><use href="#route"/></svg>Карта маршрутов</a>
       <a href="#nodes"><svg><use href="#server"/></svg>Узлы</a>
       <a href="#groups"><svg><use href="#nodeGroups"/></svg>Группы</a>
       <a href="#models"><svg><use href="#box"/></svg>Модели</a>

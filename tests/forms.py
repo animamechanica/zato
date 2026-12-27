@@ -127,6 +127,7 @@ def main():
     parser.add_argument("--remote", metavar="SSH_HOST")
     parser.add_argument("--first", action="store_true")
     parser.add_argument("--review", action="store_true")
+    parser.add_argument("--map", action="store_true")
     parser.add_argument("--telemetry", action="store_true")
     parser.add_argument("--peers",action="store_true")
     parser.add_argument("--layout", action="store_true")
@@ -191,7 +192,7 @@ def main():
             registry["deployments"][1].update(base_url=origin,
                 auth={"mode": "file", "ref": "file:/run/secrets/synthetic"})
 
-        if args.review:
+        if args.review or args.map:
             from core import issue
             from mock_chat import MODEL
             public = "neuraldeep/qwen3.6-unlim-noreason"
@@ -215,6 +216,18 @@ def main():
             with patch.dict(os.environ, ZATO_ORIGINS=str(pins)), gateway(
                     root, servers, extra=setup) as (data, admin, op, _):
                 issue(admin, op, providers=["a"], models=[MODEL, long_id])
+                if args.map:
+                    grant = issue(admin, op, providers=["a"], models=[MODEL], max_inflight=3)
+                    run_browser(args, admin, data, op, dict(model=long_id, public=public),
+                                Path(__file__).with_name("map.cjs"))
+                    view = call(admin, CONSOLE, op)
+                    key = next(k for k in view["keys"] if k["id"] == grant["key_id"])
+                    assert key["policy"] == dict(operations=["llm.chat"], models=[MODEL, long_id],
+                        providers=["a"], private_only=True, max_inflight=3, allow_fallbacks=True)
+                    catalog = call(data, "/v1/models", grant["secret"])
+                    assert long_id in {m["id"] for m in catalog["data"]}
+                    assert public not in {m["id"] for m in catalog["data"]}
+                    return
                 stage = root / "staged" / "new"
                 stage.mkdir(parents=True)
                 digest = bundle(stage, servers, update, extra=setup)

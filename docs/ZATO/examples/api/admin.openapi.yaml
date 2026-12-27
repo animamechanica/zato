@@ -927,6 +927,10 @@ paths:
   /admin/v1/console:
     get:
       operationId: consoleSnapshot
+      description: |
+        models[].offers[].requires_private marks operations or profiles that
+        require a private processing chain even for keys allowing external use.
+        Offers describe published routes. See nodes[].state for current health.
       responses:
         '200': {description: Operator dashboard snapshot}
   /admin/v1/console/inspect:

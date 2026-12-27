@@ -7,7 +7,7 @@ const state = (text,tone='') => {
   return '<span class="state ui-badge badge-pill '+variant+' '+tone+'">'+(glyph?icon(glyph):'')+esc(text)+'</span>';
 };
 const admin = '/admin/v1/';
-const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),nodes:msg("Узлы"),groups:msg("Группы"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
+const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),map:msg("Карта маршрутов"),nodes:msg("Узлы"),groups:msg("Группы"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
 const states = {closed:msg("Вне расписания"),ready:msg("Готов"),cold:msg("Холодный"),unavailable:msg("Недоступен"),unknown:msg("Неизвестно"),draining:msg("Выводится")};
 const rejectionLabels={outside_hours:msg("Вне расписания"),provider_pin:msg("Другой провайдер"),provider_policy:msg("Закрыт ключом"),not_ready:msg("Не готов"),group_capacity:msg("Группа занята"),node_capacity:msg("Узел занят"),
         capacity:msg("Нет мест"),parameter_value:msg("Лимит вне диапазона"),parameters:msg("Параметр не поддержан"),
@@ -49,7 +49,7 @@ function tokenSummary(o){
 }
 function allowedBy(policy,model,o){
   return policy.models.includes(model.id)&&policy.operations.includes(o.operation)&&policy.providers.includes(o.provider)&&
-    (!policy.private_only||(!o.external&&o.processing_chain_private));
+    (!(policy.private_only||o.requires_private)||(!o.external&&o.processing_chain_private));
 }
 function tokenAdvice(offers,key,model){
   const visible=offers.filter(o=>generatesText(o)&&(!key||allowedBy(key.policy,model,o)));
@@ -186,6 +186,7 @@ function showLogin(message) {
   placeTools();
   selectedKey=selectedModel=filter=query='';
   resetAnalytics();
+  mapFocus=null;
   lastLimit=undefined;
   closePanel(false);
   $('view').replaceChildren(); $('detail').replaceChildren();
@@ -395,6 +396,7 @@ function render() {
   $('pageTitle').textContent=titles[page];
   document.title='ZATO · '+titles[page];
   if(page==='analytics') return renderAnalytics();
+  if(page==='map') return renderMap();
   const focused=focusedRowAction();
   if(page==='overview') {
     const registry=(section,n)=>'<section class="registry">'+titleLink(section)+table(section,n)+'</section>';
@@ -546,6 +548,7 @@ function inspect(section,v) {
   }
   if(!snapshot.stand){
     detailActions(section,v);
+    if(['keys','models','nodes'].includes(section)&&page!=='map')mapShortcut(section,v);
     if(section==='nodes'||section==='keys')analyticsAction(section,v);
   }
 }
@@ -553,6 +556,7 @@ function inspect(section,v) {
 function navigate() {
   $('toast').hidden=true;
   const hash=location.hash.slice(1);
+  if(page==='map'&&hash!=='map')mapFocus=null;
   page=Object.hasOwn(titles,hash)?hash:'overview';
   closePanel(false);
   render();
@@ -664,6 +668,10 @@ setInterval(()=>{
 },10000);
 
 function testRoute() {
+  if(page==='map'&&$('routes').chat){
+    selectedKey=$('routes').chat.key;
+    selectedModel=$('routes').chat.model;
+  }
   const keys=chatKeys().map(k=>[k.id,keyName(k)]);
   const routes=routesFor('llm.chat');
   const models=[...routes.keys()].map(id=>[id,id]);

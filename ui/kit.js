@@ -181,3 +181,27 @@ const initialSection=location.hash;
 if(initialSection)document.fonts.ready.then(()=>{
   if(!scrollY&&location.hash===initialSection)$(initialSection.slice(1))?.scrollIntoView();
 });
+{
+  const graph=$('graphSample');
+  const key={kind:'keys',id:'notebook',title:'notebook',note:'demo',connect:msg("Изменить доступ")};
+  const chat={kind:'models',id:'chat',title:'chat/default',note:'Chat'};
+  const speech={kind:'models',id:'speech',title:'voice/local',note:'audio.transcribe'};
+  const node={kind:'nodes',title:'studio',note:'local',status:'ready',extra:msg("Готов")};
+  let linked=chat;
+  const paint=()=>graph.update([
+    {title:msg("Ключи"),items:[key]},
+    {title:msg("Модели"),items:[chat,speech]},
+    {title:msg("Узлы"),items:[node]}
+  ],[[key,linked,node],[null,linked===chat?speech:chat,node]]);
+  graph.onconnect=(_,target)=>{
+    if(target)linked=target;
+    $('graphMessage').textContent=target?key.title+' → '+target.title:msg("Выберите модель, чтобы изменить доступ.");
+    key.selected=!target;
+    paint();
+  };
+  graph.onpick=item=>{
+    if(item.kind==='models')graph.onconnect(key,item);
+    else graph.onconnect(key);
+  };
+  paint();
+}

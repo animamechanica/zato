@@ -127,6 +127,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                     let mut row = json!({
                         "id":o.id, "node":d.id, "provider":d.provider,
                         "external":external, "operation":o.operation, "profile":o.profile,
+                        "requires_private":zato::registry::private_audio(&o.operation,&o.profile),
                         "processing_chain_private":provider.is_some_and(|p|p.processing_chain_private),
                         "dimensions":o.dimensions(), "parameters":o.parameters,
                         "domains":o.domains, "max_input_bytes":o.limits.max_input_bytes,

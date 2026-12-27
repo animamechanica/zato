@@ -7,8 +7,10 @@
   <link rel="icon" type="image/svg+xml" href="/ui/brand.svg">
   <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/console.css">
+  <link rel="stylesheet" href="/ui/route-graph.css">
   <script defer src="/i18n.js"></script>
   <link rel="preload" as="script" href="/ui/controls.js">
+  <link rel="preload" as="script" href="/ui/route-graph.js">
   <link rel="preload" as="script" href="/ui/kit.js">
 </head>
 <body hidden class="shell-grid">
@@ -61,6 +63,7 @@
       <a href="#feedback"><svg><use href="#check"/></svg>Статусы</a>
       <a href="#tables"><svg><use href="#list"/></svg>Данные</a>
       <a href="#charts"><svg><use href="#pulse"/></svg>Статистика</a>
+      <a href="#graph"><svg><use href="#route"/></svg>Карта маршрутов</a>
     </div>
   </nav>
 </aside>
@@ -101,6 +104,11 @@
       <div class="kit-type"><strong>Nunito · Заголовок</strong><span>Manrope · Подписи и значения</span><code>Mono · chat/default</code></div>
     </section>
   </div>
+  <h2 id="graph">Карта маршрутов</h2>
+  <section class="sheet">
+    <route-graph id="graphSample"></route-graph>
+    <p id="graphMessage" role="status">Перетащите плюс от ключа к модели или нажмите его и выберите модель.</p>
+  </section>
   <h2 id="controls">Выбор и переключатели</h2>
   <div class="kit-grid">
     <section class="kit-card kit-fields">
