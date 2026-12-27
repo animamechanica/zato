@@ -204,6 +204,8 @@ pre {
     scroll-behavior: auto !important;
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
+    /* A nonzero duration alone also animates layout across breakpoints. */
+    transition-property: opacity, color, background-color, border-color !important;
     transition-duration: 1ms !important;
   }
 }
