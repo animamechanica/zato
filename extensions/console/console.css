@@ -596,6 +596,10 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #report td:not(:first-child) {white-space:nowrap}
 #report td:first-child {overflow-wrap:anywhere}
 #report :is(th,td):last-child {width:auto;padding-right:0}
+.split tfoot :is(th,td) {border-top:2px solid var(--border-panel);color:var(--foreground);font-weight:800}
+.split tfoot th {font-size:14px;letter-spacing:normal;text-transform:none;white-space:normal;
+  overflow-wrap:anywhere;padding-block:7px}
+.split tfoot th small {display:block;font:12px/1.5 var(--font-mono);color:var(--muted-foreground)}
 .split table {margin-inline:calc(-1 * var(--gutter));width:calc(100% + 2 * var(--gutter))}
 @container(min-width:441px){
   .split :is(th,td):first-child {padding-left:var(--gutter)}
@@ -620,10 +624,13 @@ input[type=checkbox] {flex:none;margin:0;width:18px;height:18px;cursor:pointer;a
 #extra td {height:40px;font:12px/1.45 var(--font-mono)}
 #extra td:first-child {width:50%}
 @container(max-width:440px){
-  .split table,.split tbody,.split thead {display:block}
+  .split table,.split tbody,.split thead,.split tfoot {display:block}
   .split tr {display:grid;grid-template-columns:1fr 1fr 46%;align-items:baseline;padding-inline:var(--gutter)}
   .split tbody tr {border-top:1px solid var(--border-subtle);padding-bottom:8px}
-  .split th:first-child {display:none}
+  .split thead th:first-child {display:none}
+  .split tfoot tr {border-top:2px solid var(--border-panel);padding-top:8px}
+  .split tfoot :is(th,td) {border:0}
+  .split tfoot th {grid-column:1/-1;padding:0 0 6px}
   .split td {height:auto;border:0;padding-block:0}
   .split td:first-child {grid-column:1/-1;padding-right:0}
   #report .split :is(td,th):nth-child(2) {text-align:left;padding-left:0}

@@ -1172,5 +1172,8 @@
   "Только успешные запросы с данными о кеше. Для TTFT указано число замеров.": "Requêtes réussies avec données de cache uniquement. TTFT indique le nombre de mesures.",
   "Узел мог принять запрос. Проверьте результат перед повтором.": "Le nœud a pu accepter la requête. Vérifiez le résultat avant de réessayer.",
   "Чтение ответа": "Lecture de la réponse",
-  "Я проверил адрес и разрешаю отправить ключ этому ZATO.": "Adresse vérifiée. J’autorise l’envoi de la clé à ce ZATO."
+  "Я проверил адрес и разрешаю отправить ключ этому ZATO.": "Adresse vérifiée. J’autorise l’envoi de la clé à ce ZATO.",
+  "Итого": "Total",
+  "Итого по всем группам": "Total de tous les groupes",
+  "Управление узлами": "Gérer les nœuds"
 }

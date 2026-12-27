@@ -248,6 +248,23 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
     } else {
         None
     };
+    // A drill-down narrows the charts, but the table retains sibling rows.
+    // Merge their histograms before ranking and truncating to 200 groups.
+    let groups_total = (q.include_other_groups && q.filters.contains_key(&q.group)).then(|| {
+        let mut totals = Totals::default();
+        let mut metrics = Metrics::new();
+        for (stats, audio) in groups.values() {
+            totals.merge(stats);
+            for (field, &(sum, count)) in audio {
+                let m = metrics.entry(field.clone()).or_default();
+                m.0 += sum;
+                m.1 += count;
+            }
+        }
+        let mut row = totals.result();
+        row["metrics"] = json!(metrics);
+        row
+    });
     let mut ranked = groups.into_iter().collect::<Vec<_>>();
     ranked.sort_by_key(|(_, (t, _))| std::cmp::Reverse(t.requests));
     let group_count = ranked.len();
@@ -312,7 +329,7 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
     let cache_rows:Vec<_>=cache.into_iter().take(200).map(|((op,node,lower,app),band)|{
         json!({"operation":op.0,"model":op.1,"revision":op.2,"node":node,"min_tokens":lower,"app":app,"stats":band.report()})
     }).collect();
-    Ok(json!({
+    let mut report = json!({
         "cache_comparison":cache_rows,"cache_truncated":truncated_cache,
         "start":start,"end":end,"step":step,"covered_ms":covered,"lost":lost.iter().sum::<i64>(),"comparison":comparison,"dropped":history.dropped(),
         "total":total.totals.result(),"series":series,
@@ -320,5 +337,9 @@ fn aggregate(history: &History, q: Query, now: i64) -> rusqlite::Result<Value> {
         "metrics":total.metrics,
         "heatmap":{"hours":hours.into_iter().collect::<Vec<_>>(),"unplaced":unplaced},
         "performance":performance,"performance_truncated":models_truncated
-    }))
+    });
+    if let Some(row) = groups_total {
+        report["groups_total"] = row;
+    }
+    Ok(report)
 }

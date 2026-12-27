@@ -233,20 +233,27 @@ function plotPanel(id,heading){
 }
 function breakdown(data) {
   const field=statsQuery.group;
-  const rows=data.groups.map(({label,stats:s,metrics})=>{
+  function row(title,s,metrics,footer=false){
     const seconds=metrics?.['service.audio_seconds']?.[0];
     const [sum,count]=metrics?.['service.rtf']||[];
     const audio=seconds>0?'<small>'+number(seconds)+' '+msg('с')+(count?' · RTF '+timeFmt.format(sum/count):'')+'</small>':'';
+    const heading=footer?'<th scope="row">'+title+audio+'</th>':'<td>'+title+audio+'</td>';
+    return '<tr>'+heading+'<td>'+number(s.requests)+'</td><td class="wide">'+number(s.errors)+'</td><td class="wide">'+number(s.input)+'</td>'+
+      '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+esc(elapsed(s.p95_ms))+
+      '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>';
+  }
+  const rows=data.groups.map(({label,stats,metrics})=>{
     const name=esc(labelFor(data,field,label));
     const active=statsQuery.filters[field]===label;
-    return '<tr><td>'+(label?'<button type="button" class="drill" data-field="'+field+'" data-label="'+esc(label)+
-      '" aria-pressed="'+active+'">'+name+icon(active?'check':'funnel')+'</button>':name)+audio+
-    '</td><td>'+number(s.requests)+'</td><td class="wide">'+number(s.errors)+'</td><td class="wide">'+number(s.input)+'</td>'+
-    '<td class="wide">'+number(s.output)+'</td><td>'+pct(s.hit_rate)+'</td><td>'+esc(elapsed(s.p95_ms))+
-    '<small class="compactTime">ZATO · '+ms(s.gateway_p95_ms)+'</small></td><td class="wide">'+ms(s.gateway_p95_ms)+'</td></tr>';
+    const title=label?'<button type="button" class="drill" data-field="'+field+'" data-label="'+esc(label)+
+      '" aria-pressed="'+active+'">'+name+icon(active?'check':'funnel')+'</button>':name;
+    return row(title,stats,metrics);
   }).join('');
+  const total=data.groups_total||data.total;
+  const title=data.group_count>data.groups.length?msg("Итого по всем группам"):msg("Итого");
+  const footer=row(title,total,total.metrics||data.metrics,true);
   return (rows?'<table><thead><tr><th>'+dimensions[field]+"</th><th>"+msg("Вызовы")+"</th><th class=\"wide\">"+msg("Сбои")+"</th>"+
-    "<th class=\"wide\">"+msg("Вход")+"</th><th class=\"wide\">"+msg("Выход")+"</th><th>"+msg("Кеш")+"</th><th>"+msg("Ответ p95")+"</th><th class=\"wide\">ZATO p95</th></tr></thead><tbody>"+rows+'</tbody></table>':
+    "<th class=\"wide\">"+msg("Вход")+"</th><th class=\"wide\">"+msg("Выход")+"</th><th>"+msg("Кеш")+"</th><th>"+msg("Ответ p95")+"</th><th class=\"wide\">ZATO p95</th></tr></thead><tbody>"+rows+'</tbody><tfoot>'+footer+'</tfoot></table>':
     "<p>"+msg("По выбранным условиям запросов пока нет.")+"</p>")+
     (data.group_count>data.groups.length?"<p>"+msg("Первые 200 групп из")+" "+number(data.group_count)+" "+msg("по числу запросов.")+"</p>":'');
 }

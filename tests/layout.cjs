@@ -199,6 +199,8 @@ async function checkInspector(page,check){
       const stats={...data.total,requests:12345,errors:13,input:1234567,output:123456,
         p95_ms:12345,gateway_p95_ms:6.816,hit_rate:.8547};
       data.groups=ids.slice(1,3).map(label=>({label,stats}));
+      data.group_count=data.groups.length;
+      Object.assign(data.total,stats,{requests:24690,errors:26,input:2469134,output:246912});
       data.series[data.series.length-1]=stats;
       data.metrics={gateway_ms:[6816,1000],'service.diarization_ms':[123456789,12345]};
       await route.fulfill({json:data});
@@ -318,10 +320,10 @@ async function checkInspector(page,check){
           await page.click('#extra summary');
         }else await page.waitForSelector('tr[data-section='+(section==='overview'?'nodes':section)+']');
         if(section==='overview'){
-          assert.equal(await page.locator('.nodes tbody tr').count(),5);
-          assert.equal(await page.locator('.nodes button').count(),5);
+          assert.equal(await page.locator('.nodes tbody tr').count(),6);
+          assert.equal(await page.locator('.nodes button').count(),6);
           assert.equal(await page.locator('.nodes .scanNode,.nodes .editNode,.scanAll:visible').count(),0);
-          if(initial)assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),lang==='ru'?'Показать все 6':'View all 6');
+          if(initial)assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),lang==='ru'?'Управление узлами':'Manage nodes');
         }
         if(section==='nodes'){
           assert.equal(await page.locator('.nodes .scanNode.ghost').count(),6);

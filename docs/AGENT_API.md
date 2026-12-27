@@ -929,10 +929,12 @@ letter and use letters, digits and hyphens. Omit versions, personal data
 and secrets.
 
 Set `include_other_groups=true` to keep other apps in the comparison.
-Only `groups` and `group_count` ignore the filter on the grouping field.
-With `group=app`, all other filters, including the key, still apply.
-Totals and charts always honor every filter. By default the comparison
-table does too.
+When the grouping field has a filter, `groups`, `group_count` and
+`groups_total` ignore that one filter. All other filters still apply.
+Use `groups_total` for the table footer, falling back to `total` when it
+is absent. The footer includes groups beyond the first 200. Its cache
+rate uses measured tokens and its percentiles use combined histograms.
+`total` and charts always honor every filter.
 
 ZATO takes the first usable name from `X-Zato-App`, `X-Title` or a known
 client in `User-Agent`. Matching ignores case and converts spaces to

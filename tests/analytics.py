@@ -197,6 +197,12 @@ def reports(admin, op, ids, rows):
     compared = call(admin, REPORT, op, dict(hours=1, group="app", include_other_groups=True,
                                           filters=dict(key_id=ids[2], app="my-editor")))
     assert compared["groups"] == apps["groups"] and compared["group_count"] == 4
+    assert {k:v for k,v in compared["groups_total"].items() if k != "metrics"} == apps["total"]
+    assert compared["groups_total"]["metrics"] == {}
+    all_apps = call(admin, REPORT, op, dict(hours=1, group="app", include_other_groups=True,
+                                          filters=dict(app="my-editor")))
+    for name in ("requests", "errors", "input", "output", "hit_rate", "p95_ms", "gateway_p95_ms"):
+        assert all_apps["groups_total"][name] == total[name], name
     for field in ("total", "comparison", "metrics", "heatmap", "performance"):
         assert compared[field] == selected[field], field
     # The current bucket's missing_ms advances between the two requests.

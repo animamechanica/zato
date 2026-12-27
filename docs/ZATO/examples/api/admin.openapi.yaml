@@ -1267,9 +1267,10 @@ components:
           type: boolean
           default: false
           description: |
-            Ignore the filter on the grouping dimension for groups and
-            group_count only. Keep all other filters, including the time
-            window. Totals and charts still use the full filter set.
+            Ignore the filter on the grouping dimension for groups,
+            group_count and groups_total only. Keep all other filters,
+            including the time window. The report total and charts still
+            use the full filter set.
         filters:
           type: object
           default: {}
@@ -1529,6 +1530,13 @@ components:
                   items: {type: number}
               stats:
                 $ref: '#/components/schemas/AnalyticsTotals'
+        groups_total:
+          description: |
+            Table totals across all matching groups before the 200-row limit.
+            Present when include_other_groups bypasses a grouping filter.
+            Otherwise use total. Metrics contain audio service sums and counts.
+          allOf:
+            - $ref: '#/components/schemas/AnalyticsTotals'
         group_count:
           type: integer
           minimum: 0

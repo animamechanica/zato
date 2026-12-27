@@ -245,9 +245,8 @@ async function refresh(force=false) {
   }
 }
 
-function titleLink(section,limit) {
-  const count=snapshot[section].length;
-  const label=section==='requests'?msg("Показать все"):count>limit?msg("Показать все")+' '+count:msg("Все узлы");
+function titleLink(section) {
+  const label=section==='requests'?msg("Показать все"):msg("Управление узлами");
   return '<div class="sectionHead"><h2>'+(section==='requests'?msg("Последние запросы"):msg("Узлы"))+
     '</h2><a href="#'+section+'">'+label+icon('next')+'</a></div>';
 }
@@ -398,8 +397,8 @@ function render() {
   if(page==='analytics') return renderAnalytics();
   const focused=focusedRowAction();
   if(page==='overview') {
-    const registry=(section,n)=>'<section class="registry">'+titleLink(section,n)+table(section,n)+'</section>';
-    $('view').innerHTML=summary()+registry('nodes',5)+registry('requests',6);
+    const registry=(section,n)=>'<section class="registry">'+titleLink(section)+table(section,n)+'</section>';
+    $('view').innerHTML=summary()+registry('nodes')+registry('requests',6);
   } else if(page==='requests'){
     if(!$('search')){
       $('view').innerHTML='<section class="registry"><div class="filter"><label>'+icon('find')+
