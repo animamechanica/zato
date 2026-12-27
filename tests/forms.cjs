@@ -142,7 +142,7 @@ async function run(page) {
   await restore();
   assert.equal(await page.innerText('#environment'),'Admin API');
   await shot('home');
-  assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),'Все узлы');
+  assert.equal(await page.innerText('.sectionHead a[href="#nodes"]'),'Управление узлами');
   assert.equal(await page.locator('.nodes button:not(.more),.scanAll:visible').count(),0);
   await page.click('.nodes tbody td:first-child');
   await shown('#manage');
