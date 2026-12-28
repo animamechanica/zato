@@ -32,6 +32,43 @@ const {op,admin,browser:engine,digest:{model,public:outside}}=JSON.parse(require
     await page.click('#mapReset');
     assert.equal(await models.count(),3);
     await shot('map');
+    const infra='#mapMode [value=infrastructure]',access='#mapMode [value=access]';
+    const providers=page.locator('[data-kind=providers] .graphPick');
+    const pools=page.locator('[data-kind=groups] .graphPick');
+    await page.press(access,'ArrowRight');
+    assert.equal(await page.getAttribute(infra,'aria-pressed'),'true');
+    assert.equal(await providers.count(),2);
+    assert.equal(await pools.count(),1);
+    assert.equal(await keys.count(),0);
+    assert.equal(await page.locator('.graphHandle').count(),0);
+    const edges=await page.locator('#routes').evaluate(g=>g.edges.map(e=>e.a.kind+'/'+e.b.kind));
+    assert.deepEqual(edges.sort(),['groups/nodes','groups/nodes','nodes/models','nodes/models','nodes/models','providers/nodes','providers/nodes']);
+    await shot('infra');
+    await providers.first().click();
+    assert.equal(await nodes.count(),1);
+    assert.equal(await pools.count(),0);
+    await page.click('#mapDetails');
+    await page.waitForSelector('#detail');
+    await page.click('#dismiss');
+    await page.click('#mapReset');
+    await pools.first().click();
+    assert.equal(await providers.count(),0);
+    assert.equal(await nodes.count(),2);
+    await page.click('#mapReset');
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.locator('#routes .graphDest').first().isVisible());
+    await page.waitForFunction(()=>{
+      const nav=document.querySelector('nav');
+      const tab=nav.querySelector('[aria-current]').getBoundingClientRect();
+      const bounds=nav.getBoundingClientRect();
+      return bounds.left<=tab.left&&bounds.right>=tab.right;
+    });
+    await shot('infra-390');
+    await page.setViewportSize({width:1366,height:900});
+    await page.fill('#mapSearch','shared');
+    await page.click(access);
+    assert.equal(await page.inputValue('#mapSearch'),'');
+    assert.equal(writes.length,0);
     await page.click('#theme');
     await shot('map-dark');
     await page.click('#theme');
@@ -112,9 +149,12 @@ const {op,admin,browser:engine,digest:{model,public:outside}}=JSON.parse(require
       const names=['desktop','reader','notes','phone','tablet','desk','kitchen','speech','voice','studio','books','guest'];
       const routes=[0,1,1,1,1,1,2,3,3,4,4,4,5,5,6,6];
       data.nodes=['workstation','sound','embed','library','cloud','studio','lab'].map((id,i)=>
-        ({...data.nodes[0],id,name:id,provider:'p'+i,external:i===4,state:i===3?'unavailable':'ready'}));
+        ({...data.nodes[0],id,name:id,provider:i===1?'p0':'p'+i,capacity_group:i===1?'cpu':'shared',
+          external:i===4,state:i===3?'unavailable':'ready'}));
+      data.groups.push({id:'cpu',limit:3});
+      data.providers=[...new Set(data.nodes.map(n=>n.provider)),'unused'].map(id=>({id,external:id==='p4'}));
       data.models=routes.map((n,i)=>({...data.models[0],id:'example/model-'+i,aliases:i%2?[]:['demo/'+i],
-        offers:[{...data.models[0].offers[0],provider:'p'+n,node:data.nodes[n].id,external:n===4,processing_chain_private:n!==4}]}));
+        offers:[{...data.models[0].offers[0],provider:data.nodes[n].provider,node:data.nodes[n].id,external:n===4,processing_chain_private:n!==4}]}));
       // Private-only audio stays unavailable even if a key allows external use.
       data.models[11].offers[0].requires_private=true;
       data.models[0].offers.push({...data.models[9].offers[0]});
@@ -128,6 +168,23 @@ const {op,admin,browser:engine,digest:{model,public:outside}}=JSON.parse(require
     await page.click('#mapCompact');
     assert.equal(await page.getAttribute('#mapCompact','aria-pressed'),'true');
     await shot('map-network');
+    await page.click(infra);
+    await shot('infra-network');
+    await page.fill('#mapSearch','p0');
+    assert.equal(await providers.count(),1);
+    assert.equal(await nodes.count(),2);
+    assert.equal(await pools.count(),0);
+    await page.fill('#mapSearch','cpu');
+    assert.equal(await providers.count(),0);
+    assert.equal(await nodes.count(),1);
+    await page.fill('#mapSearch','unused');
+    await providers.first().click();
+    assert.equal(await nodes.count(),0);
+    assert.equal(await models.count(),0);
+    await page.click('#mapDetails');
+    await page.waitForSelector('#detail');
+    await page.click('#dismiss');
+    await page.click(access);
     await keys.filter({hasText:'desktop'}).click();
     assert.equal(await models.count(),2);
     assert.equal(await nodes.count(),2);
@@ -154,6 +211,9 @@ const {op,admin,browser:engine,digest:{model,public:outside}}=JSON.parse(require
     await page.click('#graphSample .graphHandle');
     await page.click('#graphSample [data-kind=models]:last-child button');
     assert((await page.innerText('#graphMessage')).includes('voice/local'));
+    await page.click(infra);
+    await page.waitForSelector('#graphSample [data-kind=groups]');
+    assert.equal(await page.locator('#graphSample .graphHandle').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS',engine,'route map, filters, pointer cancel, grant, external consent, removal, keyboard, touch and UI kit');
   }finally{await browser.close()}

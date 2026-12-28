@@ -131,6 +131,9 @@ paths:
               properties:
                 node: {type: string}
                 origin: {type: string, format: uri}
+                provider:
+                  type: string
+                  description: Optional for new nodes. Defaults to a new provider named after the node. To reuse an existing provider, match its processing policy and omit owner. Each node still gets its own resource pool and credentials.
                 owner: {type: string, maxLength: 128}
                 key: {type: string, writeOnly: true, maxLength: 4096}
                 external: {type: boolean, default: false}
@@ -928,6 +931,9 @@ paths:
     get:
       operationId: consoleSnapshot
       description: |
+        providers[] lists provider IDs, owners and external status, including
+        providers without nodes. Each node references a provider and a resource
+        pool (capacity_group) independently.
         models[].offers[].requires_private marks operations or profiles that
         require a private processing chain even for keys allowing external use.
         Offers describe published routes. See nodes[].state for current health.

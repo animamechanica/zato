@@ -153,7 +153,9 @@ tbody tr:focus-within {background:var(--surface-2)}
 .more {width:34px;height:34px;border-radius:var(--radius-sm)}
 .more svg {width:17px;height:17px}
 .nodes .more {color:var(--muted-foreground)}
-.nodes .externalNote,.registry .nodes :is(td,th):nth-child(4) {display:none}
+.registry .nodes :is(td,th):nth-child(4) {display:none}
+.poolHelp {color:var(--muted-foreground);margin-bottom:14px}
+#poolLink {text-decoration:none;font-size:14px}
 .nodes td:nth-child(5) {font:550 13px/1.5 var(--font-mono)}
 .registry .nodes td:first-child {width:33%}
 .registry .nodes td:nth-child(2) {width:25%}
@@ -185,7 +187,6 @@ td .row svg {width:18px}
 @container(max-width:680px){
   .wide {display:none}
   .groups td:first-child small {display:block}
-  .nodes .externalNote {display:block}
   .registry .nodes td:first-child,.registry .nodes td:nth-child(3) {width:auto}
   .modelCount {display:inline}
   .keys :is(td,th):nth-child(3) {width:1%;padding-right:16px}
@@ -847,6 +848,8 @@ tr:has(.more[aria-expanded=true]) {background:var(--accent-muted)}
 .cacheApp dd {text-align:left;margin:0;font-variant-numeric:tabular-nums}
 /* Route map */
 .mapBar {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#mapMode {flex-wrap:nowrap}
+#mapMode button {min-width:0;overflow-wrap:anywhere}
 .mapBar label {position:relative;flex:1 1 270px;min-width:0}
 .mapBar label svg {position:absolute;top:50%;left:13px;transform:translateY(-50%);color:var(--muted-foreground)}
 #mapSearch {padding-left:40px}
@@ -856,7 +859,13 @@ tr:has(.more[aria-expanded=true]) {background:var(--accent-muted)}
 #linkDiff li {border-bottom:1px solid var(--border-subtle);padding-block:8px}
 #linkDiff code {display:block}
 #linkDiff strong {font-size:13px;color:var(--warning)}
+@container(max-width:850px){
+  #mapMode {flex-basis:100%;display:grid;grid-template-columns:1fr 1fr;border-radius:20px}
+  #mapMode :is(button,.indicator) {border-radius:16px}
+  .mapBar label {flex-basis:180px}
+}
 @container(max-width:520px){
+  #mapMode {grid-template-columns:2fr 3fr}
   .mapBar label {flex-basis:100%}
   .mapBar button {font-size:14px;min-width:0;overflow-wrap:anywhere}
 }

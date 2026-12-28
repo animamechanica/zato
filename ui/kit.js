@@ -187,8 +187,15 @@ if(initialSection)document.fonts.ready.then(()=>{
   const chat={kind:'models',id:'chat',title:'chat/default',note:'Chat'};
   const speech={kind:'models',id:'speech',title:'voice/local',note:'audio.transcribe'};
   const node={kind:'nodes',title:'studio',note:'local',status:'ready',extra:msg("Готов")};
+  const provider={kind:'providers',title:'home',note:msg("Частный")};
+  const pool={kind:'groups',title:'gpu',note:msg("Общий лимит")+' · 4'};
   let linked=chat;
-  const paint=()=>graph.update([
+  const paint=()=>graph.classList.contains('infrastructure')?graph.update([
+    {title:msg("Провайдеры"),items:[provider]},
+    {title:msg("Пулы ресурсов"),items:[pool]},
+    {title:msg("Узлы"),items:[node]},
+    {title:msg("Модели"),items:[chat,speech]}
+  ],[provider,pool].flatMap(input=>[chat,speech].map(model=>[input,node,model]))):graph.update([
     {title:msg("Ключи"),items:[key]},
     {title:msg("Модели"),items:[chat,speech]},
     {title:msg("Узлы"),items:[node]}
@@ -200,8 +207,16 @@ if(initialSection)document.fonts.ready.then(()=>{
     paint();
   };
   graph.onpick=item=>{
+    if(graph.classList.contains('infrastructure'))return graph.highlight(item);
     if(item.kind==='models')graph.onconnect(key,item);
     else graph.onconnect(key);
   };
+  $('mapMode').addEventListener('select-option',e=>{
+    const infra=e.detail==='infrastructure';
+    graph.classList.toggle('infrastructure',infra);
+    $('graphMessage').textContent=infra?msg("Провайдер определяет доступ по ключу. Пул ограничивает нагрузку на общее оборудование."):
+      msg("Перетащите плюс от ключа к модели или нажмите его и выберите модель.");
+    paint();
+  });
   paint();
 }

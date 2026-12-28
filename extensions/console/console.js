@@ -7,9 +7,9 @@ const state = (text,tone='') => {
   return '<span class="state ui-badge badge-pill '+variant+' '+tone+'">'+(glyph?icon(glyph):'')+esc(text)+'</span>';
 };
 const admin = '/admin/v1/';
-const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),map:msg("Карта маршрутов"),nodes:msg("Узлы"),groups:msg("Группы"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
+const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),map:msg("Карта маршрутов"),nodes:msg("Узлы"),groups:msg("Пулы ресурсов"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
 const states = {closed:msg("Вне расписания"),ready:msg("Готов"),cold:msg("Холодный"),unavailable:msg("Недоступен"),unknown:msg("Неизвестно"),draining:msg("Выводится")};
-const rejectionLabels={outside_hours:msg("Вне расписания"),provider_pin:msg("Другой провайдер"),provider_policy:msg("Закрыт ключом"),not_ready:msg("Не готов"),group_capacity:msg("Группа занята"),node_capacity:msg("Узел занят"),
+const rejectionLabels={outside_hours:msg("Вне расписания"),provider_pin:msg("Другой провайдер"),provider_policy:msg("Закрыт ключом"),not_ready:msg("Не готов"),group_capacity:msg("Пул занят"),node_capacity:msg("Узел занят"),
         capacity:msg("Нет мест"),parameter_value:msg("Лимит вне диапазона"),parameters:msg("Параметр не поддержан"),
         privacy_chain:msg("Ограничение приватности"),input_size:msg("Слишком большой запрос"),
   cooldown:msg("Узел на паузе после ошибки"),contract_blocked:msg("Узел заблокирован после неверного ответа"),
@@ -116,7 +116,8 @@ function revealTab(tab){
   const nav=tab.closest('nav'), rect=tab.getBoundingClientRect();
   nav.scrollLeft+=rect.left-nav.getBoundingClientRect().left+(rect.width-nav.clientWidth)/2;
 }
-window.addEventListener('resize',()=>revealTab(document.querySelector('nav [aria-current]')));
+// WebKit can fire window.resize before the sidebar switches to a horizontal strip.
+new ResizeObserver(()=>revealTab(document.querySelector('nav [aria-current]'))).observe(document.querySelector('nav'));
 
 async function api(url, body, revision) {
   const sentToken=token;
@@ -187,6 +188,7 @@ function showLogin(message) {
   selectedKey=selectedModel=filter=query='';
   resetAnalytics();
   mapFocus=null;
+  mapMode='access';
   lastLimit=undefined;
   closePanel(false);
   $('view').replaceChildren(); $('detail').replaceChildren();
@@ -217,6 +219,7 @@ async function refresh(force=false) {
     }
     const changed=!snapshot||JSON.stringify(next)!==JSON.stringify(snapshot);
     snapshot=next;
+    if(changed)indexNodes(next);
     document.body.classList.remove('locked');
     placeTools();
     connection(msg("В сети"),'ok');
@@ -265,13 +268,27 @@ function summary() {
 }
 
 const columns={
-  nodes:[msg("Узел"),msg("Провайдер"),msg("Статус"),msg("Группа"),msg("В работе")],
-  groups:[msg("Группа"),msg("Узлы"),msg("В работе"),msg("Резерв")],
+  nodes:[msg("Узел"),msg("Модели"),msg("Статус"),msg("Пул"),msg("В работе")],
+  groups:[msg("Пул"),msg("Узлы"),msg("В работе"),msg("Резерв")],
   models:[msg("Модель"),msg("Псевдонимы"),msg("Ревизия"),msg("Узлы")],
   keys:[msg("Клиент и ключ"),msg("Провайдеры"),msg("Модели"),msg("Лимит"),msg("Истекает")],
   requests:[msg("Время"),msg("Модель"),msg("Узел"),msg("Задержка"),msg("Токены"),msg("Статус")]
 };
 const narrow={nodes:[0,2,4],groups:[0,2],models:[0,1,3],keys:[0,1,2,3,4],requests:[0,1,5]};
+const sharedPools=new Set(),modelCounts=new Map();
+function indexNodes({nodes,models}){
+  sharedPools.clear();
+  modelCounts.clear();
+  const seen=new Set();
+  for(const n of nodes){
+    if(n.reserve_for||n.fixed_reserve||seen.has(n.capacity_group))sharedPools.add(n.capacity_group);
+    seen.add(n.capacity_group);
+  }
+  for(const m of models){
+    for(const node of new Set(m.offers.map(o=>o.node)))modelCounts.set(node,(modelCounts.get(node)||0)+1);
+  }
+}
+const hasPool=n=>sharedPools.has(n.capacity_group);
 const appLabel=value=>!value||value==='unknown'?msg("Неизвестно"):value;
 const requestTenant=r=>r.tenant||(r.key_id&&snapshot.keys.find(k=>k.id===r.key_id)?.tenant);
 const requestIdentity=r=>[r.app,appLabel(r.app),requestTenant(r),r.key_id,r.key_id&&short(r.key_id)];
@@ -298,8 +315,10 @@ function cells(section,item) {
     }
     case 'nodes': return ['<span class="row">'+icon('server')+'<strong>'+esc(item.name||item.id)+'</strong></span>'+
       (item.name&&item.name!==item.id?'<small>'+esc(item.id)+'</small>':'')+
-      (item.external?'<small class="externalNote">'+msg("Внешний")+'</small>':''),
-      code(item.provider)+(item.external?"<small>"+msg("Внешний")+"</small>":''),nodeState(item)+(item.discovery?.error?"<small>"+msg("Ошибка сверки")+"</small>":item.discovery?.changes?"<small>"+msg("Изменений ·")+" "+item.discovery.changes+'</small>':item.discovery?.updated?"<small>"+msg("Модель обновлена")+"</small>":''),code(item.capacity_group),
+      (item.external?'<small>'+msg("Внешний")+'</small>':''),
+      modelCounts.get(item.id)||0,
+      nodeState(item)+(item.discovery?.error?"<small>"+msg("Ошибка сверки")+"</small>":item.discovery?.changes?"<small>"+msg("Изменений ·")+" "+item.discovery.changes+'</small>':item.discovery?.updated?"<small>"+msg("Модель обновлена")+"</small>":''),
+      hasPool(item)?code(item.capacity_group):'—',
       item.inflight+(item.max_inflight?' / '+item.max_inflight:'')];
     case 'models': return [code(item.id),item.aliases.map(code).join('<br>')||'—',
       '<code title="'+esc(item.revision)+'">'+esc(short(item.revision))+'</code>',new Set(item.offers.map(o=>o.node)).size];
@@ -361,7 +380,7 @@ function table(section,limit) {
       section==='keys'?msg("Действующих ключей пока нет."):msg("Нет опубликованных данных.");
     return '<div class="empty sheet">'+icon('list')+'<p>'+text+'</p></div>';
   }
-  const css=i=>narrow[section].includes(i)?'':' class="wide"';
+  const css=i=>section==='nodes'&&i===3&&!sharedPools.size?' hidden':narrow[section].includes(i)?'':' class="wide"';
   const header=columns[section].map((label,i)=>'<th'+css(i)+'>'+label+'</th>').join('');
   const body=records.slice(0,limit).map(({item,i})=>{
     const row=cells(section,item).map((cell,index)=>'<td'+css(index)+'>'+cell+'</td>').join('');
@@ -394,6 +413,8 @@ function render() {
   if(!snapshot)return;
   $('statsLink').hidden=!!snapshot.stand;
   if(snapshot.stand&&page==='analytics')page='overview';
+  $('poolNav').hidden=page!=='groups'&&!sharedPools.size;
+  $('poolLink').hidden=page!=='nodes'||!$('poolNav').hidden||!snapshot.nodes.length;
   configureActions();
   document.querySelectorAll('nav a').forEach(el=>{
     el.classList.toggle('nav-active',el.hash==='#'+page);
@@ -427,7 +448,8 @@ function render() {
     const live=$('activeRequests');
     if(live.calls)renderActive(live,live.calls,token);
     else refreshActive();
-  } else $('view').innerHTML=table(page);
+  } else $('view').innerHTML=(page==='groups'?'<p class="poolHelp">'+
+    msg("Объедините узлы на одном CPU или GPU, чтобы ограничить число одновременных запросов к ним.")+'</p>':'')+table(page);
   restoreRowAction(focused);
 }
 
@@ -499,7 +521,9 @@ function inspect(section,v) {
     const models=snapshot.models.filter(m=>m.offers.some(o=>o.node===v.id));
     const probe=c=>[({timeout:msg("Таймаут"),connect:msg("Нет соединения"),transport:msg("Ошибка сети")})[c.result]||c.result,
       ms(c.ms),msg("{n} с назад").replace('{n}',number(c.age))].join(' · ');
-    details(nodeLabel(v.id),[[msg("Тип узла"),v.kind==="zato"?"ZATO":"OpenAI Compatible"],[msg("Провайдер"),v.provider],[msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],
+    details(nodeLabel(v.id),[[msg("Тип узла"),v.kind==="zato"?"ZATO":"OpenAI Compatible"],
+      ...(v.provider!==v.id?[[msg("Провайдер"),v.provider]]:[]),
+      [msg("Обработка"),v.external?msg("Внешняя"):msg("Частная")],[msg("Статус"),states[v.state]],
       ...(v.state==='closed'?[[msg("Ближайшее открытие"),v.next_open?new Date(v.next_open*1000).toLocaleString(uiLocale,{timeZoneName:'short'}):msg("Срок истёк")]]:[]),
       ...(v.unavailable_reason?[[msg("Причина"),reasonText(v.unavailable_reason)+
         (v.cooldown_secs>0?' · '+number(v.cooldown_secs)+' '+msg('с'):'')]]:[]),
@@ -507,10 +531,11 @@ function inspect(section,v) {
       ...(v.last_error?[[msg("Последний сбой проверки"),probe(v.last_error)]]:[]),
       [msg("В работе"),v.inflight],...(v.max_inflight?[[msg("Лимит узла"),v.max_inflight]]:[])]);
     const list=$('detail').querySelector('dl');
-    list.insertAdjacentHTML('beforeend','<div><dt>'+msg("Группа")+'</dt><dd>'+
+    if(hasPool(v))list.insertAdjacentHTML('beforeend','<div><dt>'+msg("Пул ресурсов")+'</dt><dd>'+
       (snapshot.stand?code(v.capacity_group):'<button type="button" id="nodeGroup">'+code(v.capacity_group)+icon('next')+'</button>')+
-      '</dd></div><div class="detailList nodeModels"><dt>'+msg("Модели")+'</dt><dd></dd></div>');
-    if(!snapshot.stand)$('nodeGroup').onclick=()=>editGroup(snapshot.groups.find(g=>g.id===v.capacity_group));
+      '</dd></div>');
+    if($('nodeGroup'))$('nodeGroup').onclick=()=>editGroup(snapshot.groups.find(g=>g.id===v.capacity_group));
+    list.insertAdjacentHTML('beforeend','<div class="detailList nodeModels"><dt>'+msg("Модели")+'</dt><dd></dd></div>');
     nodeModels(v,models,list.querySelector('.nodeModels'));
   }else if(section==='models'){
     const pinned=Object.keys(v.pinned||{});
@@ -693,7 +718,7 @@ function testRoute() {
     '<p class="help tokenAdvice" id="previewHints"></p>'+
     (snapshot.stand?'':"<label>"+msg("Сценарий")+"<select id=\"simulation\">"+options([['',msg("Текущая нагрузка")],
       ...snapshot.nodes.map(n=>['node:'+n.id,msg("Отключить")+" "+n.id]),
-      ...[...new Set(snapshot.nodes.map(n=>n.capacity_group))].map(id=>['group:'+id,msg("Занять группу")+" "+id])],'')+'</select></label>')+
+      ...[...new Set(snapshot.nodes.map(n=>n.capacity_group))].map(id=>['group:'+id,msg("Занять пул")+" "+id])],'')+'</select></label>')+
     "<div role=\"status\" id=\"plan\"></div><div class=\"actions\"><p id=\"result\">"+msg("Предпросмотр не отправляет запрос модели.")+"</p>"+
     (snapshot.stand?"<button class=\"primary\" id=\"run\" disabled>"+msg("Отправить тест")+"</button>":
       '<button class="secondary" id="toChat" disabled>'+icon('chat')+msg("Открыть чат")+"</button>")+'</div>','route');

@@ -184,6 +184,13 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         node["check"] = json!(probe.check.map(|c| c.view()));
         node["last_error"] = json!(probe.last_error.map(|c| c.view()));
     }
+    // Include providers with no nodes so their IDs cannot look unclaimed.
+    let providers: Vec<_> = s.bundle.document["registry.yaml"]["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| json!({"id":p["id"],"owner":p["label"],"external":p["data_policy"]=="external"}))
+        .collect();
     let groups: Vec<_> = r
         .capacity_groups
         .iter()
@@ -193,7 +200,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         })
         .collect();
     Ok(Json(
-        json!({"config":revision(&s),"groups":groups,"nodes":nodes,"models":models,"data_port":s.data_port,"guest_origin":crate::forwarded::guest_origin(),
+        json!({"config":revision(&s),"providers":providers,"groups":groups,"nodes":nodes,"models":models,"data_port":s.data_port,"guest_origin":crate::forwarded::guest_origin(),
          "streams":s.streams(),"keys":keys,"more_keys":more,"requests":s.recent.snapshot(),
          "logging":s.recent.history.as_ref().map(|h|h.status())}),
     ))

@@ -63,11 +63,11 @@
     <div class="sidebar-group">
       <p class="sidebar-label">Управление</p>
       <a href="#overview"><svg><use href="#grid"/></svg>Обзор</a>
-      <a href="#map"><svg><use href="#route"/></svg>Карта маршрутов</a>
       <a href="#nodes"><svg><use href="#server"/></svg>Узлы</a>
-      <a href="#groups"><svg><use href="#nodeGroups"/></svg>Группы</a>
       <a href="#models"><svg><use href="#box"/></svg>Модели</a>
       <a href="#keys"><svg><use href="#key"/></svg>Ключи</a>
+      <a href="#map"><svg><use href="#route"/></svg>Карта маршрутов</a>
+      <a href="#groups" id="poolNav" hidden><svg><use href="#nodeGroups"/></svg>Пулы ресурсов</a>
     </div>
     <div class="sidebar-group">
       <p class="sidebar-label">Мониторинг</p>
@@ -151,6 +151,7 @@
       <div class="app-header">
         <h1 id="pageTitle"></h1>
         <div class="commands">
+          <a id="poolLink" class="ui-button ghost" href="#groups" hidden><svg><use href="#nodeGroups"/></svg>Пулы ресурсов</a>
           <button id="clients" class="ui-button secondary" hidden>Клиенты и ключи</button>
           <button id="logging" class="ui-button secondary" hidden><svg><use href="#settings"/></svg>Настроить журнал</button>
           <button id="test" class="ui-button primary"><svg><use href="#route"/></svg>Проверить маршрут</button>

@@ -38,9 +38,35 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
     await page.click('#action');
     await page.fill('#serverUrl',origin);
     await page.fill('#serverId','local');
+    assert(await page.isHidden('#serverProvider'));
+    assert.equal(await page.inputValue('#serverProvider'),'');
+    await shot('first-node');
     await page.click('#submit');
     await page.selectOption('#linkModel','tiny');
     await publish('first-chat','Chat','tiny');
+    await page.waitForSelector('#poolLink');
+    assert(await page.isHidden('#poolNav'));
+    await page.click('#action');
+    await page.fill('#serverUrl',origin);
+    await page.fill('#serverId','worker');
+    await page.click('#providerSettings summary');
+    await page.selectOption('#serverProvider','new');
+    await page.fill('#providerId','bad name');
+    await page.click('#submit');
+    await page.waitForSelector('#providerId[aria-invalid=true]');
+    await page.selectOption('#serverProvider','reuse:local');
+    assert(await page.isHidden('#serverOwner'));
+    const scan=page.waitForRequest(r=>r.url().endsWith('/connect'));
+    await page.click('#submit');
+    const body=(await scan).postDataJSON();
+    assert.equal(body.provider,'local');
+    assert.equal(body.owner,undefined);
+    await page.waitForSelector('#linkModel');
+    await page.click('#cancel');
+    assert.equal(await page.inputValue('#serverProvider'),'reuse:local');
+    await page.locator('#providerSettings').evaluate(el=>el.scrollIntoView({block:'center'}));
+    await shot('first-reuse');
+    await page.click('#cancel');
     for(const [name,operation,label] of [
       ['silero-vad','audio.vad','Найти участки речи'],
       ['nemotron-3-diarization','audio.diarize','Разделить по говорящим'],
@@ -62,6 +88,8 @@ const {op,admin,digest:{origin},browser:engine}=JSON.parse(require('node:fs').re
     await page.click('#action');
     await page.fill('#tenant','guest');
     await page.click('#selectAllModels');
+    assert(await page.isHidden('#edit [name=providers]'));
+    assert.equal(await page.locator('#edit [name=providers]:checked').count(),1);
     await page.click('#submit');
     await page.locator('#secret').waitFor();
     await page.getByText('Как подключиться',{exact:true}).click();

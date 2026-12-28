@@ -49,6 +49,7 @@ pub(super) fn profiles(row: &Value, external: bool) -> Vec<String> {
 #[serde(default, deny_unknown_fields)]
 struct RequestBody {
     node: String,
+    provider: Option<String>,
     kind: Option<credential::Kind>,
     gateway: Option<String>,
     remote_revision: Option<i64>,
@@ -67,6 +68,14 @@ struct RequestBody {
     stream: bool,
     public: Option<String>,
     owner: Option<String>,
+}
+
+fn valid_node_id(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
 }
 
 pub(super) fn name_ok(id: &str) -> bool {
@@ -195,11 +204,7 @@ pub async fn connect(
     let mut _permit = None;
     let mut _slot = None;
     let (up, app_id, provider, limit) = if let Some(origin) = q.origin {
-        if !node.starts_with(|c: char| c.is_ascii_lowercase())
-            || node.len() > 64
-            || !node
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        if !valid_node_id(node)
             || !(1..=64).contains(&slots)
             || q.window
                 .as_ref()
@@ -207,14 +212,34 @@ pub async fn connect(
             || s.sharing.windows.contains_key(node)
             || s.sharing.reserve_for.contains_key(node)
             || registry.deployments.iter().any(|d| d.id == *node)
-            || registry.provider(node).is_some()
+            || (q.provider.is_none() && registry.provider(node).is_some())
             || registry.capacity_groups.contains_key(node)
         {
             return Err(INVALID);
         }
-        let owner = q.owner.unwrap_or_else(|| node.clone());
-        if owner.trim().is_empty() || owner.len() > 128 || owner.chars().any(char::is_control) {
-            return Err(INVALID);
+        // A provider scopes access. Reusing one must not change its trust,
+        // owner, node credentials or capacity allocation.
+        let provider = q.provider.unwrap_or_else(|| node.clone());
+        let policy = if q.external { "external" } else { "private" };
+        if let Some(existing) = registry.provider(&provider) {
+            if existing.data_policy != policy
+                || existing.processing_chain_private == q.external
+                || q.owner.is_some()
+            {
+                return Err(Fault(400, "provider_conflict"));
+            }
+        } else {
+            let owner = q.owner.unwrap_or_else(|| provider.clone());
+            if !valid_node_id(&provider)
+                || owner.trim().is_empty()
+                || owner.len() > 128
+                || owner.chars().any(char::is_control)
+            {
+                return Err(INVALID);
+            }
+            doc["registry.yaml"]["providers"].as_array_mut().ok_or(INVALID)?.push(json!({
+                "id":provider,"label":owner,"data_policy":policy,"processing_chain_private":!q.external
+            }));
         }
         let origin = origin.trim_end_matches('/').trim_end_matches("/v1");
         let app_id = format!("linked-{}", uuid::Uuid::new_v4().simple());
@@ -223,7 +248,7 @@ pub async fn connect(
         } else {
             json!({"mode":"file","ref":"file:/run/secrets/key"})
         };
-        let deploy = json!({"id":node,"provider":node,"app":app_id,"base_url":origin,"auth":auth,"capacity_group":node,"enabled":true,"offerings":[]});
+        let deploy = json!({"id":node,"provider":provider,"app":app_id,"base_url":origin,"auth":auth,"capacity_group":node,"enabled":true,"offerings":[]});
         let d: Deployment = serde_json::from_value(deploy.clone()).map_err(|_| INVALID)?;
         let store = s.store.clone();
         let pending = tokio::task::spawn_blocking(move || {
@@ -233,7 +258,6 @@ pub async fn connect(
         .map_err(|_| UNAVAILABLE)?
         .map_err(|_| Fault(400, "invalid_connection"))?;
         let reg = &mut doc["registry.yaml"];
-        reg["providers"].as_array_mut().ok_or(INVALID)?.push(json!({"id":node,"label":owner,"data_policy":if q.external{"external"}else{"private"},"processing_chain_private":!q.external}));
         reg["capacity_groups"][node] = json!(slots);
         reg["deployments"]
             .as_array_mut()
@@ -242,7 +266,7 @@ pub async fn connect(
         doc[format!("apps/{app_id}.app.yaml")] = json!({"api_version":"zato.app/v1alpha1","kind":"AppManifest","id":app_id,"version":"1.0.0",
             "management":{"mode":"external","health_path":"/v1/models"},"operations":[]});
         let target = &draft.insert(pending).target;
-        (target, app_id, node.clone(), slots)
+        (target, app_id, provider, slots)
     } else {
         let d = registry
             .deployments
@@ -254,6 +278,7 @@ pub async fn connect(
             || q.slots.is_some()
             || q.window.is_some()
             || q.owner.is_some()
+            || q.provider.is_some()
         {
             return Err(INVALID);
         }

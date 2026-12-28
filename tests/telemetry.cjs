@@ -83,7 +83,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
       return link.matches(':focus-visible')&&ring>0&&Math.min(box.left-nav.left,nav.right-box.right,
         box.top-nav.top,nav.bottom-box.bottom)>=ring;
     });
-    await page.locator('nav a[href="#keys"]').focus();
+    await page.locator(await page.isVisible('#poolNav')?'#poolNav':'nav a[href="#map"]').focus();
     await page.keyboard.press('Tab');
     assert(await focusFits(page.locator('#statsLink')),'sidebar must leave space for the keyboard focus ring');
     await page.selectOption('#period','6');

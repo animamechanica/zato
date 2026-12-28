@@ -618,6 +618,9 @@ mod tests {
 #[derive(Deserialize, serde::Serialize)]
 struct Managed {
     pin: Pin,
+    // Older connections always used the deployment ID as their provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     window: Option<crate::sharing::Window>,
 }
 const BAD_CARD: &str = "invalid operator connection";
@@ -650,7 +653,7 @@ impl Origins {
             )?)
             .map_err(|_| BAD_CARD)?;
             if record.pin.deployment != d.id
-                || d.provider != d.id
+                || d.provider != record.provider.as_deref().unwrap_or(&d.id)
                 || self.0.iter().any(|p| p.deployment == d.id)
             {
                 return Err(BAD_CARD);
@@ -763,7 +766,11 @@ impl Draft {
             pin.bearer_file = Some("key".into());
         }
         Ok(Self {
-            record: Managed { pin, window },
+            record: Managed {
+                pin,
+                provider: (d.provider != d.id).then(|| d.provider.clone()),
+                window,
+            },
             target,
             temp,
             dest: root.join(&d.app),

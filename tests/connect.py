@@ -60,7 +60,10 @@ class Provider(Catalog):
 def test(root, app, peer):
     db = root / "control.db"
     env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
-    bundle(root, {"a":app})
+    def configure(registry):
+        registry["providers"].append(dict(id="unused",label="Studio",data_policy="private",
+                                          processing_chain_private=True))
+    bundle(root, {"a":app}, configure)
     op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
     for service in [app,peer]:
         service.scans = 0
@@ -92,8 +95,14 @@ def test(root, app, peer):
             wait_until(lambda:all(n["state"]=="ready" for n in call(admin,CONSOLE,op)["nodes"]))
 
         call(admin,CONNECT,op,card,428)
+        assert dict(id="unused",owner="Studio",external=False) in call(admin,CONSOLE,op)["providers"]
+        post(dict(card,node="unused"),400)
         post(dict(card,origin=card["origin"]+"/other"),400)
         post(dict(card,node="a-01"),400)
+        post(dict(card,provider="bad/name"),400)
+        post(dict(card,provider="a"),400)  # Cannot relabel an existing provider.
+        post(dict(card,provider="a",owner=None,external=True),400)
+        post(dict(node="a-01",provider="other"),400)
         post(dict(card,key="op_operator"),400)
         post(dict(card,key="zk_client"),400)
         post(dict(card,key="zs_session"),400)
@@ -191,9 +200,22 @@ def test(root, app, peer):
         assert {(e["kind"],e["model"],e["previous"]) for e in events[:3]}=={
             ("changed",NEW,OLD),("removed","vec",None),("added","another",None)}
         assert post(scan,path=DISC)["history"]==events
+        # A shared provider grants no additional models to a scoped key.
+        for node, provider in [("worker", "peer"), ("lab-node", "lab")]:
+            connection = dict(node=node, provider=provider, origin=card["origin"], key=secret)
+            assert post(connection)["models"]
+            publish(dict(connection, model="tiny", operation="llm.chat", public=node+"-chat"))
+            added = next(n for n in call(admin, CONSOLE, op)["nodes"] if n["id"] == node)
+            assert added["provider"] == provider and added["capacity_group"] == node
+            assert added["owner"] == ("Alex" if provider == "peer" else "lab")
+        assert {m["id"] for m in call(data,"/v1/models",key)["data"]} == {"tiny"}
     with serve(root,db,env) as (admin,data):
         wait_until(lambda:all(n["state"]=="ready" for n in call(admin,CONSOLE,op)["nodes"]))
-        assert call(admin,CONSOLE,op)["nodes"][1]["reserve_for"]=="owner"
+        nodes = {n["id"]:n for n in call(admin,CONSOLE,op)["nodes"]}
+        assert nodes["peer"]["reserve_for"]=="owner"
+        assert nodes["worker"]["provider"]=="peer" and nodes["lab-node"]["provider"]=="lab"
+        assert nodes["worker"]["capacity_group"]=="worker" and not nodes["worker"]["reserve_for"]
+        assert {m["id"] for m in call(data,"/v1/models",key)["data"]} == {"tiny"}
         assert post(dict(node="peer",action="view"),path=DISC)["history"]==events
         markers=call(admin,ADMIN+"/analytics",op,dict(hours=1,group="operation"))["events"]
         assert any(m["action"]=="config.activate" for m in markers)

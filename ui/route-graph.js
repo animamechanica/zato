@@ -43,8 +43,9 @@ class RouteGraph extends HTMLElement {
     this.current=null;
     this.cards=new Map();
     const destinations=new Map();
-    for(const [key,model,node] of paths){
-      for(const [from,to] of [[key,model],[model,node]]){
+    for(const path of paths){
+      for(let i=1;i<path.length;i++){
+        const from=path[i-1],to=path[i];
         if(!from||!to)continue;
         if(!destinations.has(from))destinations.set(from,new Set());
         destinations.get(from).add(to.title);
@@ -57,7 +58,7 @@ class RouteGraph extends HTMLElement {
       const downstream=destinations.get(item);
       return '<div class="graphCard">'+
         '<button type="button" class="graphPick" aria-pressed="'+!!item.selected+'" title="'+esc(item.tip||item.title)+'">'+
-        '<strong>'+esc(item.title)+'</strong><span>'+esc(item.note)+'</span>'+
+        '<strong>'+esc(item.title)+'</strong>'+(item.note?'<span>'+esc(item.note)+'</span>':'')+
         (item.compact?'<span class="graphShort">'+esc(item.compact)+'</span>':'')+
         (item.extra?'<small>'+esc(item.extra)+'</small>':'')+
         (downstream?'<small class="graphDest">→ '+esc([...downstream].join(', '))+'</small>':'')+

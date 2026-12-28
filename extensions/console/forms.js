@@ -98,7 +98,7 @@ function configureActions() {
   if(snapshot.stand)return;
   if(page==='groups'){
     $('test').hidden=true;
-    button.innerHTML=icon('plus')+msg("Новая группа");
+    button.innerHTML=icon('plus')+msg("Новый пул");
     button.onclick=()=>editGroup();
     return;
   }
@@ -524,8 +524,13 @@ function issueKey(existing='',keyToEdit=null) {
     if(event?.target.name!=='operations')
       filter('operations',groups.map(offers=>[...new Set(offers.map(o=>o.operation))]));
     const active=chooseOperations?new FormData(editor).getAll('operations'):operations;
-    filter('providers',groups.flatMap(offers=>active.map(op=>
-      [...new Set(offers.filter(o=>o.operation===op).map(o=>o.provider))])));
+    const candidates=groups.flatMap(offers=>active.map(op=>
+      [...new Set(offers.filter(o=>o.operation===op).map(o=>o.provider))]));
+    filter('providers',candidates);
+    // Keep every ambiguous or external choice explicit, including on edits.
+    const field=editor.querySelector('[name=providers]');
+    if(field&&!original&&!candidates.some(set=>set.length>1||set.some(p=>external.has(p))))
+      field.closest('fieldset').hidden=true;
     consent();
   }
   editor.querySelectorAll('[name=models],[name=operations]').forEach(field=>field.onchange=alignChoices);
@@ -620,12 +625,12 @@ function reservationField(item){
   return '<label id="reserveRow">'+msg("Последнее место для клиента")+
     '<input id="reserveFor" list="ownerNames" maxlength="128" placeholder="'+msg("Без резерва")+'" value="'+esc(item.reserve_for||'')+'"'+(item.fixed_reserve?' disabled':'')+'>'+
     '<datalist id="ownerNames">'+options([...new Set(snapshot.keys.map(k=>k.tenant))].map(k=>[k,k]))+'</datalist>'+
-    '<small>'+(item.fixed_reserve?msg("Резерв задан в конфигурации сервера."):msg("Резерв действует на всю группу. Очистите поле, чтобы снять его."))+'</small></label>';
+    '<small>'+(item.fixed_reserve?msg("Резерв задан в конфигурации сервера."):msg("Резерв действует на весь пул. Очистите поле, чтобы снять его."))+'</small></label>';
 }
 function setReservation(values,limit){
   if($('reserveFor').disabled)return true;
   const owner=$('reserveFor').value.trim();
-  const error=owner&&limit===1?msg("Для резерва нужно хотя бы два места в группе."):
+  const error=owner&&limit===1?msg("Для резерва нужно хотя бы два места в пуле."):
     !/^[a-zA-Z0-9._-]*$/.test(owner)?msg("Латинские буквы, цифры, дефис, точка и подчёркивание."):'';
   if(error){
     if($('capacity'))$('capacity').open=true;
@@ -641,23 +646,23 @@ function editGroup(group){
   const others=snapshot.nodes.filter(n=>n.capacity_group!==group?.id);
   const minimum=nodes=>Math.max(group?.fixed_reserve?2:1,...nodes.filter(n=>!n.inherits_limit).map(n=>n.max_inflight));
   const reason=reasonField(msg("Например, изменение лимита"));
-  const title=creating?msg("Новая группа"):msg("Группа")+' · '+group.id;
+  const title=creating?msg("Новый пул"):msg("Пул")+' · '+group.id;
   const moveList=others.length?'<details id="moveNodes" class="inset"'+(creating?' open':'')+'><summary>'+
     msg("Перенести узлы сюда")+'<span id="moveCount"></span></summary><div class="formGroup">'+
-    '<p class="help">'+msg("Выбранные узлы покинут свои группы при сохранении.")+'</p>'+
+    '<p class="help">'+msg("Выбранные узлы покинут свои пулы при сохранении.")+'</p>'+
     '<div class="pickList">'+others.map((n,i)=>'<label><input type="checkbox" value="'+i+'">'+
       code(nodeLabel(n.id))+'<small>'+esc(n.capacity_group)+'</small></label>').join('')+'</div></div></details>':'';
   form(title,'nodeGroups',
-    (creating?'<label>'+msg("Название группы")+'<input id="groupName" autofocus required maxlength="128" placeholder="gpu-1"></label>':'')+
+    (creating?'<label>'+msg("Название пула")+'<input id="groupName" autofocus required maxlength="128" placeholder="gpu-1"></label>':'')+
     '<div class="formGroup">'+stepper('groupLimit',msg("Общий лимит"),group?.limit??1,65535,minimum(members))+
-    '<p class="help">'+msg("Все узлы группы делят этот лимит одновременных запросов.")+'</p>'+
+    '<p class="help">'+msg("Все узлы пула делят этот лимит одновременных запросов.")+'</p>'+
     '<p class="help" id="groupMinimum" role="status" hidden></p></div>'+
     (members.length?'<div class="inset groupMembers"><div><h3>'+msg("Узлы")+' · '+members.length+'</h3><small>'+msg("В работе")+'</small></div>'+
       members.map(n=>'<div>'+code(nodeLabel(n.id))+'<span>'+(n.inherits_limit?'<small>'+msg("Авто")+'</small> ':'')+n.inflight+' / '+
         (n.inherits_limit?'<span data-inherit></span>':n.max_inflight)+'</span></div>').join('')+'</div>':'')+
     moveList+reservationField(group||{})+reason+
-    (!creating&&!members.length&&!group.fixed_reserve?'<button id="removeGroup" type="button" class="secondary bad">'+icon('stop')+msg("Удалить группу")+'</button>':''),
-    creating?msg("Создать группу"):msg("Сохранить"),async()=>{
+    (!creating&&!members.length&&!group.fixed_reserve?'<button id="removeGroup" type="button" class="secondary bad">'+icon('stop')+msg("Удалить пул")+'</button>':''),
+    creating?msg("Создать пул"):msg("Сохранить"),async()=>{
       const id=creating?$('groupName').value.trim():group.id;
       if(creating&&!/^[a-zA-Z0-9._-]+$/.test(id))
         return feedback(msg("Латинские буквы, цифры, дефис, точка и подчёркивание."),$('groupName'));
@@ -676,8 +681,8 @@ function editGroup(group){
     const floor=all.find(n=>!n.inherits_limit&&n.max_inflight===Number(limit.min));
     const hint=$('groupMinimum');
     hint.hidden=Number(limit.min)===1;
-    hint.textContent=floor?msg("Лимит группы не может быть ниже лимита узла {node} ({min}).").replace('{min}',limit.min).replace('{node}',()=>floor.id):
-      msg("Для резерва нужно хотя бы два места в группе.");
+    hint.textContent=floor?msg("Лимит пула не может быть ниже лимита узла {node} ({min}).").replace('{min}',limit.min).replace('{node}',()=>floor.id):
+      msg("Для резерва нужно хотя бы два места в пуле.");
     hint.classList.toggle('warn',limit.valueAsNumber<Number(limit.min));
     if(creating&&!limit.dataset.manual)limit.value=Math.max(Number(limit.min),...added.map(n=>n.max_inflight));
     if($('moveCount'))$('moveCount').textContent=added.length?' · '+added.length:'';
@@ -689,11 +694,11 @@ function editGroup(group){
   if($('moveNodes'))$('moveNodes').onchange=update;
   update();
   if($('removeGroup'))$('removeGroup').onclick=()=>{
-    form(msg("Удалить группу"),'stop',code(group.id)+reason,msg("Удалить"),async()=>{
+    form(msg("Удалить пул"),'stop',code(group.id)+reason,msg("Удалить"),async()=>{
       const reason=readReason();
       if(!reason)return;
       await api(admin+'groups',{action:'delete',id:group.id,reason},revision);
-      await complete(msg("Группа удалена"));
+      await complete(msg("Пул удалён"));
     },{danger:true});
     $('cancel').onclick=()=>editGroup(group);
   };
@@ -729,6 +734,7 @@ async function editNode(item) {
     .map(o=>({...o,label:m.id+' · '+o.operation})));
   const bindings=detailRows([
     [msg("Тип узла"),item.kind==='zato'?'ZATO':'OpenAI Compatible'],
+    [msg("Провайдер"),item.provider],
     [msg("Приложение"),info.app.startsWith('linked-')?'HTTP API':info.app],
     ...(item.owner?[[msg("Владелец"),item.owner]]:[]),
     ...(item.window?[[msg("Расписание"),scheduleLabel(item.window)]]:[]),[msg("Доступ"),info.auth_mode==='file'?msg("Ключ на шлюзе"):msg("Без ключа")],
@@ -748,10 +754,10 @@ async function editNode(item) {
     (chat?stepper('nodeTimeout',msg("Таймаут, с"),item.timeout_secs,30):'')+'</div>'+
     (chat?'<p class="help">'+msg("Таймаут до заголовков Chat и Responses — от 1 до 30 с.")+'</p>':'')+'</div>'+
     '<details id="capacity" class="inset"'+(peers.length?' open':'')+'><summary>'+
-    msg("Лимит группы —")+' <span id="groupValue"></span> · '+msg("Лимиты маршрутов")+'</summary>'+
-    '<div class="formGroup">'+stepper('groupLimit',msg("Группа")+' '+esc(item.capacity_group),item.max_allowed,65535,groupMin)+
+    '<span'+(hasPool(item)?'':' hidden')+'>'+msg("Лимит пула —")+' <span id="groupValue"></span> · </span>'+msg("Лимиты маршрутов")+'</summary>'+
+    '<div class="formGroup">'+stepper('groupLimit',msg("Пул")+' '+esc(item.capacity_group),item.max_allowed,65535,groupMin)+
     '<p class="help">'+(peers.length?msg("Общий лимит одновременных запросов для узлов")+' '+esc([item,...peers].map(n=>n.id).join(', ')):
-      msg("В группе один узел. При необходимости лимит вырастет вместе с ним."))+'</p>'+
+      msg("В пуле один узел. При необходимости лимит вырастет вместе с ним."))+'</p>'+
     reservationField(item)+
     routes.map((o,i)=>stepper('routeLimit'+i,esc(o.label),o.limit,65535)).join('')+
     '</div></details><p id="capacityHint" class="help" role="status" hidden></p>'+
@@ -770,7 +776,7 @@ async function editNode(item) {
       const group=$('groupLimit').valueAsNumber;
       if(values.max_inflight>group){
         $('capacity').open=true;
-        return feedback(msg("Увеличьте лимит группы или уменьшите параллельность узла."),$('groupLimit'));
+        return feedback(msg("Увеличьте лимит пула или уменьшите параллельность узла."),$('groupLimit'));
       }
       if(group!==item.max_allowed)values.group_limit=group;
       const changed=routes.flatMap((o,i)=>{
@@ -810,7 +816,7 @@ async function editNode(item) {
     const lower=routes.filter((o,i)=>$('routeLimit'+i).valueAsNumber<n);
     const hint=$('capacityHint');
     hint.textContent=[
-      n>g?msg("Увеличьте лимит группы или уменьшите параллельность узла."):'',
+      n>g?msg("Увеличьте лимит пула или уменьшите параллельность узла."):'',
       changed.length?msg("Изменятся лимиты маршрутов")+' · '+changed.length:'',
       lower.length?msg("Лимит ниже, чем у узла")+' · '+[...new Set(lower.map(o=>o.operation))].join(', '):''
     ].filter(Boolean).join(' — ');
@@ -926,10 +932,12 @@ function packageChanges(next,probe,focus) {
 }
 // Derive the tests from currently authorized offers. An alias can move while
 // the canonical route remains untouched, so both names are selectable.
-function trialRoutes(focus){
+function trialRoutes(focus,probe){
+  const checked=probe&&new Set((probe.offers||[probe.offer]).map(o=>o.model));
   const routes=[];
   for(const key of snapshot.keys){
     for(const model of snapshot.models){
+      if(checked&&!checked.has(model.id))continue;
       const profiles=new Map();
       for(const o of model.offers){
         if(!allowedBy(key.policy,model,o))continue;
@@ -996,7 +1004,7 @@ function trialCases({key,name,offers}){
 }
 
 function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node) {
-  const eligible=trialRoutes(focus);
+  const eligible=trialRoutes(focus,probe);
   const prev=snapshot.nodes;
   const impact=next.impact;
   const right=r=>esc([r.model,...r.aliases,r.operation,r.provider,
@@ -1664,6 +1672,8 @@ function addServer(values={}){
   const offer=values.offer;
   const revision=snapshot.config.revision;
   let kind=values.kind||'openai';
+  const providers=new Map(snapshot.providers.map(p=>[p.id,p]));
+  const selected=values.provider?(providers.has(values.provider)?'reuse:'+values.provider:'new'):'';
   const w=values.window;
   const hours=Array.from({length:25},(_,i)=>[i,String(i).padStart(2,'0')+':00']);
   form(msg('Подключить узел'),'server',
@@ -1680,9 +1690,15 @@ function addServer(values={}){
       '<label class="switchRow"><input type="checkbox" id="trustOffer" required><span>'+
       msg("Я проверил адрес и разрешаю отправить ключ этому ZATO.")+'</span></label>':'')+
     '<label><span id="serverKeyLabel"></span><input id="serverKey" type="password" maxlength="4096" autocomplete="new-password" placeholder="'+msg('Необязательно')+'"><small id="serverKeyHelp" hidden></small></label>'+
-    '<div class="fields"><label>'+msg("Имя узла")+'<input id="serverId" required maxlength="64" placeholder="office" value="'+esc(values.node||'')+'"></label>'+
-    '<label>'+msg("Владелец")+'<input id="serverOwner" maxlength="128" value="'+esc(values.owner||'')+'" placeholder="'+msg('Необязательно')+'"></label></div>'+
+    '<label>'+msg("Имя узла")+'<input id="serverId" required maxlength="64" placeholder="office" value="'+esc(values.node||'')+'"></label>'+
     '<label>'+msg("Где обрабатываются данные")+'<select id="serverPolicy">'+options([['private',msg('Частная сеть')],['external',msg("Внешний провайдер · HTTPS")]],values.external?'external':'private')+'</select></label>'+
+    '<details class="inset" id="providerSettings"'+(selected||values.owner?' open':'')+'><summary>'+msg("Дополнительно")+'</summary>'+
+    '<div class="formGroup"><label>'+msg("Провайдер")+'<select id="serverProvider">'+options([
+      ['',msg("Автоматически по имени узла")],['new',msg("Новый провайдер")],
+      ...Array.from(providers,([id,n])=>['reuse:'+id,id+' · '+(n.external?msg("Внешний"):msg("Частный"))])
+    ],selected)+'</select><small>'+msg("Провайдер задаёт границы доступа ключей. Выберите существующего, если узлы принадлежат одному владельцу.")+'</small></label>'+
+    '<label hidden>'+msg("ID провайдера")+'<input id="providerId" maxlength="64" placeholder="home" value="'+esc(selected==='new'?values.provider:'')+'"></label>'+
+    '<label>'+msg("Владелец")+'<input id="serverOwner" maxlength="128" value="'+esc(values.owner||'')+'" placeholder="'+msg('Необязательно')+'"></label></div></details>'+
     '<details class="inset" id="limits"'+(w||values.slots>1?' open':'')+'><summary>'+msg("Лимит и расписание")+'</summary>'+
     stepper('slots',msg('Параллельность'),values.slots||1,64)+
     '<label class="switchRow"><input type="checkbox" role="switch" id="scheduled"'+(w?' checked':'')+'><span>'+msg("Ограничить время доступа")+'</span></label>'+
@@ -1695,12 +1711,22 @@ function addServer(values={}){
     msg("Получить модели"),async()=>{
       const node=$('serverId').value.trim(),origin=$('serverUrl').value.trim(),key=$('serverKey').value.trim();
       if(!/^[a-z][a-z0-9._-]{0,63}$/.test(node))return feedback(msg("Начните со строчной латинской буквы. Допустимы a–z, цифры, точка, дефис и подчёркивание."),$('serverId'));
-      if(snapshot.nodes.some(n=>[n.id,n.provider].includes(node))||snapshot.groups.some(g=>g.id===node))return feedback(msg("Имя уже занято. Выберите другое."),$('serverId'));
+      const choice=$('serverProvider').value;
+      if(snapshot.nodes.some(n=>n.id===node)||(!choice&&providers.has(node))||snapshot.groups.some(g=>g.id===node))return feedback(msg("Имя уже занято. Выберите другое."),$('serverId'));
       if(!/^https?:\/\/[^/?#@\s]+(?:\/v1)?\/?$/.test(origin))return feedback(msg("Укажите адрес без пароля и параметров, с /v1 или без него."),$('serverUrl'));
       const external=$('serverPolicy').value==='external';
       if(external&&kind!=='zato'&&!origin.startsWith('https://'))return feedback(msg("Для внешнего сервера нужен HTTPS."),$('serverUrl'));
       if(!validNodeKey(kind,key,external))return feedback(keyHint(kind),$('serverKey'));
-      const card={kind,node,origin,key,external,slots:$('slots').valueAsNumber,owner:$('serverOwner').value.trim()||node};
+      const card={kind,node,origin,key,external,slots:$('slots').valueAsNumber};
+      if(choice==='new'){
+        card.provider=$('providerId').value.trim();
+        if(!/^[a-z][a-z0-9._-]{0,63}$/.test(card.provider))return providerError(msg("Начните со строчной латинской буквы. Допустимы a–z, цифры, точка, дефис и подчёркивание."),$('providerId'));
+        if(providers.has(card.provider))return providerError(msg("Имя уже занято. Выберите другое."),$('providerId'));
+      }else if(choice){
+        card.provider=choice.slice(6);
+        if(providers.get(card.provider).external!==external)return providerError();
+      }
+      if(!choice.startsWith('reuse:')&&$('serverOwner').value.trim())card.owner=$('serverOwner').value.trim();
       if($('scheduled').checked){
         const days=[...document.querySelectorAll('.days input:checked')].map(el=>Number(el.value));
         const start=Number($('startHour').value),end=Number($('endHour').value);
@@ -1723,12 +1749,23 @@ function addServer(values={}){
         chooseModel(card,models,revision,()=>addServer(card));
       }catch(e){
         if(e.message==='412')throw e;
+        if(e.code==='provider_conflict')return providerError();
         if(nodeError(e))return feedback(nodeError(e),$('serverKey'));
         if(kind==='zato'&&e.message==='502')return feedback(msg("Не удалось получить каталог ZATO."));
         feedback(e.message==='400'?msg("Проверьте адрес, тип сети и ключ. Для HTTP доступны loopback и Tailscale."):
           msg("Не удалось прочитать /v1/models. Проверьте доступ с узла ZATO и права ключа."));
       }
     });
+  function providerError(message=msg("Выберите провайдера с тем же режимом обработки данных."),field=$('serverProvider')){
+    $('providerSettings').open=true;
+    feedback(message,field);
+  }
+  $('serverProvider').onchange=()=>{
+    const choice=$('serverProvider').value;
+    $('providerId').closest('label').hidden=choice!=='new';
+    $('serverOwner').closest('label').hidden=choice.startsWith('reuse:');
+  };
+  $('serverProvider').onchange();
   function updateKind(){
     const peer=kind==='zato';
     $('serverPolicy').options[1].textContent=peer?msg('Разрешить внешнюю обработку'):msg("Внешний провайдер · HTTPS");
@@ -1932,7 +1969,7 @@ function probeSummary({offer,offers,elapsed_ms,card}){
     (offer.limits?.max_input_chars?'<small>'+charsHint(offer.limits.max_input_chars)+'</small>':'')+
     (offer.domains?.voice?'<small>'+msg('Голос')+' · '+esc(offer.domains.voice.join(', '))+'</small>':'')+
     (offer.domains?.dimensions?'<small>'+msg('Размерность')+' · '+offer.domains.dimensions.min+'</small>':'')+'</details>'+
-    (card.origin?code(card.origin)+'<small>'+esc(card.owner)+' · '+msg('Параллельность')+' '+card.slots+'</small>':'')+
+    (card.origin?code(card.origin)+'<small>'+esc(card.provider||card.owner||card.node)+' · '+msg('Параллельность')+' '+card.slots+'</small>':'')+
     (card.window?'<small>'+esc(scheduleLabel(card.window))+'</small>':'')+'</div>';
 }
 

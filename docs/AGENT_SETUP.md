@@ -105,9 +105,19 @@ print([(n["id"], n["state"], n["inflight"]) for n in nodes])
 ```
 
 Record the initial `revision` and `digest`. A node is one inference endpoint.
-A provider defines the scope of client permissions. The example uses
-`local` for both IDs. They may differ in an existing deployment. The
+A key grants access to specific models, operations and providers. The
 upstream model is `tiny`. Applications see it as `home/chat` in ZATO.
+
+By default, connecting a node creates a provider and a resource pool named
+after it. To choose another provider, set `provider` on both calls to
+`connect` for a new node. A new ID follows the node naming rules. To
+reuse a provider, match its private or external processing policy and omit
+`owner`. Each node keeps its own upstream credential.
+
+Providers and resource pools are independent. If two nodes share hardware,
+use **Nodes → Resource pools** to share a concurrency limit. On the route
+map, **Access** shows key permissions and **Infrastructure** shows how
+providers and pools connect to nodes and the models they serve.
 
 ## 3. Check the catalog and stage a bundle
 

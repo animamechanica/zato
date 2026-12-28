@@ -74,7 +74,9 @@ async function checkGroups(browser){
   await page.waitForSelector('#feedback:not([hidden])');
   await page.fill('#reserveFor','');
   await save();
-  await page.click('nav a[href="#groups"]');
+  await page.waitForSelector('#poolLink');
+  assert(await page.isHidden('#poolNav'));
+  await page.click('#poolLink');
   await group('shared').click();
   await page.click('#moveNodes summary');
   await page.check('#moveNodes input');
@@ -94,7 +96,8 @@ function fixture(data){
     {tenant:'local-analyst',id:'zk_'+'c'.repeat(32),
       policy:{...policy,models:ids.slice(2),providers:['home','studio','scoring']}}];
   data.nodes=nodeNames.map((id,i)=>({...data.nodes[0],id,provider:['studio','home','scoring','studio','sample-cloud','mini-pc'][i],
-    capacity_group:id,state:i===1?'closed':'ready',external:i===4,discovery:{changes:i===2?10:0}}));
+    capacity_group:i===2?nodeNames[0]:id,state:i===1?'closed':'ready',external:i===4,discovery:{changes:i===2?10:0}}));
+  data.providers=[...new Set(data.nodes.map(n=>n.provider))].map(id=>({id,external:id==='sample-cloud'}));
   data.groups=nodeNames.map((id,i)=>({id,limit:10,reserve_for:i?'studio-client':null}));
   data.models=ids.map((id,i)=>({...data.models[0],id,aliases:aliases[i],revision:'r'.repeat(64),
     offers:data.models[0].offers.map(offer=>({...offer,node:'speech'}))}));
@@ -357,6 +360,11 @@ async function checkInspector(page,check){
           }
           if(section==='analytics')await page.locator('.split').evaluate(e=>e.scrollIntoView({block:'center'}));
           await check(lang+'-'+width+'-'+section);
+          if(section==='map'&&[1440,390,320].includes(width)){
+            await page.click('#mapMode [value=infrastructure]');
+            await check(lang+'-'+width+'-infra');
+            await page.click('#mapMode [value=access]');
+          }
           if(section==='groups'&&width===390){
             await page.locator('.groups .more').first().click();
             await page.click('#moveNodes summary');

@@ -106,6 +106,10 @@
   </div>
   <h2 id="graph">Карта маршрутов</h2>
   <section class="sheet">
+    <vetka-segments id="mapMode" aria-label="Карта маршрутов">
+      <button value="access" aria-pressed="true">Доступ</button>
+      <button value="infrastructure" aria-pressed="false">Инфраструктура</button>
+    </vetka-segments>
     <route-graph id="graphSample"></route-graph>
     <p id="graphMessage" role="status">Перетащите плюс от ключа к модели или нажмите его и выберите модель.</p>
   </section>
