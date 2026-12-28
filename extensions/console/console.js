@@ -273,6 +273,16 @@ const columns={
 };
 const narrow={nodes:[0,2,4],groups:[0,2],models:[0,1,3],keys:[0,1,2,3,4],requests:[0,1,5]};
 const appLabel=value=>!value||value==='unknown'?msg("Неизвестно"):value;
+const requestTenant=r=>r.tenant||(r.key_id&&snapshot.keys.find(k=>k.id===r.key_id)?.tenant);
+const requestIdentity=r=>[r.app,appLabel(r.app),requestTenant(r),r.key_id,r.key_id&&short(r.key_id)];
+function requestMeta(r){
+  const tenant=requestTenant(r),id=short(r.key_id||'');
+  const label=tenant?esc(id).replace(/^(.+)…/,'<span class="keyPrefix">$1</span>…'):esc(id);
+  const key=[tenant&&esc(tenant),label&&'<span class="requestKeyId">'+label+'</span>'].filter(Boolean).join(' · ');
+  return '<small class="requestMeta"><span>'+esc(appLabel(r.app))+'</span>'+
+    (key?'<span class="requestKey" title="'+esc(msg("Ключ")+' · '+(r.key_id||tenant))+'">'+
+      icon('key')+'<span>'+key+'</span></span>':'')+'</small>';
+}
 function keyExpiry(expires){
   if(!expires)return msg("Бессрочно");
   const date=new Date(expires*1000);
@@ -297,7 +307,7 @@ function cells(section,item) {
       item.policy.providers.length>2?listPreview(item.policy.providers):item.policy.providers.map(code).join(', '),
       '<span class="wide">'+listPreview(item.policy.models)+'</span><span class="modelCount">'+item.policy.models.length+'</span>',
       item.policy.max_inflight,keyExpiry(item.expires)];
-    case 'requests': return [code(time(item.at)),code(item.model)+'<small>'+esc(appLabel(item.app))+'</small>',code(item.node),
+    case 'requests': return [code(time(item.at)),code(item.model)+requestMeta(item),code(item.node),
       code(elapsed(item.ms))+(Number.isFinite(item.gateway_ms)?'<small>ZATO · '+ms(item.gateway_ms)+'</small>':''),
       code(total(item.usage)),outcome(item)];
   }
@@ -343,7 +353,7 @@ function table(section,limit) {
   let records=snapshot[section].map((item,i)=>({item,i}));
   if(section==='requests' && page==='requests'){
     records=records.filter(({item:r})=>(!filter||r.node===filter||r.rejected?.some(([,id])=>id===filter)) &&
-      [r.id,r.trace_id,r.model,r.resolved,r.node,r.code,r.outcome,r.failure,reasonText(r.failure),...(r.rejected||[]).flatMap(([reason,node])=>[node,reason,reasonText(reason)]),r.key_id,r.tenant,appLabel(r.app)].join(' ').toLowerCase().includes(query.toLowerCase()));
+      [r.id,r.trace_id,r.model,r.resolved,r.node,r.code,r.outcome,r.failure,reasonText(r.failure),...(r.rejected||[]).flatMap(([reason,node])=>[node,reason,reasonText(reason)]),...requestIdentity(r)].join(' ').toLowerCase().includes(query.toLowerCase()));
   }
   if(!records.length) {
     const text=section==='requests' ? (snapshot.requests.length?msg("Совпадений нет"):
@@ -773,7 +783,7 @@ async function refreshActive(){
   }finally{root.busy=false}
 }
 function renderActive(root,requests,session){
-  const matches=requests.filter(r=>(!filter||r.node===filter)&&[r.id,r.trace_id,r.tenant,r.app,r.model,r.node,r.key_id,r.operation,r.stage]
+  const matches=requests.filter(r=>(!filter||r.node===filter)&&[r.id,r.trace_id,r.model,r.node,r.operation,r.stage,...requestIdentity(r)]
     .join(' ').toLowerCase().includes(query.toLowerCase()));
   root.hidden=!matches.length;
   if(!matches.some(r=>r.id===root.confirming))root.confirming=null;
@@ -782,15 +792,13 @@ function renderActive(root,requests,session){
   const action=active.hasAttribute('data-stop')?'[data-stop]':'button';
   const focus=root.contains(active)?active.closest('[data-call]')?.dataset.call:null;
   const html='<h2>'+msg("В работе")+' · '+matches.length+'</h2>'+matches.map(r=>{
-    const who=r.tenant||snapshot.keys.find(k=>k.id===r.key_id)?.tenant||(r.key_id?short(r.key_id):'');
     const stopping=r.stopping||root.pending===r.id;
     const warn=root.confirming===r.id&&!stopping;
     const actions=warn?'<button class="ui-button secondary" data-back>'+msg("Назад")+'</button>'+
       '<button class="ui-button secondary bad" data-stop>'+msg("Подтвердить отмену")+'</button>':
       '<button class="ui-button secondary" data-ask'+(stopping?' disabled':'')+'>'+(stopping?msg("Остановка…"):msg("Остановить"))+'</button>';
     return '<div class="liveRow" data-call="'+esc(r.id)+'"><div><strong>'+esc(r.model||r.operation||short(r.id))+'</strong>'+
-      '<small>'+esc([who,r.app&&appLabel(r.app),r.node].filter(Boolean).join(' · '))+'</small>'+
-      '<small title="'+esc(r.id)+'">'+esc([r.operation,short(r.id)].filter(Boolean).join(' · '))+'</small></div>'+
+      requestMeta(r)+'<small title="'+esc(r.id)+'">'+esc([r.node,r.operation,short(r.id)].filter(Boolean).join(' · '))+'</small></div>'+
       '<div>'+esc(stages[r.stage]||r.stage)+' <b class="liveTime"></b></div><div class="actions">'+actions+'</div>'+
       (warn?'<small>'+msg("ZATO закроет соединение. Вычисление на узле может продолжиться.")+'</small>':'')+'</div>';
   }).join('');

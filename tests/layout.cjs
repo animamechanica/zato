@@ -99,6 +99,7 @@ function fixture(data){
   data.models=ids.map((id,i)=>({...data.models[0],id,aliases:aliases[i],revision:'r'.repeat(64),
     offers:data.models[0].offers.map(offer=>({...offer,node:'speech'}))}));
   data.requests=ids.map((model,i)=>({model,id:'request-'+i,at:1750000000000,node:nodeNames[i%nodeNames.length],
+    app:'notes-desktop',tenant:i<2?'local-private':null,key_id:i===0?data.keys[0].id:i===1?'zk_'+'d'.repeat(32):null,
     code:i?200:502,ms:12345,gateway_ms:6.816,outcome:i?'ok':'upstream',usage:{complete:true,prompt_tokens:12345}}));
   return data;
 }
@@ -320,6 +321,12 @@ async function checkInspector(page,check){
           await page.click('#extra summary');
         }else if(section==='map')await page.waitForSelector('#routes .graphPick');
         else await page.waitForSelector('tr[data-section='+(section==='overview'?'nodes':section)+']');
+        if(section==='overview'||section==='requests'){
+          const meta=page.locator('.requests .requestMeta');
+          assert.match(await meta.nth(0).textContent(),/notes-desktop\s*local-private\s*·\s*zk_aaaaa…aaaaaa/);
+          assert.match(await meta.nth(1).textContent(),/local-private\s*·\s*zk_ddddd…dddddd/);
+          assert.equal(await meta.nth(2).innerText(),'notes-desktop');
+        }
         if(section==='overview'){
           assert.equal(await page.locator('.nodes tbody tr').count(),6);
           assert.equal(await page.locator('.nodes button').count(),6);
@@ -335,6 +342,9 @@ async function checkInspector(page,check){
         }
         if(section==='requests'){
           assert.equal(await page.locator('#filter').count(),1);
+          await page.fill('#search','zk_ddddd…dddddd');
+          assert.equal(await page.locator('#results tbody tr').count(),1);
+          await page.fill('#search','');
           await page.selectOption('#filter','speech');
           assert.equal(await page.locator('#results tbody tr').count(),1);
           await page.selectOption('#filter','');
@@ -342,6 +352,9 @@ async function checkInspector(page,check){
         }
         for(const width of initial?[1440,1234,1024,937,887,768,757,717,712,600,559,480,450,390,370,320]:[1440,1234,1024,768,600,390,320]){
           await page.setViewportSize({width,height:840});
+          if(section==='requests'&&width===390){
+            assert.match(await page.locator('#results .requestKey').first().innerText(),/local-private · …aaaaaa/);
+          }
           if(section==='analytics')await page.locator('.split').evaluate(e=>e.scrollIntoView({block:'center'}));
           await check(lang+'-'+width+'-'+section);
           if(section==='groups'&&width===390){

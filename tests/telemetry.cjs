@@ -238,6 +238,18 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
         };
         await page.click('#chartView [value=heat]');
         await capture('heat');
+        const extra=page.locator('#extra');
+        await extra.evaluate(el=>el.scrollIntoView({block:'center'}));
+        await shot(lang+'-metrics-'+size);
+        for(const open of [false,true]){
+          assert(await extra.evaluate((el,open)=>{
+            const report=el.closest('#report'),gap=parseFloat(getComputedStyle(report).rowGap);
+            const boxes=[report.querySelector('.analysis'),el.previousElementSibling,el,report.querySelector('.telemetry')]
+              .map(section=>section.getBoundingClientRect());
+            return el.open===open&&gap>0&&boxes.slice(1).every((box,i)=>Math.abs(box.top-boxes[i].bottom-gap)<1);
+          },open),'Audio, detailed metrics and node cards should use the report gap');
+          await extra.locator('summary').click();
+        }
         await page.click('#chartView [value=models]');
         await page.selectOption('#compareOp','llm.chat');
         await page.selectOption('#compareMetric','generation');
@@ -380,7 +392,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     const ids=['5f29a88b-f281-43bd-895c-c494511d4801','5f29a88b-f281-43bd-895c-c494511d4802'];
     let stopped='';
     await page.route(admin+'/admin/v1/requests/active',route=>route.fulfill({json:{requests:ids.filter(id=>id!==stopped)
-      .map(id=>({id,model:'demo/chat',operation:'llm.chat',app:'sample',tenant:'demo',node:'a-01',ms:4520,stage:'sse'}))}}));
+      .map(id=>({id,model:'demo/chat',operation:'llm.chat',app:'sample',tenant:'demo',key_id:'zk_'+id.slice(-1).repeat(32),node:'a-01',ms:4520,stage:'sse'}))}}));
     await page.route(admin+'/admin/v1/requests/*/stop',route=>{
       stopped=route.request().url().split('/').at(-2);
       return route.fulfill({json:{state:'stop_requested',id:stopped,cancel_confirmed:null}});
@@ -388,6 +400,7 @@ const {op,admin,browser:engine}=JSON.parse(require('node:fs').readFileSync(0,'ut
     await page.setViewportSize({width:1366,height:840});
     await page.click('nav a[href="#requests"]');
     const chosen=page.locator('[data-call="'+ids[1]+'"]');
+    assert.match(await chosen.locator('.requestMeta').innerText(),/sample\s*demo\s*·\s*zk_22222…222222/);
     await chosen.locator('[data-ask]').click();
     await chosen.locator('[data-back]').click();
     assert.equal(stopped,'');
