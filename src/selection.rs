@@ -331,7 +331,7 @@ fn rank_inner<'a>(
             && (provider.data_policy != "private" || !provider.processing_chain_private)
         {
             "privacy_chain"
-        } else if !d.enabled || !o.approved {
+        } else if !d.routes(o) {
             "not_approved_or_enabled"
         } else if obs.missing.contains(&o.id) {
             "model_missing"

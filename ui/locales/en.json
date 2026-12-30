@@ -1,4 +1,12 @@
 {
+  "Получат доступ к маршруту": "Keys gaining access to this route",
+  "Потеряют доступ к маршруту": "Keys losing access to this route",
+  "Отключена": "Disabled",
+  "Отключить модель": "Disable model",
+  "Модель подключена": "Model connected",
+  "Модель отключена": "Model disabled",
+  "На этом узле модель перестанет принимать новые запросы. Настройки модели и ключей сохранятся.": "This model will stop accepting new requests on this node. Model and key settings will be preserved.",
+  "На этом узле восстановятся все ранее подключённые операции модели.": "All previously connected operations for this model will be restored on this node.",
   "Назначение": "Resolved model",
   "Итог": "Outcome",
   "Вызовы модели": "Model calls",

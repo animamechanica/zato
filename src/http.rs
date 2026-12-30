@@ -401,7 +401,7 @@ async fn models(
                 let owner=provider.public_owner.as_ref().unwrap_or(&provider.id);
                 let probe=detailed.then(||s.probe(&d.id)).flatten().unwrap_or_default();
                 for o in &d.offerings {
-                    if o.approved
+                    if d.routes(o)
                         && (private || !(p.private_only || zato::registry::private_audio(&o.operation,&o.profile)))
                         && models.contains(&o.model)
                         && p.operations.contains(&o.operation)
@@ -735,8 +735,9 @@ async fn inference(
         if matches!(payload, dispatch::Payload::Analysis(_))
             && q.profile == crate::audio::ANALYSIS
             && let Some((model, _)) = s.bundle.registry.resolve_model(&q.model)
-            && s.bundle.registry.offerings(&model.id, None).any(|(_, o)| {
-                o.operation == SPEAKER
+            && s.bundle.registry.offerings(&model.id, None).any(|(d, o)| {
+                d.routes(o)
+                    && o.operation == SPEAKER
                     && o.audio_response_model.is_some()
                     && o.parameters.iter().any(|p| p == "audio_base64")
             })

@@ -139,6 +139,15 @@ def test(root, leaf, other):
             assert len(leaf.calls)==count
             inv = post(dict(node="peer",action="scan"),path=ADMIN+"/discovery")
             assert len(inv["rows"])==3 and all(r["status"]=="active" for r in inv["rows"])
+            for enabled in (False, True):
+                toggle = dict(node="peer", action="model", id=MODEL, enabled=enabled)
+                post(post(toggle, path=ADMIN+"/discovery"), path=CONFIG+"/activate")
+                inv = post(dict(node="peer",action="scan"),path=ADMIN+"/discovery")
+                assert next(r["status"] for r in inv["rows"] if r["id"] == MODEL) == (
+                    "active" if enabled else "disabled")
+                operations = {o["operation"] for o in call(data, CAT, key)["offers"]}
+                assert operations == (set(OPS) if enabled else set(OPS) - {"llm.chat"})
+            ready(admin,op)
             before = call(admin, CONFIG, op)
             post(dict(key=op),400,ROTATE)
             post(dict(key=local),400,ROTATE)

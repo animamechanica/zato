@@ -3,6 +3,45 @@ use super::*;
 use std::{fs, path::Path};
 use zato::selection::Candidate;
 
+// A catalog entry can cover several public names and operations. Keep them
+// together, without touching another node or modifying any key policies.
+pub(super) async fn set_model(
+    app: &Runtime,
+    s: &Shared,
+    d: &Deployment,
+    id: String,
+    enabled: bool,
+) -> Result<String, Fault> {
+    let mut disabled = d.disabled_models.clone();
+    if enabled {
+        if !disabled.remove(&id) {
+            return Err(INVALID);
+        }
+    } else if !d
+        .offerings
+        .iter()
+        .any(|o| d.routes(o) && o.upstream_model == id)
+    {
+        return Err(INVALID);
+    } else {
+        disabled.insert(id);
+    }
+    let mut doc = s.bundle.document.clone();
+    let node = doc["registry.yaml"]["deployments"]
+        .as_array_mut()
+        .ok_or(INVALID)?
+        .iter_mut()
+        .find(|row| row["id"] == d.id)
+        .and_then(Value::as_object_mut)
+        .ok_or(INVALID)?;
+    if disabled.is_empty() {
+        node.remove("disabled_models");
+    } else {
+        node.insert("disabled_models".into(), json!(disabled));
+    }
+    finish(app, s, doc, HashSet::new(), None).await
+}
+
 // Only an explicit operator request may widen an already published contract.
 // Keep the other operations, domain restrictions and capacity limits intact.
 pub(super) async fn extend_chat(
@@ -203,7 +242,7 @@ pub(super) async fn prepare(
                 o.model == selected.model
                     && (other.id != d.id
                         || o.upstream_model != old
-                        || !o.approved
+                        || !other.routes(o)
                         || !matches!(o.operation.as_str(), CHAT | RESPONSES))
             })
         }) {

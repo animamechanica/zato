@@ -214,6 +214,10 @@ paths:
         preserve them. An empty array disables media. Check the provider
         declaration and test a sample. The probe checks text only. Remote
         URLs are disabled by default and fetched only by the upstream.
+        The model action requires the upstream catalog id and enabled.
+        It stages a switch for all approved operations of that model on
+        this node. False stops new requests and marks the row disabled.
+        True restores its routes without editing any key policy.
         Inspect and activate the returned digest separately.
       parameters:
       - *revision
@@ -226,7 +230,8 @@ paths:
               required: [node, action]
               properties:
                 node: {type: string}
-                action: {enum: [view, scan, mode, prepare, chat]}
+                action: {enum: [view, scan, mode, prepare, chat, model]}
+                enabled: {type: boolean}
                 offer: {type: string, description: Existing direct Chat offering ID}
                 media:
                   type: array
@@ -244,6 +249,11 @@ paths:
                 id: {type: string}
                 vectors: {type: boolean}
                 external: {type: boolean}
+              if:
+                properties:
+                  action: {const: model}
+              then:
+                required: [id, enabled]
       responses:
         '200':
           description: Inventory with history, updated revision or digest
@@ -1645,6 +1655,7 @@ components:
             properties:
               id: {type: string}
               approved: {type: boolean}
+              disabled: {type: boolean, description: Upstream model disabled on this node}
               token_hints: {$ref: '#/components/schemas/TokenHints'}
               provider_tokens: {$ref: '#/components/schemas/TokenHints'}
               model:

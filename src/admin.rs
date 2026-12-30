@@ -120,7 +120,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
         .filter_map(|m| {
             let mut offers = Vec::new();
             let mut providers = BTreeSet::new();
-            for (d,o) in r.offerings(&m.id,None).filter(|(d,o)|d.enabled && o.approved) {
+            for (d,o) in r.offerings(&m.id,None).filter(|(d,o)|d.routes(o)) {
                     let provider = r.provider(&d.provider);
                     let external = provider.is_some_and(|p| p.data_policy == "external");
                     providers.insert(&d.provider);
@@ -350,13 +350,12 @@ async fn inspect(
             let previous = before.deployments.iter().find(|p| p.enabled && p.id == d.id);
             let mut old_offers: BTreeMap<_, _> = previous
                 .into_iter()
-                .flat_map(|p| &p.offerings)
-                .filter(|o| o.approved)
+                .flat_map(|p| p.offerings.iter().filter(|o| p.routes(o)))
                 .map(|o| (&o.id, o))
                 .collect();
             let mut models = BTreeSet::new();
             let mut changed = BTreeSet::new();
-            for offer in d.offerings.iter().filter(|o| o.approved) {
+            for offer in d.offerings.iter().filter(|o| d.routes(o)) {
                 models.insert(&offer.model);
                 let prev = old_offers.remove(&offer.id);
                 if prev != Some(offer) {
@@ -466,6 +465,9 @@ async fn node_details(
                 "id":o.id, "model":o.model, "upstream_model":o.upstream_model,
                 "operation":o.operation, "profile":o.profile, "approved":o.approved
             });
+            if d.disabled_models.contains(&o.upstream_model) {
+                row["disabled"] = json!(true);
+            }
             if matches!(
                 o.operation.as_str(),
                 zato::registry::CHAT | zato::registry::RESPONSES

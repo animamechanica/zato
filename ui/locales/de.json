@@ -1,4 +1,12 @@
 {
+  "Получат доступ к маршруту": "Schlüssel mit neuem Zugriff auf diese Route",
+  "Потеряют доступ к маршруту": "Schlüssel, die den Zugriff auf diese Route verlieren",
+  "Отключена": "Deaktiviert",
+  "Отключить модель": "Modell deaktivieren",
+  "Модель подключена": "Modell verbunden",
+  "Модель отключена": "Modell deaktiviert",
+  "На этом узле модель перестанет принимать новые запросы. Настройки модели и ключей сохранятся.": "Das Modell nimmt auf diesem Knoten keine neuen Anfragen mehr an. Die Modell- und Schlüsseleinstellungen bleiben erhalten.",
+  "На этом узле восстановятся все ранее подключённые операции модели.": "Alle zuvor aktivierten Funktionen des Modells werden auf diesem Knoten wiederhergestellt.",
   "Назначение": "Aufgelöstes Modell",
   "Итог": "Ergebnis",
   "Вызовы модели": "Modellaufrufe",

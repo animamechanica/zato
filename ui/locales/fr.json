@@ -1,4 +1,12 @@
 {
+  "Получат доступ к маршруту": "Clés qui auront accès à cette route",
+  "Потеряют доступ к маршруту": "Clés qui perdront l’accès à cette route",
+  "Отключена": "Désactivé",
+  "Отключить модель": "Désactiver le modèle",
+  "Модель подключена": "Modèle connecté",
+  "Модель отключена": "Modèle désactivé",
+  "На этом узле модель перестанет принимать новые запросы. Настройки модели и ключей сохранятся.": "Le modèle cessera d’accepter de nouvelles requêtes sur ce nœud. Les paramètres du modèle et des clés seront conservés.",
+  "На этом узле восстановятся все ранее подключённые операции модели.": "Toutes les opérations du modèle précédemment activées sur ce nœud seront rétablies.",
   "Назначение": "Modèle résolu",
   "Итог": "Résultat",
   "Вызовы модели": "Appels au modèle",

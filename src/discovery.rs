@@ -76,7 +76,8 @@ fn updates(d: &Deployment, ids: &BTreeSet<String>) -> Vec<(String, String)> {
     for o in d.offerings.iter().filter(|o| supported(o)) {
         let old = &o.upstream_model;
         let Some(base) = family(old) else { continue };
-        if ids.contains(old)
+        if d.disabled_models.contains(old)
+            || ids.contains(old)
             || !seen.insert(old)
             || d.offerings.iter().any(|other| {
                 supported(other)
@@ -114,7 +115,9 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
         .any(|o| supported(o) && o.operation == EMBED);
     for old in &known {
         let next = pairs.iter().find(|(prev, _)| prev == *old).map(|p| &p.1);
-        let status = if scan.checked == 0 {
+        let status = if d.disabled_models.contains(*old) {
+            "disabled"
+        } else if scan.checked == 0 {
             "unknown"
         } else if next.is_some() {
             "changed"
@@ -145,7 +148,7 @@ fn diff(bundle: &Bundle, d: &Deployment, scan: &Scan) -> Vec<Value> {
             && peer.id != d.id
             && peer.base_url.trim_end_matches('/') == d.base_url.trim_end_matches('/')
         {
-            for o in peer.offerings.iter().filter(|o| o.approved) {
+            for o in peer.offerings.iter().filter(|o| peer.routes(o)) {
                 linked
                     .entry((&o.upstream_model, &o.operation))
                     .or_insert((&peer.id, &o.model));
@@ -314,7 +317,12 @@ impl Cache {
         let scan = self.get(id);
         let changes = diff(&s.bundle, d, &scan)
             .iter()
-            .filter(|r| !matches!(r["status"].as_str(), Some("active" | "unknown" | "linked")))
+            .filter(|r| {
+                !matches!(
+                    r["status"].as_str(),
+                    Some("active" | "unknown" | "linked" | "disabled")
+                )
+            })
             .count();
         let peer = s.upstreams.get(id).is_some_and(|up| up.gateway.is_some());
         json!({"mode":mode(s,id),"monitor_only":!peer && !d.offerings.iter().any(supported),"checked":scan.checked,"error":scan.error,"changes":changes,"updated":scan.updated})
@@ -446,6 +454,10 @@ async fn scan(s: &Shared, d: &Deployment) -> Result<Scan, Fault> {
 enum Action {
     View,
     Scan,
+    Model {
+        id: String,
+        enabled: bool,
+    },
     Chat {
         offer: String,
         max_input_bytes: Option<usize>,
@@ -501,6 +513,10 @@ pub async fn handle(
         return Err(CONFLICT);
     }
     match cmd.action {
+        Action::Model { id, enabled } => {
+            let digest = package::set_model(&app, &s, d, id, enabled).await?;
+            return Ok(Json(json!({"digest":digest})));
+        }
         Action::Chat {
             offer,
             max_input_bytes,
@@ -516,7 +532,7 @@ pub async fn handle(
                 .iter()
                 .find(|o| {
                     o.id == offer
-                        && o.approved
+                        && d.routes(o)
                         && o.operation == CHAT
                         && o.profile == zato::registry::CHAT_PROFILE
                         && o.relay.is_none()
@@ -566,7 +582,10 @@ pub async fn handle(
             external: consent,
             vectors,
         } => {
-            if s.upstreams[&d.id].gateway.is_some() || external(&s, d) && !consent {
+            if d.disabled_models.contains(&id)
+                || s.upstreams[&d.id].gateway.is_some()
+                || external(&s, d) && !consent
+            {
                 return Err(INVALID);
             }
             let inv = scan(&s, d).await?;

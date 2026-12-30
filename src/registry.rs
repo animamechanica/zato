@@ -4,7 +4,7 @@ use jsonschema::Validator;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::Read,
     path::Path,
@@ -184,7 +184,17 @@ pub struct Deployment {
     pub enabled: bool,
     pub observed_state: Option<String>,
     pub capacity_group: String,
+    #[serde(default)]
+    pub disabled_models: BTreeSet<String>,
     pub offerings: Vec<Offer>,
+}
+
+impl Deployment {
+    // Disabling an upstream model stops new requests on this node only.
+    // Keep approval evidence and the bindings of already accepted jobs.
+    pub fn routes(&self, offer: &Offer) -> bool {
+        self.enabled && offer.approved && !self.disabled_models.contains(&offer.upstream_model)
+    }
 }
 
 #[derive(Deserialize)]
@@ -574,6 +584,13 @@ impl Bundle {
                 return Err("observed_state is required only in fixtures".into());
             }
             check_origin(d)?;
+            if d.disabled_models.iter().any(|id| {
+                !d.offerings
+                    .iter()
+                    .any(|o| o.approved && o.upstream_model == *id)
+            }) {
+                return Err(format!("{}: unknown disabled model", d.id));
+            }
             for o in &d.offerings {
                 if !matches!(o.operation.as_str(), CHAT | RESPONSES)
                     && (o.token_hints != TokenHints::default()

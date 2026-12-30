@@ -23,7 +23,7 @@ fn rights<'a>(bundle: &'a Bundle, p: &Policy) -> BTreeSet<Right<'a>> {
             .provider(&d.provider)
             .is_some_and(|v| v.data_policy == "private" && v.processing_chain_private);
         for o in &d.offerings {
-            if o.approved
+            if d.routes(o)
                 && (private
                     || !(p.private_only
                         || crate::registry::private_audio(&o.operation, &o.profile)))
@@ -161,7 +161,7 @@ pub(super) fn check_sync(db: &Connection, next: &Bundle, state: &Activation) -> 
                 continue;
             }
             let family = crate::registry::revision_family(old).ok_or(Error::Conflict)?;
-            if !o.approved
+            if !d.routes(o)
                 || !matches!(
                     o.operation.as_str(),
                     crate::registry::CHAT | crate::registry::RESPONSES

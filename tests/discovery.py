@@ -9,9 +9,9 @@ import tempfile
 import time
 
 from activation import CONFIG, change, serve
-from core import ADMIN, MODELS, call, chat, issue, wait_until
+from core import ADMIN, CONSOLE, MODELS, call, chat, issue, request, wait_until
 from text import Text, text, EMBED
-from mock_chat import App, BIN, ROUTE, backend, bundle
+from mock_chat import ALIAS, MODEL, App, BIN, ROUTE, backend, bundle
 
 DISC = ADMIN + "/discovery"
 OLD = "demo-sha256-" + "a" * 64
@@ -131,6 +131,77 @@ def test(root, a):
         assert do("view")["summary"]["mode"] == "manual"
 
 
+def switch_model(root, a, b):
+    def setup(registry):
+        for node in registry["deployments"]:
+            node["offerings"][0]["upstream_model"] = OLD
+
+    bundle(root, {"a": a, "b": b}, setup)
+    env = dict(os.environ, ZATO_MASTER_KEY=secrets.token_hex(32))
+    db = root / "control.db"
+    op = json.loads(subprocess.check_output([BIN, "bootstrap", db], env=env))["secret"]
+    a.scans = b.scans = 0
+    a.wrong = b.wrong = False
+    a.catalog = b.catalog = models(OLD)
+    off = dict(node="a-01", action="model", id=OLD, enabled=False)
+    on = dict(off, enabled=True)
+    with serve(root, db, env) as (admin, data):
+        wait_until(lambda: all(n["state"] == "ready" for n in call(admin, CONSOLE, op)["nodes"]))
+        grant = issue(admin, op, providers=["a"])
+        key = grant["secret"]
+        both = issue(admin, op)["secret"]
+        rev = call(admin, CONFIG, op)["revision"]
+        call(admin, DISC, key, off, 401, {"If-Match": f'"{rev}"'})
+        change(admin, op, rev, DISC, dict(off, id="not-connected"), 400)
+        change(admin, op, rev, DISC, on, 400)
+        draft = change(admin, op, rev, DISC, off)
+        review = call(admin, ADMIN + "/console/inspect", op, draft)
+        assert review["nodes"][0]["removed_models"] == [MODEL]
+        assert not review["impact"]["resets"]
+        impact = {c["key"]: c["removed"] for c in review["impact"]["changes"]}
+        assert impact[grant["key_id"]][0]["aliases"] == [ALIAS]
+        assert not a.scans and not b.scans
+        # Staging alone has no effect, and activation preserves this stream.
+        conn, stream = request(data, ROUTE, key, chat("pause", stream=True))
+        assert stream.status == 200 and b"data:" in stream.readline()
+        active = change(admin, op, rev, CONFIG + "/activate", draft)
+        a.release.set()
+        assert b"[DONE]" in stream.read()
+        conn.close()
+        change(admin, op, rev, DISC, on, 412)
+        rev = active["revision"]
+        change(admin, op, rev, DISC, off, 400)
+        settings = call(admin, ADMIN + "/deployments/a-01/settings", op)
+        assert settings["offerings"][0]["disabled"] and settings["offerings"][0]["approved"]
+        assert call(admin, CONSOLE, op)["models"][0]["offers"][0]["node"] == "b-01"
+        assert not call(data, MODELS, key)["data"]
+        assert not call(data, "/api/v1/catalog", key)["offers"]
+        call(data, ROUTE, key, chat(), 503)
+        call(data, ROUTE, key, chat(model=MODEL), 503)
+        call(data, ROUTE, both, chat())
+        assert len(a.calls) == len(b.calls) == 1
+        rev = change(admin, op, rev, DISC, dict(node="a-01", action="mode", mode="auto"))["revision"]
+        a.catalog = models(NEW)
+
+    with serve(root, db, env) as (admin, data):
+        def scan():
+            return change(admin, op, rev, DISC, dict(node="a-01", action="scan"))
+
+        assert not call(data, MODELS, key)["data"]
+        rows = scan()["rows"]
+        assert {r["id"]: r["status"] for r in rows} == {OLD: "disabled", NEW: "new"}
+        a.catalog = models(OLD)
+        assert scan()["summary"]["changes"] == 0
+        restore = change(admin, op, rev, DISC, on)
+        restored = root / "staged" / restore["digest"] / "registry.yaml"
+        assert json.loads(restored.read_text()) == json.loads((root / "registry.yaml").read_text())
+        change(admin, op, rev, CONFIG + "/activate", restore, 412)
+        change(admin, op, rev, CONFIG + "/activate", restore)
+        wait_until(lambda: call(admin, CONSOLE, op)["nodes"][0]["state"] == "ready")
+        call(data, ROUTE, key, chat())
+        assert len(a.calls) == 2
+
+
 def vectors(root, a):
     from core import gateway
 
@@ -187,6 +258,7 @@ def shared_catalog(root, a):
         result = call(admin, DISC, op, dict(node="a-01", action="scan"), headers=headers)
         rows = {r["id"]: r for r in result["rows"]}
         assert rows["b-internal"]["status"] == "linked"
+        call(admin, DISC, op, dict(node="a-01", action="model", id="b-internal", enabled=False), 400, headers)
         assert rows["b-internal"]["linked"] == {"node": "b-01", "model": "demo/chat@r1"}
         assert result["summary"]["changes"] == 2
         assert rows["speakers"]["audio"] == "diarization"
@@ -196,6 +268,8 @@ def shared_catalog(root, a):
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as a, backend(handler=Catalog) as b:
+        switch_model(Path(work), a, b)
     with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
         shared_catalog(Path(work), app)
     with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
@@ -204,4 +278,4 @@ if __name__ == "__main__":
         vectors(Path(work), app)
     with tempfile.TemporaryDirectory() as work, backend(handler=Catalog) as app:
         test(Path(work), app)
-    print("PASS authenticated inventory, probes, approval, removal, auto revision and rollback")
+    print("PASS authenticated inventory, node-scoped disable/restore, probes, approval, auto revision and rollback")

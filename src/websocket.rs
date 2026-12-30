@@ -67,8 +67,7 @@ fn default_model(s: &Shared, identity: &Identity, q: &selection::Request) -> Res
     let mut choices = p.models.iter().filter(|id| {
         r.offerings(id, Some((&q.operation, &q.profile)))
             .any(|(d, o)| {
-                d.enabled
-                    && o.approved
+                d.routes(o)
                     && p.providers.contains(&d.provider)
                     && q.provider_pin.as_ref().is_none_or(|v| v == &d.provider)
                     && q.deployment_pin.as_ref().is_none_or(|v| v == &d.id)

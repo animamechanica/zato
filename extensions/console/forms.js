@@ -719,14 +719,14 @@ async function editNode(item) {
   if(info.revision!==revision||!snapshot.nodes.includes(item))
     return complete(msg("Конфигурация изменилась. Откройте настройки заново."));
   const chat=info.offerings.some(generatesText);
-  const textOffers=info.offerings.filter(o=>o.approved&&generatesText(o));
+  const textOffers=info.offerings.filter(o=>o.approved&&!o.disabled&&generatesText(o));
   const fields=[['context',msg("Контекст")],['output',msg("Макс. ответ")]];
   const tokenFields=textOffers.map((o,i)=>
     '<fieldset><legend>'+esc(o.model)+' · '+textOperations[o.operation][0]+'</legend><div class="fields">'+
     fields.map(([field,label])=>'<label>'+label+'<input type="number" min="1" max="4294967295" id="'+field+i+
       '" placeholder="'+(o.provider_tokens[field]??'—')+'" value="'+(o.token_hints[field]??'')+'"></label>').join('')+
     '</div></fieldset>').join('');
-  const models=[...new Set(info.offerings.map(o=>o.upstream_model))];
+  const models=[...new Set(info.offerings.filter(o=>o.approved&&!o.disabled).map(o=>o.upstream_model))];
   const wasOff=item.draining??(item.state==='draining');
   const peers=snapshot.nodes.filter(n=>n.id!==item.id&&n.capacity_group===item.capacity_group);
   const groupMin=Math.max(item.fixed_reserve?2:1,...peers.filter(n=>!n.inherits_limit).map(n=>n.max_inflight));
@@ -1003,22 +1003,33 @@ function trialCases({key,name,offers}){
   return {cases,labels,truncated};
 }
 
-function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node) {
-  const eligible=trialRoutes(focus,probe);
+function modelReview(node,{id,enabled}){
+  const names=[...node.changed_models,...node.removed_models].filter(name=>name!==id);
+  return '<div class="inset">'+code(nodeLabel(node.id))+code(id)+
+    (names.length?'<small>'+msg("Имя в ZATO")+' · '+esc(names.join(', '))+'</small>':'')+'</div>'+
+    '<p>'+(enabled?msg("На этом узле восстановятся все ранее подключённые операции модели."):
+      msg("На этом узле модель перестанет принимать новые запросы. Настройки модели и ключей сохранятся."))+'</p>'+
+    (enabled&&node.external?'<p class="warn">'+msg("Внешняя обработка")+' · '+esc(node.provider)+'. '+msg("Проверьте права ключей на передачу данных.")+'</p>':'');
+}
+function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node,toggle=null) {
+  const eligible=toggle?[]:trialRoutes(focus,probe);
   const prev=snapshot.nodes;
   const impact=next.impact;
   const right=r=>esc([r.model,...r.aliases,r.operation,r.provider,
     r.private?msg("частная обработка"):msg("внешняя обработка")].join(' · '));
   const changes=impact.changes.map(c=>'<details class="metricDetails"><summary>'+
     esc(c.tenant+' · '+short(c.key)+(c.enabled?'':" "+msg("· приостановлен")))+
-    ' · +'+c.added.length+' / −'+c.removed.length+'</summary>'+code(c.key)+
+    (toggle?'':' · +'+c.added.length+' / −'+c.removed.length)+'</summary>'+code(c.key)+
     c.added.map(r=>"<p class=\"warn\">"+msg("Добавится ·")+" "+right(r)+'</p>').join('')+
     c.removed.map(r=>"<p>"+msg("Исчезнет ·")+" "+right(r)+'</p>').join('')+'</details>').join('');
-  form(msg("Применить конфигурацию"),'settings',
+  const title=toggle?(toggle.enabled?msg("Подключить модель"):msg("Отключить модель")):msg("Применить конфигурацию");
+  const access=toggle&&changes?(toggle.enabled?msg("Получат доступ к маршруту"):msg("Потеряют доступ к маршруту")):msg("Права доступа");
+  const overview=toggle?modelReview(next.nodes.find(n=>n.id===focus),toggle):
     (probe?'':'<div class="detailAction">'+state(msg("Пакет проверен"),'ok')+code('r'+revision+' → '+short(digest))+'</div>')+
     (probe?probeSummary(probe):next.elapsed_ms!=null?'<p>'+msg('Проверка пройдена')+' · '+ms(next.elapsed_ms)+'</p>':'')+
-    packageChanges(next,probe,focus)+
-    "<div class=\"inset\"><h3>"+msg("Права доступа")+"</h3>"+(changes||"<p>"+msg("Без изменений")+"</p>")+'</div>'+
+    packageChanges(next,probe,focus);
+  form(title,toggle?'box':'settings',overview+
+    "<div class=\"inset\"><h3>"+access+"</h3>"+(changes||"<p>"+msg("Без изменений")+"</p>")+'</div>'+
     (eligible.length?'<details class="inset nodeInfo"><summary>'+msg("Совместимость маршрутов")+'</summary>'+
       '<label>'+msg("Ключ и модель")+'<select id="trial">'+
       options(eligible.map(({key,name,offers},i)=>[String(i),[keyName(key),name,offers[0].operation,offers[0].profile].join(' · ')]),'0')+
@@ -1031,10 +1042,20 @@ function reviewPackage(revision,digest,next,probe=null,focus=probe?.card.node) {
     (probe&&!changes?'<p>'+msg("Чтобы использовать модель, выдайте клиенту ключ с доступом к ней.")+'</p>':'<p>'+msg("Открытые потоки продолжат работу на прежней ревизии.")+'</p>')+
     (impact.required?'<label class="switchRow"><input type="checkbox" required id="acceptChanges">'+
       "<span>"+msg("Подтверждаю перечисленные изменения доступа и настроек")+"</span></label>":''),
-    msg("Применить"),async()=>{
+    toggle?(toggle.enabled?msg("Подключить"):msg("Отключить")):msg("Применить"),async()=>{
+      const edit=$('edit');
       const result=await api(admin+'config/activate',{digest,confirmation:impact.confirmation},revision);
+      if(toggle){
+        await refresh(true);
+        if(edit.isConnected&&snapshot?.config.revision===result.revision){
+          toggle.back();
+          toast(toggle.enabled?msg("Модель подключена"):msg("Модель отключена"));
+        }else if(edit.isConnected)closePanel();
+        return;
+      }
       await complete(msg("Активна конфигурация r")+result.revision);
     });
+  if(toggle)$('cancel').onclick=toggle.back;
   if(!eligible.length)return;
   const trial=$('trial'), output=$('trialResult'), button=$('rehearse');
   trial.onchange=()=>output.textContent='';
@@ -1485,11 +1506,11 @@ function discoveryButton(node){
   return '<button type="button" class="ui-button secondary" id="openInventory">'+icon('box')+
     msg("Модели провайдера")+(node.discovery.changes?' · '+node.discovery.changes:'')+'</button>';
 }
-function inventory(node,initial='view'){
+function inventory(node,initial='view',resume=null){
   const revision=snapshot.config.revision;
   const query=(action,body={})=>api(admin+'discovery',{node:node.id,action,...body},revision);
   const modes=[['manual',msg("Вручную")],['notify',msg("Сообщать")]];
-  if(node.kind!=='zato'&&!node.external&&snapshot.models.some(m=>m.offers.some(o=>o.node===node.id&&isChat(o))))modes.push(['auto',msg("Авто")]);
+  if(node.kind!=='zato'&&!node.external&&(node.discovery.mode==='auto'||snapshot.models.some(m=>m.offers.some(o=>o.node===node.id&&isChat(o)))))modes.push(['auto',msg("Авто")]);
   const hints=node.discovery.monitor_only?{
     manual:msg("Сверка по кнопке. Список для справки, маршруты не меняются."),
     notify:msg("Сверка каждые 5 минут. Изменения видны в списке узлов. Маршруты не меняются.")
@@ -1521,7 +1542,7 @@ function inventory(node,initial='view'){
     submit.disabled=mode===node.discovery.mode;
     list.querySelectorAll('button').forEach(b=>b.disabled=!submit.disabled);
   });
-  const labels={unknown:msg("Не сверяли"),active:msg("Подключена"),linked:msg("Подключена"),new:msg("Новая"),missing:msg("Нет у провайдера"),changed:msg("Новая ревизия")};
+  const labels={unknown:msg("Не сверяли"),active:msg("Подключена"),disabled:msg("Отключена"),linked:msg("Подключена"),new:msg("Новая"),missing:msg("Нет у провайдера"),changed:msg("Новая ревизия")};
   async function load(action){
     scan.disabled=true;
     info.textContent=action==='scan'?msg("Запрашиваем список у провайдера…"):msg("Загружаем каталог…");
@@ -1555,13 +1576,21 @@ function inventory(node,initial='view'){
             msg("Распознать с разделением по говорящим")+'</button>';
           const action=selectable&&r.chat?'<button type="button" class="ui-button secondary" data-check="'+i+"\">"+msg("Проверить")+" "+(r.status==='new'?'Chat':msg("ревизию"))+'</button>':'';
           const vectors=selectable&&r.vectors?'<button type="button" class="ui-button secondary" data-vectors="'+i+"\">"+msg("Проверить векторы")+"</button>":'';
-          return '<div class="inset"><div class="detailAction">'+state(manual?msg("Только в каталоге"):labels[r.status],['active','linked'].includes(r.status)?'ok':manual||r.status==='unknown'?'':'warn')+connect+action+vectors+'</div>'+
+          const label=r.status==='disabled'?msg("Подключить"):msg("Отключить");
+          const toggle=r.connected||['active','unknown','missing','changed','disabled'].includes(r.status)?
+            '<button type="button" class="ui-button secondary" data-model-toggle="'+i+'" aria-label="'+label+' '+esc(r.id)+'">'+label+'</button>':'';
+          return '<div class="inset"><div class="detailAction">'+state(manual?msg("Только в каталоге"):labels[r.status],['active','linked'].includes(r.status)?'ok':manual||['unknown','disabled'].includes(r.status)?'':'warn')+connect+action+vectors+toggle+'</div>'+
             inventoryName(r.next||r.id)+hint+(r.next?"<small>"+msg("Было ·")+" "+esc(short(r.id))+'</small>':'')+
             (r.status==='missing'&&r.gated?"<small>"+msg("Запросы остановлены. После возврата модели выполните сверку.")+"</small>":'')+'</div>';
         }).join('');
         $('inventoryRows').innerHTML=markup||"<p class=\"help\">"+msg("Нет совпадений")+"</p>";
         $('inventoryRows').querySelectorAll('button').forEach(b=>{
           b.disabled=mode!==node.discovery.mode;
+          if(b.hasAttribute('data-model-toggle')){
+            const row=found[Number(b.dataset.modelToggle)];
+            b.onclick=()=>toggleModel(row,b);
+            return;
+          }
           if(b.hasAttribute('data-diarize')){
             b.onclick=()=>{
               openAppForm(speech,'audio.transcribe');
@@ -1587,6 +1616,11 @@ function inventory(node,initial='view'){
           b.onclick=()=>check(found[Number(b.dataset.check??b.dataset.vectors)],b.hasAttribute("data-vectors"));
         });
         $('inventoryCount').textContent=found.length>40?msg("Первые 40 из")+" "+found.length+msg(". Уточните поиск."):'';
+        if(resume){
+          const index=found.findIndex(r=>r.id===resume.id);
+          list.querySelector('[data-model-toggle="'+index+'"]')?.focus();
+          resume=null;
+        }
       };
       list.innerHTML=changeHistory(history)+
         (rows.length>6?"<input id=\"inventorySearch\" type=\"search\" class=\"ui-control\" aria-label=\""+msg("Поиск модели")+"\" placeholder=\""+msg("Найти модель")+"\">":'')+
@@ -1600,11 +1634,39 @@ function inventory(node,initial='view'){
           if(count>=history.length)more.remove();
         };
       }
-      if($('inventorySearch'))$('inventorySearch').oninput=e=>render(e.target.value.trim().toLowerCase());
-      render();
+      const search=$('inventorySearch');
+      if(search){
+        search.value=resume?.filter||'';
+        search.oninput=()=>render(search.value.trim().toLowerCase());
+      }
+      render(search?.value.trim().toLowerCase());
     }catch(error){
       if(list.isConnected)info.textContent=error.message==='412'?msg("Конфигурация изменилась. Откройте узел заново."):msg("Сверка недоступна. Проверьте состояние узла и повторите.");
     }finally{scan.disabled=false}
+  }
+  async function toggleModel(row,button){
+    const id=row.id,enabled=row.status==='disabled',filter=$('inventorySearch')?.value;
+    const back=()=>{
+      const current=snapshot?.nodes.find(n=>n.id===node.id);
+      if(current?.discovery)inventory(current,'view',{id,filter});
+      else closePanel();
+    };
+    button.disabled=true;
+    button.setAttribute('aria-busy','true');
+    feedback('');
+    try{
+      const {digest}=await query('model',{id,enabled});
+      const next=await api(admin+'console/inspect',{digest});
+      if(!button.isConnected||mode!==node.discovery.mode)return;
+      if(next.impact.revision!==revision)throw Error('412');
+      reviewPackage(revision,digest,next,null,node.id,{id,enabled,back});
+    }catch(error){
+      if(button.isConnected)feedback(error.message==='412'?msg("Конфигурация изменилась. Откройте узел заново."):
+        msg("Шлюз не подтвердил операцию. Обновите данные перед повтором."));
+    }finally{
+      button.disabled=mode!==node.discovery.mode;
+      button.removeAttribute('aria-busy');
+    }
   }
   function check(row,vectors){
     const id=row.next||row.id;

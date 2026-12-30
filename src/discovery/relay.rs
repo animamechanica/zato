@@ -158,9 +158,10 @@ impl Scan {
 fn pending(d: Option<&Deployment>, id: &str, row: &Value) -> bool {
     row["supported"] == true
         && !d.is_some_and(|d| {
-            d.offerings
-                .iter()
-                .any(|o| o.approved && o.upstream_model == id && same(o, row))
+            d.disabled_models.contains(id)
+                || d.offerings
+                    .iter()
+                    .any(|o| o.approved && o.upstream_model == id && same(o, row))
         })
 }
 
@@ -194,12 +195,22 @@ pub(super) fn rows(d: &Deployment, scan: &Scan) -> Vec<Value> {
         let added = scan.capabilities[id]
             .iter()
             .any(|r| pending(Some(d), id, r));
-        row["status"] = json!(if added || !known { "new" } else { "active" });
+        row["status"] = json!(if d.disabled_models.contains(id) {
+            "disabled"
+        } else if added || !known {
+            "new"
+        } else {
+            "active"
+        });
+        row["connected"] = json!(known);
         row["peer"] = json!(true);
         out.push(row);
     }
+    for id in d.disabled_models.difference(&scan.ids) {
+        out.push(json!({"id":id,"status":"disabled","peer":true}));
+    }
     for o in &d.offerings {
-        if scan.missing.contains(&o.id) {
+        if scan.missing.contains(&o.id) && !d.disabled_models.contains(&o.upstream_model) {
             out.push(json!({"id":o.upstream_model,"status":"missing","gated":true,"peer":true,"operation":o.operation}));
         }
     }

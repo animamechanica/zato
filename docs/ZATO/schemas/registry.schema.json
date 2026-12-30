@@ -171,6 +171,11 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9._-]{0,79}$"
           },
+          "disabled_models": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1, "maxLength": 256}
+          },
           "offerings": {
             "type": "array",
             "items": {

@@ -708,6 +708,20 @@ current limit and state from `GET deployments`. Check
 | Scan       | {"node":"local","action":"scan"}                       |
 | Background | {"node":"local","action":"mode","mode":"notify"}       |
 
+To disable a model on one node, use its upstream `rows[].id` from
+`view`. For example, send `{"node":"local","action":"model","id":"tiny","enabled":false}`.
+This stages a change without calling the provider. The switch covers all
+approved operations and public names for that ID on this node. A `linked`
+row belongs to a different node. Use that node's own inventory.
+
+Review the returned `digest` with `POST console/inspect`. Check the affected
+keys, aliases and routes in `impact.changes`, then use `POST config/activate`
+with the reviewed confirmation and revision. Existing streams continue.
+The model stays in discovery with status `disabled` across scans and restarts.
+Other nodes can still serve it. To restore the saved routes, repeat with
+`enabled:true` and review any restored access before activating. Key policies
+and provider settings are unchanged.
+
 To expand a published direct Chat route, get the offer ID from
 `models[].offers[].id` in `GET console`. Send `POST discovery` with
 `If-Match`.

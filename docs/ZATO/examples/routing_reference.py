@@ -160,7 +160,8 @@ def select(registry: Mapping[str, Any], request: Request, policy: Policy, *,
             elif private_only and (provider['data_policy'] != 'private'
                                    or not provider['processing_chain_private']):
                 reason = 'privacy_chain'
-            elif not deployment['enabled'] or not offer['approved']:
+            elif (not deployment['enabled'] or not offer['approved']
+                  or offer['upstream_model'] in deployment.get('disabled_models', ())):
                 reason = 'not_approved_or_enabled'
             elif deployment.get('observed_state') != 'ready':
                 reason = 'not_ready'

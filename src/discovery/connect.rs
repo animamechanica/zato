@@ -279,6 +279,12 @@ pub async fn connect(
             || q.window.is_some()
             || q.owner.is_some()
             || q.provider.is_some()
+            || q.model
+                .as_ref()
+                .is_some_and(|id| d.disabled_models.contains(id))
+            || q.audio_imports
+                .iter()
+                .any(|item| d.disabled_models.contains(&item.model))
         {
             return Err(INVALID);
         }

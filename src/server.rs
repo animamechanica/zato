@@ -52,6 +52,33 @@ pub struct Prepared {
     upstreams: Arc<HashMap<String, Upstream>>,
 }
 
+// Activating a model switch must not make unrelated routes briefly unavailable.
+// Compare the entire contract, including health paths and provider policies.
+fn model_switch_only(before: &Bundle, after: &Bundle) -> bool {
+    let mut expected = None;
+    for (i, (old, new)) in before
+        .registry
+        .deployments
+        .iter()
+        .zip(&after.registry.deployments)
+        .enumerate()
+    {
+        if old.disabled_models == new.disabled_models {
+            continue;
+        }
+        let doc = expected.get_or_insert_with(|| before.document.clone());
+        let row = &mut doc["registry.yaml"]["deployments"][i];
+        if let Some(value) =
+            after.document["registry.yaml"]["deployments"][i].get("disabled_models")
+        {
+            row["disabled_models"] = value.clone();
+        } else if let Some(node) = row.as_object_mut() {
+            node.remove("disabled_models");
+        }
+    }
+    expected.as_ref() == Some(&after.document)
+}
+
 impl Prepared {
     pub fn transition(
         &self,
@@ -1136,8 +1163,10 @@ impl Runtime {
                     (prepared, activation, mutation)
                 }
             };
-            // Settings change capacity or hints, never the upstream identity.
-            let keep_inventory = matches!(&mutation, Mutation::Settings(..));
+            // transition also checks the resolved peer and the effective credentials.
+            let model_switch = matches!(&mutation, Mutation::Publish(plan)
+                if plan.resets.is_empty() && model_switch_only(&old.bundle, &next.bundle));
+            let keep_inventory = model_switch || matches!(&mutation, Mutation::Settings(..));
             let revision = old
                 .store
                 .activate_state(
@@ -1178,7 +1207,7 @@ impl Runtime {
                 if let Some(id) = &rotated {
                     live.probes.remove(id);
                     live.telemetry.remove(id);
-                } else if !Arc::ptr_eq(&s.upstreams, &old.upstreams) {
+                } else if !model_switch && !Arc::ptr_eq(&s.upstreams, &old.upstreams) {
                     live.probes.clear();
                     live.telemetry.clear();
                 }
