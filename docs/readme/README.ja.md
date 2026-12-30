@@ -15,23 +15,10 @@
 Linux または macOS で Rust、Cargo、C コンパイラと稼働中のモデルサーバーを用意し、一般ユーザーとして以下を実行してください。
 
 ```sh
-cargo install zato --locked
+cargo install zato
 zato init state
 zato start state
 ```
-
-<details>
-<summary>ソースからビルドして起動する</summary>
-
-Rust と Cargo、および稼働中のモデルサーバーが必要です。リポジトリのルートで一般ユーザーとして以下を実行してください。
-
-```sh
-cargo build --release --locked
-./target/release/zato init state
-./target/release/zato start state
-```
-
-</details>
 
 1. [コンソール](http://127.0.0.1:9091)を開き、`state/operator.key` にあるキーでログインします。
 2. **ノード** でサーバーを接続し、モデルを選択します。チェックを実行して設定を適用します。
@@ -39,7 +26,7 @@ cargo build --release --locked
 
 次回以降は最後のコマンドだけで起動できます。`state` ディレクトリへのアクセスは制限してください。
 
-[Linux での初回起動](../QUICKSTART.md) · [処理中のリクエストを中断せずに更新する](../QUICKSTART.md#upgrades)
+[初回起動](../QUICKSTART.md) · [処理中のリクエストを中断せずに更新する](../QUICKSTART.md#upgrades) · [ソースからビルドして起動する](../TESTING.md#run-from-source)
 
 ## 友人の ZATO と接続する
 
@@ -55,4 +42,4 @@ cargo build --release --locked
 - [クライアントキーでモデルを呼び出す](../AGENT_API.md#client)
 - [ゲートウェイを運用、更新、ロールバックする](../AGENT_OPS.md)
 
-エージェントがリポジトリを読めない場合は、`sh scripts/package-agent-docs.sh` を実行して `target/llms-full.txt` をチャットに添付してください。Linux 版のアーカイブには `llms-full.txt`、個別のガイド、OpenAPI 仕様が含まれています。
+エージェントがリポジトリを読めない場合は、[llms-full.txt](https://zato.computer/llms-full.txt) をダウンロードしてチャットに添付してください。

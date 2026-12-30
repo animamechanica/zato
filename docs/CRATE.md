@@ -12,7 +12,7 @@ bundled SQLite build. The binary includes the web console. You supply
 the inference server.
 
 ```sh
-cargo install zato --locked
+cargo install zato
 zato init state
 zato start state
 ```

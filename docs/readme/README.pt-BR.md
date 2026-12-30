@@ -15,23 +15,10 @@
 No Linux ou macOS, você precisa de Rust, Cargo, um compilador C e um servidor de modelos em execução. Execute os comandos sem privilégios de administrador.
 
 ```sh
-cargo install zato --locked
+cargo install zato
 zato init state
 zato start state
 ```
-
-<details>
-<summary>Executar a partir do código-fonte</summary>
-
-Você precisa de Rust com Cargo e de um servidor de modelos em execução. Na raiz do repositório, execute os comandos com uma conta sem privilégios de administrador.
-
-```sh
-cargo build --release --locked
-./target/release/zato init state
-./target/release/zato start state
-```
-
-</details>
 
 1. Abra o [console](http://127.0.0.1:9091) e entre com a chave do arquivo `state/operator.key`.
 2. Em **Nós**, conecte o servidor, escolha um modelo, execute a verificação e aplique as configurações.
@@ -39,7 +26,7 @@ cargo build --release --locked
 
 Nas próximas inicializações, use apenas o último comando. Restrinja o acesso ao diretório `state`.
 
-[Primeira execução no Linux](../QUICKSTART.md) · [Atualização sem interromper solicitações](../QUICKSTART.md#upgrades)
+[Primeira execução](../QUICKSTART.md) · [Atualização sem interromper solicitações](../QUICKSTART.md#upgrades) · [Executar a partir do código-fonte](../TESTING.md#run-from-source)
 
 ## Conectar o ZATO de um amigo
 
@@ -55,4 +42,4 @@ Comece pelo [llms.txt](../../llms.txt) ou escolha um guia em inglês.
 - [Chamar um modelo com uma chave de cliente](../AGENT_API.md#client)
 - [Administrar o gateway, atualizar ou voltar à versão anterior](../AGENT_OPS.md)
 
-Se o agente não puder ler o repositório, execute `sh scripts/package-agent-docs.sh` e anexe `target/llms-full.txt` ao chat. O pacote para Linux já inclui `llms-full.txt`, os guias individuais e as especificações OpenAPI.
+Se o agente não puder ler o repositório, baixe [llms-full.txt](https://zato.computer/llms-full.txt) e anexe o arquivo ao chat.

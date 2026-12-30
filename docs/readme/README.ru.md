@@ -15,23 +15,10 @@
 Для установки на Linux или macOS нужны Rust, Cargo и компилятор C. Для работы нужен сервер инференса. Выполните команды от имени обычного пользователя.
 
 ```sh
-cargo install zato --locked
+cargo install zato
 zato init state
 zato start state
 ```
-
-<details>
-<summary>Запуск из исходников</summary>
-
-Понадобятся Rust с Cargo и работающий сервер модели. Выполните команды в корне репозитория от имени обычного пользователя.
-
-```sh
-cargo build --release --locked
-./target/release/zato init state
-./target/release/zato start state
-```
-
-</details>
 
 1. Откройте [консоль](http://127.0.0.1:9091) и войдите с ключом из `state/operator.key`.
 2. В разделе **Узлы** подключите сервер, выберите модель, запустите проверку и примените настройки.
@@ -39,7 +26,7 @@ cargo build --release --locked
 
 При повторном запуске нужна только последняя команда. Ограничьте доступ к каталогу `state`.
 
-[Первый запуск на Linux](../QUICKSTART.md) · [Обновление без обрыва запросов](../QUICKSTART.md#upgrades)
+[Первый запуск](../QUICKSTART.md) · [Обновление без обрыва запросов](../QUICKSTART.md#upgrades) · [Запуск из исходников](../TESTING.md#run-from-source)
 
 ## Как подключить ZATO друга
 
@@ -55,4 +42,4 @@ cargo build --release --locked
 - [Вызвать модель с клиентским ключом](../AGENT_API.md#client)
 - [Настроить службу, обновить или откатить шлюз](../AGENT_OPS.md)
 
-Если у агента нет доступа к репозиторию, выполните `sh scripts/package-agent-docs.sh` и приложите к чату `target/llms-full.txt`. Архив для Linux уже содержит `llms-full.txt`, отдельные руководства и спецификации OpenAPI.
+Если у агента нет доступа к репозиторию, скачайте [llms-full.txt](https://zato.computer/llms-full.txt) и приложите файл к чату.

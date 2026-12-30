@@ -16,19 +16,23 @@ This example assumes a local OpenAI-compatible server running model
 `tiny` at `http://127.0.0.1:8081/v1`. The gateway must be able to reach it.
 ZATO leaves model installation and loading to the server.
 
-Run these commands from the binary directory. `init` creates a private
+If ZATO is missing, install it with `cargo install zato` using Rust,
+Cargo and a C compiler. If you have the prebuilt archive, run `./zato`
+from the unpacked directory in place of `zato` below.
+
+Choose a working directory for the gateway. `init` creates a private
 directory, database, operator key and master key. On restart, run only
 the second command. Never start a second instance on the same database.
 
 ```sh
-./zato init state
-./zato supervise start state
+zato init state
+zato supervise start state
 ```
 
 Leave the process running and check readiness in a second terminal.
 
 ```sh
-./zato status state
+zato status state
 curl --fail --silent --show-error http://127.0.0.1:9091/readyz
 ```
 

@@ -15,23 +15,10 @@
 在 Linux 或 macOS 上需要安装 Rust、Cargo 和 C 编译器，并准备一台正在运行的模型服务器。以普通用户身份执行以下命令。
 
 ```sh
-cargo install zato --locked
+cargo install zato
 zato init state
 zato start state
 ```
-
-<details>
-<summary>从源码构建并运行</summary>
-
-需要安装 Rust 和 Cargo，并准备一台正在运行的模型服务器。在仓库根目录下以普通用户身份执行以下命令。
-
-```sh
-cargo build --release --locked
-./target/release/zato init state
-./target/release/zato start state
-```
-
-</details>
 
 1. 打开[控制台](http://127.0.0.1:9091)，使用 `state/operator.key` 中的密钥登录。
 2. 在 **节点** 页面连接服务器，选择模型，运行检查并应用配置。
@@ -39,7 +26,7 @@ cargo build --release --locked
 
 以后启动时只需执行最后一条命令。请限制对 `state` 目录的访问。
 
-[首次在 Linux 上运行](../QUICKSTART.md) · [在不中断请求的情况下升级](../QUICKSTART.md#upgrades)
+[首次启动](../QUICKSTART.md) · [在不中断请求的情况下升级](../QUICKSTART.md#upgrades) · [从源码构建并运行](../TESTING.md#run-from-source)
 
 ## 连接朋友的 ZATO
 
@@ -55,4 +42,4 @@ cargo build --release --locked
 - [使用客户端密钥调用模型](../AGENT_API.md#client)
 - [运行、升级或回滚网关](../AGENT_OPS.md)
 
-如果智能体无法读取仓库，请运行 `sh scripts/package-agent-docs.sh`，并将 `target/llms-full.txt` 作为附件发送到对话中。Linux 压缩包已包含 `llms-full.txt`、各份独立指南和 OpenAPI 规范。
+如果智能体无法读取仓库，请下载 [llms-full.txt](https://zato.computer/llms-full.txt) 并将其添加为聊天附件。

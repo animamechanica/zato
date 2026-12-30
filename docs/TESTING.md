@@ -4,6 +4,16 @@ Run from the checkout root. The test gateways use disposable state and loopback
 providers. No operator credentials, hosted models or production database are
 needed. Start with a clean shell without `ZATO_*` environment overrides.
 
+## Run from source
+
+From the repository root, use a fresh state directory for a local test.
+
+```sh
+cargo build --release --locked
+./target/release/zato init state
+./target/release/zato start state
+```
+
 ## Commands
 
 | Command | Coverage |

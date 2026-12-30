@@ -4,6 +4,10 @@
 > API to call models and manage access. Use the local zato binary to start,
 > back up and upgrade a gateway.
 
+For a new install on Linux or macOS, run `cargo install zato`.
+Follow the [quickstart](docs/QUICKSTART.md) for the first run. Reuse an
+existing gateway and its state if one is already configured.
+
 ## Choose a task
 
 - [Call a model](docs/AGENT_API.md#client) with an application key.

@@ -1,18 +1,39 @@
-# Start ZATO on Linux x86_64
+# Start ZATO on Linux or macOS
 
-You need the zato binary, its checksum and a running model server. The
-prebuilt binary runs without Python, Cargo or a demo bundle. Run these
-commands as a regular user on the machine hosting the model server.
+## Install with Cargo
+
+You need Rust, Cargo and a C compiler. As a regular user, choose a working
+directory where you want to keep your gateway state.
+
+```sh
+cargo install zato
+zato init state
+zato start state
+```
+
+Run `init` once. To restart the gateway later, run `zato start state`
+from the same directory. If your shell cannot find `zato`, add Cargo’s
+binary directory (usually `$HOME/.cargo/bin`) to your `PATH`.
+
+## Alternative for the Linux x86_64 archive
+
+If you downloaded the prebuilt archive, use these commands in the
+unpacked directory instead. This option needs no Rust toolchain.
 
     sha256sum -c zato.sha256
     chmod +x zato
     ./zato init state
     ./zato start state
 
+In the remaining examples, use `./zato` in place of `zato` for the
+prebuilt archive.
+
+## Connect a model server
+
 Open http://127.0.0.1:9091 and sign in with the contents of
 `state/operator.key`. Only the service needs `state/master.key`. Keep the
 whole state directory together and private. Both ports default to loopback.
-To change them, run `./zato start state 18080 19091`.
+To change them, run `zato start state 18080 19091`.
 
 1. Under **Nodes**, add an OpenAI Compatible node. Enter the server URL,
    such as http://127.0.0.1:11434, and its API key if required.
@@ -46,10 +67,9 @@ for upgrades and recovery.
 
 On Linux and macOS, use the built-in supervisor. When switching from
 plain `start` for the first time, wait for active requests to finish
-and stop the process. From the directory containing the binary and
-state directory, run
+and stop the process. From the directory containing `state`, run
 
-    ./zato supervise start state
+    zato supervise start state
 
 For a separate bundle and database, insert `supervise` before `serve`.
 Use `KillMode=mixed` with systemd. Terminate TLS at the reverse proxy.
@@ -58,9 +78,9 @@ The listening addresses stay the same during upgrades.
 Save the new binary as `zato.next`. Keep the old binary in place.
 In another terminal under the same user account, run
 
-    ./zato status state
-    ./zato upgrade state ./zato.next
-    ./zato status state
+    zato status state
+    zato upgrade state ./zato.next
+    zato status state
 
 You can pass the database file path instead of `state`. These commands
 run locally. The process with ID `pid` accepts new connections. The
@@ -76,8 +96,9 @@ incompatible schema changes, supervisor updates or environment changes.
 
 Check `/readyz` on the admin port and test the API through your proxy.
 Then configure the new binary for the next service start. To roll back,
-wait for the old process to drain and run `./zato upgrade state ./zato`
-from the original directory.
+wait for the old process to drain. From the same directory, run
+`zato upgrade state "$(command -v zato)"` if the original binary is
+still on your PATH, or `./zato upgrade state ./zato` for the archive.
 
 ## Console behind a reverse proxy
 

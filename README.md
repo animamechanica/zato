@@ -15,23 +15,10 @@
 On Linux or macOS you need Rust, Cargo, a C compiler and a running model server. Run as a regular user.
 
 ```sh
-cargo install zato --locked
+cargo install zato
 zato init state
 zato start state
 ```
-
-<details>
-<summary>Run from source</summary>
-
-You need Rust, Cargo and a running model server. From the repository root, run as a regular user.
-
-```sh
-cargo build --release --locked
-./target/release/zato init state
-./target/release/zato start state
-```
-
-</details>
 
 1. Open [the console](http://127.0.0.1:9091) and sign in with the key in `state/operator.key`.
 2. Under **Nodes**, connect a model server, select a model, run the check and apply the configuration.
@@ -39,7 +26,7 @@ cargo build --release --locked
 
 On subsequent starts, run only the last command. Keep the `state` directory private.
 
-[First run on Linux](docs/QUICKSTART.md) · [Upgrade while requests finish](docs/QUICKSTART.md#upgrades)
+[First run](docs/QUICKSTART.md) · [Upgrade while requests finish](docs/QUICKSTART.md#upgrades) · [Run from source](docs/TESTING.md#run-from-source)
 
 ## Connect a friend’s ZATO
 
@@ -55,6 +42,6 @@ Start with [llms.txt](llms.txt) or choose a guide.
 - [Call a model with a client key](docs/AGENT_API.md#client)
 - [Run, upgrade or roll back the gateway](docs/AGENT_OPS.md)
 
-If your agent cannot read the repository, run `sh scripts/package-agent-docs.sh` and attach `target/llms-full.txt` to the chat. The Linux archive includes `llms-full.txt`, individual guides and OpenAPI specifications.
+If your agent cannot read the repository, download [llms-full.txt](https://zato.computer/llms-full.txt) and attach it to the chat.
 
 [Testing](docs/TESTING.md) · [Apache License 2.0](LICENSE)
