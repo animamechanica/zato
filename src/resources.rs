@@ -227,7 +227,7 @@ pub async fn submit(
         .activation
         .settings
         .get(&d.id)
-        .map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs);
+        .map_or(NodeSettings::DEFAULT_TIMEOUT, |n| n.timeout_secs);
     let call = s.upstreams[&d.id]
         .inference(reqwest::Method::POST, &binding.path, trace.id, ip)
         .json(&music)

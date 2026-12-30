@@ -169,7 +169,7 @@ class LaunchTests(unittest.TestCase):
         jsonschema.validate(update | {'token_hints': {'a.chat': {'output': 512}, 'a.respond': {}}}, schema)
         for invalid in [dict(token_hints={'a.chat': {'context': 0}}), dict(base_url='https://other.example'), dict(auth_mode='none'),
                         dict(name='я'*81), dict(name='node\n'), dict(reason=' '),
-                        dict(max_inflight=0), dict(timeout_secs=31), dict(draining=1)]:
+                        dict(max_inflight=0), dict(timeout_secs=91), dict(draining=1)]:
             with self.subTest(invalid=invalid), self.assertRaises(jsonschema.ValidationError):
                 jsonschema.validate(update | invalid, schema)
 

@@ -158,7 +158,7 @@ pub async fn send(
                     .activation
                     .settings
                     .get(&d.id)
-                    .map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs);
+                    .map_or(NodeSettings::DEFAULT_TIMEOUT, |n| n.timeout_secs);
                 (TOTAL, Duration::from_secs(secs))
             }
             Payload::Decision(_) => (TOTAL, Duration::from_secs(30)),

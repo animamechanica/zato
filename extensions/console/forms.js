@@ -751,8 +751,8 @@ async function editNode(item) {
     "<label>"+msg("Название в консоли")+"<input id=\"nodeName\" maxlength=\"80\" placeholder=\""+esc(item.id)+'" value="'+esc(item.name)+'"></label>'+
     '<div class="formGroup"><div class="'+(chat?'fields':'formGroup')+'">'+
     stepper('nodeLimit',msg("Параллельность"),item.max_inflight,65535)+
-    (chat?stepper('nodeTimeout',msg("Таймаут, с"),item.timeout_secs,30):'')+'</div>'+
-    (chat?'<p class="help">'+msg("Таймаут до заголовков Chat и Responses — от 1 до 30 с.")+'</p>':'')+'</div>'+
+    (chat?stepper('nodeTimeout',msg("Таймаут, с"),item.timeout_secs,90):'')+'</div>'+
+    (chat?'<p class="help">'+msg("Таймаут до заголовков Chat и Responses — от 1 до 90 с.")+'</p>':'')+'</div>'+
     '<details id="capacity" class="inset"'+(peers.length?' open':'')+'><summary>'+
     '<span'+(hasPool(item)?'':' hidden')+'>'+msg("Лимит пула —")+' <span id="groupValue"></span> · </span>'+msg("Лимиты маршрутов")+'</summary>'+
     '<div class="formGroup">'+stepper('groupLimit',msg("Пул")+' '+esc(item.capacity_group),item.max_allowed,65535,groupMin)+

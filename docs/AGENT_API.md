@@ -754,7 +754,7 @@ To drain a node, send `POST deployments/{id}/drain` with `If-Match` and a
 `POST deployments/{id}/settings` with `draining=false`. Preserve `name`,
 `max_inflight` and `timeout_secs` from `GET deployments`. Include `reason`
 and `If-Match`. Set `max_inflight` between 1 and `max_allowed`, and
-`timeout_secs` between 1 and 30. Avoid clearing `draining` accidentally
+`timeout_secs` between 1 and 90 (default 30). Avoid clearing `draining` accidentally
 while editing a busy node. If `closed` masks the mode, read the settings
 first. Set `reserve_for` to the client ID that gets the last slot in a
 group with capacity of at least two. An empty string clears the reserve.
