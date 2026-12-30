@@ -10,7 +10,18 @@
 - **Vos règles d’accès.** Créez une clé par application ou passerelle. Définissez les modèles et opérations autorisés, la date d’expiration et le nombre de requêtes simultanées.
 - **Les temps de réponse en détail.** La console distingue la latence de la passerelle du temps de réponse total. Elle affiche la charge, les erreurs et la consommation de tokens lorsque celle-ci est disponible. Les statistiques excluent le contenu des requêtes et des réponses.
 
-## Démarrer à partir des sources
+## Installation depuis [crates.io](https://crates.io/crates/zato)
+
+Sous Linux ou macOS, il vous faut Rust, Cargo, un compilateur C et un serveur de modèles en marche. Lancez les commandes sans privilèges administrateur.
+
+```sh
+cargo install zato --locked
+zato init state
+zato start state
+```
+
+<details>
+<summary>Démarrer à partir des sources</summary>
 
 Il vous faut Rust avec Cargo et un serveur de modèles en marche. À la racine du dépôt, lancez ces commandes avec un compte sans privilèges administrateur.
 
@@ -19,6 +30,8 @@ cargo build --release --locked
 ./target/release/zato init state
 ./target/release/zato start state
 ```
+
+</details>
 
 1. Ouvrez la [console](http://127.0.0.1:9091) et connectez-vous avec la clé du fichier `state/operator.key`.
 2. Dans **Nœuds**, connectez le serveur, sélectionnez un modèle, lancez la vérification et appliquez la configuration.

@@ -10,7 +10,18 @@
 - **アクセス範囲を個別に設定。** アプリやゲートウェイごとにキーを発行し、利用できるモデルと操作、有効期限、同時リクエスト数を指定できます。
 - **遅延の内訳を確認。** コンソールには応答時間全体とゲートウェイの処理時間が別々に表示されます。負荷やエラーのほか、取得できる場合はトークン使用量も確認できます。リクエストや応答の内容は統計に含まれません。
 
-## ソースからビルドして起動する
+## [crates.io](https://crates.io/crates/zato) からインストールする
+
+Linux または macOS で Rust、Cargo、C コンパイラと稼働中のモデルサーバーを用意し、一般ユーザーとして以下を実行してください。
+
+```sh
+cargo install zato --locked
+zato init state
+zato start state
+```
+
+<details>
+<summary>ソースからビルドして起動する</summary>
 
 Rust と Cargo、および稼働中のモデルサーバーが必要です。リポジトリのルートで一般ユーザーとして以下を実行してください。
 
@@ -19,6 +30,8 @@ cargo build --release --locked
 ./target/release/zato init state
 ./target/release/zato start state
 ```
+
+</details>
 
 1. [コンソール](http://127.0.0.1:9091)を開き、`state/operator.key` にあるキーでログインします。
 2. **ノード** でサーバーを接続し、モデルを選択します。チェックを実行して設定を適用します。

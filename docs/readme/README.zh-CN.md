@@ -10,7 +10,18 @@
 - **灵活的访问权限。** 为每个应用或网关单独签发密钥，指定可用的模型、操作、有效期和并发请求上限。
 - **清晰的耗时明细。** 内置控制台分别显示网关处理耗时和总响应时间，还能查看负载、错误以及模型返回的词元用量。统计数据不包含请求和响应的正文。
 
-## 从源码构建并运行
+## 从 [crates.io](https://crates.io/crates/zato) 安装
+
+在 Linux 或 macOS 上需要安装 Rust、Cargo 和 C 编译器，并准备一台正在运行的模型服务器。以普通用户身份执行以下命令。
+
+```sh
+cargo install zato --locked
+zato init state
+zato start state
+```
+
+<details>
+<summary>从源码构建并运行</summary>
 
 需要安装 Rust 和 Cargo，并准备一台正在运行的模型服务器。在仓库根目录下以普通用户身份执行以下命令。
 
@@ -19,6 +30,8 @@ cargo build --release --locked
 ./target/release/zato init state
 ./target/release/zato start state
 ```
+
+</details>
 
 1. 打开[控制台](http://127.0.0.1:9091)，使用 `state/operator.key` 中的密钥登录。
 2. 在 **节点** 页面连接服务器，选择模型，运行检查并应用配置。

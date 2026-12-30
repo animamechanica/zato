@@ -10,7 +10,18 @@
 - **Suas regras de acesso.** Crie uma chave para cada aplicativo ou gateway. Defina os modelos e as operações permitidas, a validade e o número de solicitações simultâneas.
 - **Tempos de resposta em detalhe.** O console mostra a latência do gateway separada do tempo total de resposta, além da carga, dos erros e do uso de tokens quando disponível. As estatísticas excluem o conteúdo das solicitações e respostas.
 
-## Executar a partir do código-fonte
+## Instalação pelo [crates.io](https://crates.io/crates/zato)
+
+No Linux ou macOS, você precisa de Rust, Cargo, um compilador C e um servidor de modelos em execução. Execute os comandos sem privilégios de administrador.
+
+```sh
+cargo install zato --locked
+zato init state
+zato start state
+```
+
+<details>
+<summary>Executar a partir do código-fonte</summary>
 
 Você precisa de Rust com Cargo e de um servidor de modelos em execução. Na raiz do repositório, execute os comandos com uma conta sem privilégios de administrador.
 
@@ -19,6 +30,8 @@ cargo build --release --locked
 ./target/release/zato init state
 ./target/release/zato start state
 ```
+
+</details>
 
 1. Abra o [console](http://127.0.0.1:9091) e entre com a chave do arquivo `state/operator.key`.
 2. Em **Nós**, conecte o servidor, escolha um modelo, execute a verificação e aplique as configurações.

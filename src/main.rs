@@ -41,12 +41,56 @@ struct Gateway {
     slots: Semaphore,
 }
 
+const VERSION: &str = concat!("zato ", env!("CARGO_PKG_VERSION"));
+const HELP: &str = "\
+Self-hosted AI gateway
+
+First run on Linux or macOS
+  zato init state
+  zato start state
+
+Open http://127.0.0.1:9091 with the key in state/operator.key.
+For later starts, run only the second command.
+
+Usage
+  zato init DIR
+  zato start DIR [DATA_PORT ADMIN_PORT]
+  zato serve DIR DB [DATA_PORT ADMIN_PORT]
+  zato supervise start DIR [DATA_PORT ADMIN_PORT]
+  zato supervise serve DIR DB [DATA_PORT ADMIN_PORT]
+  zato status DIR_OR_DB
+  zato upgrade DIR_OR_DB BINARY
+  zato validate DIR [--certified | --allow-fixtures]
+  zato backup DB DESTINATION
+  zato restore SNAPSHOT DB
+  zato bootstrap DB
+  zato rotate-operator DB
+  zato --version
+
+Documentation: https://zato.computer/docs/";
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => {
+            eprintln!("{VERSION}\n{HELP}");
+            std::process::exit(2);
+        }
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("{VERSION}\n{HELP}");
+            return Ok(());
+        }
+        [arg] if arg == "--version" || arg == "-V" => {
+            println!("{VERSION}");
+            return Ok(());
+        }
+        _ => {}
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     let mut shutdown = None;
-    let result = runtime.block_on(run(&mut shutdown));
+    let result = runtime.block_on(run(args, &mut shutdown));
     // Dropping outstanding HTTP tasks records interrupted traces before the
     // history barrier. Keep the DB lock until the last batch is committed.
     if let Some((_lock, history)) = shutdown {
@@ -96,8 +140,10 @@ fn init(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-async fn run(shutdown: &mut Option<server::Shutdown>) -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = env::args().skip(1).collect();
+async fn run(
+    args: Vec<String>,
+    shutdown: &mut Option<server::Shutdown>,
+) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     let args = match args.as_slice() {
         [cmd, db, binary] if cmd == "upgrade" => {
@@ -204,7 +250,10 @@ async fn run(shutdown: &mut Option<server::Shutdown>) -> Result<(), Box<dyn std:
         [cmd, path, flag, addr] if cmd == "pilot" && flag == "--probe" => {
             (path, Some(addr.parse::<SocketAddr>()?))
         }
-        _ => return Err("usage: zato pilot SNAPSHOT.json [--probe TAILNET_IP:PORT]".into()),
+        [cmd, ..] if cmd == "pilot" => {
+            return Err("usage: zato pilot SNAPSHOT.json [--probe TAILNET_IP:PORT]".into());
+        }
+        _ => return Err("unknown command or invalid arguments. Run zato --help".into()),
     };
     let snapshot: Snapshot = serde_json::from_slice(&fs::read(path)?)?;
     snapshot.validate(probe)?;

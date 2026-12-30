@@ -1,9 +1,28 @@
 [package]
 name = "zato"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
-publish = false
+publish = ["crates-io"]
 license = "Apache-2.0"
+description = "Self-hosted AI gateway for routing local LLMs, speech and embeddings through one OpenAI-compatible API"
+repository = "https://github.com/animamechanica/zato"
+homepage = "https://zato.computer/"
+documentation = "https://zato.computer/docs/"
+readme = "docs/CRATE.md"
+keywords = ["llm", "gateway", "openai", "self-hosted", "inference"]
+categories = ["command-line-utilities", "network-programming"]
+include = [
+    "/LICENSE", "/build.rs", "/src/**/*.rs", "/migrations/*.sql",
+    "/extensions/audio/mod.rs", "/extensions/console/*.html",
+    "/extensions/console/*.css", "/extensions/console/*.js",
+    "/ui/*.css", "/ui/*.js", "/ui/index.html", "/ui/brand.svg",
+    "/ui/locales/*.json", "/ui/fonts/*-OFL.txt", "/ui/lib/assets/fonts/*.woff2",
+    "/docs/CRATE.md", "/docs/ZATO/schemas/*.schema.json",
+    "/docs/ZATO/examples/*.yaml", "/docs/ZATO/examples/apps/*.app.yaml",
+    "/docs/ZATO/examples/api/key-policy.json",
+    "/tests/*.rs", "/tests/recovery/main.rs", "/tests/fixtures/empty/zato.setup",
+    "/examples/parity.rs",
+]
 
 [dependencies]
 axum = "0.8"

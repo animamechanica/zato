@@ -10,7 +10,18 @@
 - **Deine Zugriffsregeln.** Vergib für jede App und jedes Gateway einen eigenen Schlüssel. Lege Modelle, Aktionen, Gültigkeitsdauer und die Anzahl gleichzeitiger Anfragen fest.
 - **Laufzeiten im Blick.** Die Konsole zeigt die zusätzliche Latenz des Gateways getrennt von der gesamten Antwortzeit. Sie erfasst Auslastung, Fehler und, sofern verfügbar, den Tokenverbrauch. Inhalte von Anfragen und Antworten bleiben aus der Statistik heraus.
 
-## Aus dem Quellcode starten
+## Installation über [crates.io](https://crates.io/crates/zato)
+
+Unter Linux oder macOS brauchst du Rust, Cargo, einen C-Compiler und einen laufenden Modellserver. Führe die Befehle ohne Root-Rechte aus.
+
+```sh
+cargo install zato --locked
+zato init state
+zato start state
+```
+
+<details>
+<summary>Aus dem Quellcode starten</summary>
 
 Du brauchst Rust mit Cargo und einen laufenden Modellserver. Führe diese Befehle im Stammverzeichnis des Repositorys ohne Root-Rechte aus.
 
@@ -19,6 +30,8 @@ cargo build --release --locked
 ./target/release/zato init state
 ./target/release/zato start state
 ```
+
+</details>
 
 1. Öffne die [Konsole](http://127.0.0.1:9091) und melde dich mit dem Schlüssel aus `state/operator.key` an.
 2. Verbinde unter **Knoten** den Server, wähle ein Modell aus, führe die Prüfung durch und übernimm die Einstellungen.

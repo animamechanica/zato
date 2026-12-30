@@ -1,3 +1,6 @@
+//! Implementation modules shared by the ZATO gateway and its tests.
+//! For installation and the supported HTTP API, see the [ZATO guides](https://zato.computer/docs/).
+
 pub mod registry;
 
 pub fn hex(bytes: &[u8]) -> String {

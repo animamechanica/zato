@@ -10,7 +10,18 @@
 - **Share on your terms.** Give each app or gateway a key. Choose which models and operations it can use, when it expires and how many requests it can run at once.
 - **See where time goes.** The built-in console separates gateway overhead from total latency and shows load, errors and token usage when available. Analytics exclude prompts and responses.
 
-## Run from source
+## Install from [crates.io](https://crates.io/crates/zato)
+
+On Linux or macOS you need Rust, Cargo, a C compiler and a running model server. Run as a regular user.
+
+```sh
+cargo install zato --locked
+zato init state
+zato start state
+```
+
+<details>
+<summary>Run from source</summary>
 
 You need Rust, Cargo and a running model server. From the repository root, run as a regular user.
 
@@ -19,6 +30,8 @@ cargo build --release --locked
 ./target/release/zato init state
 ./target/release/zato start state
 ```
+
+</details>
 
 1. Open [the console](http://127.0.0.1:9091) and sign in with the key in `state/operator.key`.
 2. Under **Nodes**, connect a model server, select a model, run the check and apply the configuration.
