@@ -557,7 +557,7 @@
   "Название в консоли": "Display name",
   "Таймаут, с": "Timeout, s",
   "Лимит пула —": "Pool limit —",
-  "Таймаут до заголовков Chat и Responses — от 1 до 30 с.": "Chat and Responses header timeout ranges from 1 to 30 seconds.",
+  "Таймаут до заголовков Chat и Responses — от 1 до 90 с.": "Chat and Responses header timeout ranges from 1 to 90 seconds.",
   "Принимать новые запросы": "Accept new requests",
   "Текущие потоки завершатся в обычном режиме.": "Current streams will finish normally.",
   "Например, плановое обслуживание": "For example, scheduled maintenance",

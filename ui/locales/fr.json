@@ -557,7 +557,7 @@
   "Название в консоли": "Nom affiché",
   "Таймаут, с": "Délai, s",
   "Лимит пула —": "Limite de pool —",
-  "Таймаут до заголовков Chat и Responses — от 1 до 30 с.": "Les délais d’en-tête Chat et Responses vont de 1 à 30 secondes.",
+  "Таймаут до заголовков Chat и Responses — от 1 до 90 с.": "Les délais d’en-tête Chat et Responses vont de 1 à 90 secondes.",
   "Принимать новые запросы": "Accepter les nouvelles requêtes",
   "Текущие потоки завершатся в обычном режиме.": "Les flux en cours se termineront normalement.",
   "Например, плановое обслуживание": "Par exemple, maintenance planifiée",

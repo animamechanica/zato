@@ -65,7 +65,7 @@ def check_access(admin, data, op, token, rev, a):
                 dict(auth={}), dict(reason="  "), dict(reason="x" * 513),
                 dict(max_inflight=0), dict(max_inflight=3), dict(max_inflight=1.1),
                 dict(name="я" * 81), dict(name="x\n"), dict(timeout_secs=0),
-                dict(timeout_secs=31), dict(draining=1)):
+                dict(timeout_secs=91), dict(draining=1)):
         change(admin, op, rev, A, dict(EDIT, **bad), 400)
     for field in ("reason", "draining", "max_inflight", "timeout_secs"):
         change(admin, op, rev, A, {k: v for k, v in EDIT.items() if k != field}, 400)
@@ -136,13 +136,13 @@ def test(root, a, b):
         changed = call(admin, CONFIG, op)
         assert changed["digest"] == digest and changed["revision"] > rev
         call(data, ROUTE, grant["secret"], chat(), 503)
-        other = dict(EDIT, name="б" * 80, draining=True, timeout_secs=22)
+        other = dict(EDIT, name="б" * 80, draining=True, timeout_secs=90)
         disabled = change(admin, op, changed["revision"], B, other)
         assert all(n["state"] == "draining" for n in call(admin, NODES, op))
         current = change(admin, op, disabled["revision"], A, dict(EDIT, max_inflight=2))
         n1, n2 = call(admin, NODES, op)
         assert n1["state"] == "ready" and n2["state"] == "draining"
-        assert n2["name"] == other["name"] and n2["timeout_secs"] == 22
+        assert n2["name"] == other["name"] and n2["timeout_secs"] == 90
         latest = capacity(admin, data, op, grant, current["revision"], a)
         # The old drain endpoint must carry forward both nodes' settings.
         final = change(admin, op, latest["revision"], NODES + "/b-01/drain",
@@ -196,7 +196,7 @@ def test(root, a, b):
             assert call(admin, CONFIG, op)["digest"] == expected
             n1, n2 = call(admin, NODES, op)
             assert n1["max_inflight"] == n1["timeout_secs"] == 1
-            assert n2["timeout_secs"] == 22 and n2["max_inflight"] == 1
+            assert n2["timeout_secs"] == 90 and n2["max_inflight"] == 1
             assert n2["name"] == other["name"] and n2["state"] == "draining"
             call(data, ROUTE, token, chat(), 503)
             assert len(b.calls) == before

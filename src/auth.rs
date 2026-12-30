@@ -125,7 +125,8 @@ pub struct NodeSettings {
 }
 
 impl NodeSettings {
-    pub const MAX_TIMEOUT: u64 = 30;
+    pub const DEFAULT_TIMEOUT: u64 = 30;
+    pub const MAX_TIMEOUT: u64 = 90;
 
     pub fn valid(&self, max_allowed: usize) -> bool {
         self.name.chars().count() <= 80

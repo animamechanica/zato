@@ -373,7 +373,7 @@ async fn inspect(
                 "models":models,"changed_models":changed,"removed_models":removed,
                 "name":settings.map_or("",|v| v.name.as_str()),
                 "max_inflight":settings.map_or(after.capacity_groups[&d.capacity_group],|v|v.max_inflight),
-                "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT,|v|v.timeout_secs),
+                "timeout_secs":settings.map_or(NodeSettings::DEFAULT_TIMEOUT,|v|v.timeout_secs),
                 "external":after.provider(&d.provider).is_some_and(|p|p.data_policy=="external")})
         })
         .collect();
@@ -610,7 +610,7 @@ async fn deployments(State(s): State<Shared>) -> Json<Vec<Value>> {
               "app":d.app, "name":settings.map_or("", |n| n.name.as_str()),
               "draining":s.activation.drained.contains(&d.id), "inherits_limit":settings.is_none(),
               "max_allowed":max_allowed, "max_inflight":settings.map_or(max_allowed, |n| n.max_inflight),
-              "timeout_secs":settings.map_or(NodeSettings::MAX_TIMEOUT, |n| n.timeout_secs),
+              "timeout_secs":settings.map_or(NodeSettings::DEFAULT_TIMEOUT, |n| n.timeout_secs),
               "external":s.bundle.registry.provider(&d.provider).is_some_and(|p|p.data_policy=="external"),
               "state":state,"inflight":inflight,"next_open":next.filter(|n|*n!=now)})
             })
