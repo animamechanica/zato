@@ -256,6 +256,7 @@ pub async fn submit(
     // From here on a cancellation, timeout or lost acknowledgement must not
     // release the idempotency key. Only the original app can resolve it.
     trace.model_revision(s.bundle.registry.model(&o.model));
+    trace.quote = s.discovery.quote(d, o);
     trace.attempt(
         &q.model,
         &o.model,

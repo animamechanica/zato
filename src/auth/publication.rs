@@ -176,6 +176,14 @@ pub(super) fn check_sync(db: &Connection, next: &Bundle, state: &Activation) -> 
             }
             let changed = &mut registry["deployments"][i]["offerings"][j];
             changed["upstream_model"] = json!(o.upstream_model);
+            if let Some(rate) = o.provider_pricing {
+                changed["provider_pricing"] = json!(rate);
+            } else {
+                changed
+                    .as_object_mut()
+                    .ok_or(Error::Conflict)?
+                    .remove("provider_pricing");
+            }
             // Only refresh typed provider metadata on this exact revision change.
             // Operator hints and all routing policy must still compare equal.
             if next.document["registry.yaml"]["deployments"][i]["offerings"][j]

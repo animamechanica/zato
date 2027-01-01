@@ -7,6 +7,17 @@ const periods=[['1',msg("За час")],['6',msg("За 6 часов")],['24',msg
 const fmt=new Intl.NumberFormat(uiLocale,{maximumFractionDigits:2});
 const timeFmt=new Intl.NumberFormat(uiLocale,{maximumFractionDigits:3});
 const number=n=>Number.isFinite(n)?fmt.format(n):'—';
+const currency=digits=>new Intl.NumberFormat(uiLocale,{style:'currency',currency:'USD',maximumFractionDigits:digits});
+const dollars=currency(4),fractions=currency(12);
+function usd(value){
+  if(!Number.isFinite(value))return '—';
+  return (Math.abs(value)<0.01?fractions:dollars).format(value);
+}
+const priceMetrics={
+  estimated_usd:[msg("Расходы"),'priced_calls'],
+  cloud_usd:[msg("В облаке"),'cloud_calls'],
+  savings_usd:[msg("Экономия"),'savings_calls']
+};
 const ms=n=>Number.isFinite(n)?timeFmt.format(n)+" "+msg("мс"):'—';
 // End-to-end timings are truncated to whole milliseconds by the gateway.
 const elapsed=n=>n===0?"<"+msg("1 мс"):ms(n);
@@ -126,6 +137,7 @@ function nodeSummary(node,history) {
     '<div class="readings">'+(node.telemetry?telemetryDetails(sample):'')+'</div></section>';
 }
 const charts={
+  ...Object.fromEntries(Object.entries(priceMetrics).map(([field,[title]])=>[field,[title+' · USD',usd]])),
   model_calls:[msg("Вызовы модели"),number],attempts:[msg("Попытки"),number],
   generations:[msg("Генерации"),number],model_success:[msg("Успешность модели"),pct],
   requests:[msg("Запросы"),number],errors:[msg("Ошибки и обрывы"),number],
@@ -156,7 +168,8 @@ const averages={
     .map(([id,title])=>['service.'+id,[title,ms]]))
 };
 function chartChoices(data,selected){
-  const main=Object.entries(charts).map(([field,[title]])=>[field,title]);
+  const main=Object.entries(charts).filter(([field])=>!priceMetrics[field]||data.total.cost?.[field]!=null||field===selected)
+    .map(([field,[title]])=>[field,title]);
   const measured=Object.entries(averages).filter(([field])=>data.metrics[field]||field===selected)
     .map(([field,[title]])=>[field,title]);
   return options(main)+(measured.length?'<optgroup label="'+msg("Среднее за запрос")+'">'+options(measured)+'</optgroup>':'');
@@ -185,6 +198,7 @@ function chart(report,field) {
     if(!row.requests&&(row.quality?.lost||report.covered_ms[i]<report.step))return null;
     if(row.work_samples<row.requests&&['model_calls','attempts','generations','model_success'].includes(field))return null;
     if(field==='error_rate')return row.requests?row.errors/row.requests:null;
+    if(priceMetrics[field])return row.cost?.[field]??null;
     if(averages[field]){
       const [sum,count]=row.metrics?.[field]||[];
       return count?sum/count:null;
@@ -193,9 +207,10 @@ function chart(report,field) {
   });
   const kind=format===pct?'area':
     ['requests','errors','attempts','model_calls','generations','input','output','cached'].includes(field)?'bars':'line';
-  const peak=Math.max(...values.filter(Number.isFinite),0);
+  const peak=Math.max(...values.filter(Number.isFinite));
   const x=i=>stamp(report.start+i*report.step,report.step);
-  const samples=row=>field==='input'?row.metrics?.prompt_tokens?.[1]:field==='output'?row.metrics?.completion_tokens?.[1]:
+  const samples=row=>priceMetrics[field]?row.cost?.[priceMetrics[field][1]]:
+      field==='input'?row.metrics?.prompt_tokens?.[1]:field==='output'?row.metrics?.completion_tokens?.[1]:
       field==='ttfb_ms'?row.ttfb_samples:['p50_ms','p95_ms'].includes(field)?row.duration_samples:
       averages[field]?row.metrics?.[field]?.[1]:field==='model_success'?row.model_calls:field.startsWith('ttft')?row.ttft_samples:
       ['hit_rate','cached'].includes(field)?row.cache_samples:
@@ -231,9 +246,24 @@ function plotPanel(id,heading){
   return '<div class="plot ui-chart"><div class="detailAction plotHead">'+heading+'<span></span></div>'+
     '<div class="plotBody" id="'+id+'"></div></div>';
 }
-function breakdown(data) {
+function costSummary(t){
+  const setup='<a href="#models">'+msg("Модели")+' → '+msg("Тарифы модели")+'</a>';
+  if(!t.cost)return '<p class="help priceHelp">'+msg("Расходы")+' · '+msg("Нет данных")+' · '+setup+'</p>';
+  const c=t.cost;
+  const values=Object.entries(priceMetrics).map(([field,[title,count]])=>
+    '<div><dt>'+title+'</dt><dd>'+esc(usd(c[field]))+'</dd><small>'+msg("Вызовы")+' · '+number(c[count])+' / '+number(t.model_calls)+'</small></div>').join('');
+  const note=c.reference_only_calls?msg("Без местного тарифа экономия равна цене облака. Электричество и оборудование не учтены."):'';
+  return '<section class="sheet spend"><div class="detailAction"><h2>'+msg("Оценка расходов")+'</h2>'+setup+
+    '</div><dl>'+values+'</dl>'+(note?'<p class="help">'+note+'</p>':'')+'</section>';
+}
+function breakdown(data,prices=false) {
   const field=statsQuery.group;
   function row(title,s,metrics,footer=false){
+    if(prices){
+      const first=footer?'<th scope="row">'+title+'</th>':'<td>'+title+'</td>';
+      return '<tr>'+first+Object.entries(priceMetrics).map(([field,[,count]])=>'<td>'+esc(usd(s.cost?.[field]))+
+        '<small>'+number(s.cost?.[count]??0)+' / '+number(s.model_calls)+'</small></td>').join('')+'</tr>';
+    }
     const seconds=metrics?.['service.audio_seconds']?.[0];
     const [sum,count]=metrics?.['service.rtf']||[];
     const audio=seconds>0?'<small>'+number(seconds)+' '+msg('с')+(count?' · RTF '+timeFmt.format(sum/count):'')+'</small>':'';
@@ -252,8 +282,10 @@ function breakdown(data) {
   const total=data.groups_total||data.total;
   const title=data.group_count>data.groups.length?msg("Итого по всем группам"):msg("Итого");
   const footer=row(title,total,total.metrics||data.metrics,true);
-  return (rows?'<table><thead><tr><th>'+dimensions[field]+"</th><th>"+msg("Вызовы")+"</th><th class=\"wide\">"+msg("Сбои")+"</th>"+
-    "<th class=\"wide\">"+msg("Вход")+"</th><th class=\"wide\">"+msg("Выход")+"</th><th>"+msg("Кеш")+"</th><th>"+msg("Ответ p95")+"</th><th class=\"wide\">ZATO p95</th></tr></thead><tbody>"+rows+'</tbody><tfoot>'+footer+'</tfoot></table>':
+  const columns=prices?Object.values(priceMetrics).map(([title])=>'<th>'+title+'</th>').join(''):
+    "<th>"+msg("Вызовы")+"</th><th class=\"wide\">"+msg("Сбои")+"</th>"+
+    "<th class=\"wide\">"+msg("Вход")+"</th><th class=\"wide\">"+msg("Выход")+"</th><th>"+msg("Кеш")+"</th><th>"+msg("Ответ p95")+"</th><th class=\"wide\">ZATO p95</th>";
+  return (rows?'<table'+(prices?' class="costTable"':'')+'><thead><tr><th>'+dimensions[field]+'</th>'+columns+'</tr></thead><tbody>'+rows+'</tbody><tfoot>'+footer+'</tfoot></table>':
     "<p>"+msg("По выбранным условиям запросов пока нет.")+"</p>")+
     (data.group_count>data.groups.length?"<p>"+msg("Первые 200 групп из")+" "+number(data.group_count)+" "+msg("по числу запросов.")+"</p>":'');
 }
@@ -522,11 +554,13 @@ function drawReport(data) {
       '<button type="button" value="'+id+'" data-group="'+id+'" aria-pressed="'+(statsQuery.group===id)+'">'+title+'</button>').join('');
     const chooser='<select class="ui-control" id="chooseMetric" aria-label="'+msg("Метрика на графике")+'"></select>';
     root.innerHTML='<div data-part="warning"></div><div data-part="summary"></div><details class="sheet insights"><summary>' + msg("Что изменилось и где задержка") + '</summary><div data-part="insights"></div><details><summary>' + msg("Как читать показатели") + '</summary><div data-part="notes"></div></details></details>'+
-      '<section class="sheet plots">'+plotPanel('requestsPlot','<h3>'+charts.requests[0]+'</h3>')+
+      '<div data-part="cost"></div><section class="sheet plots">'+plotPanel('requestsPlot','<h3>'+charts.requests[0]+'</h3>')+
       plotPanel('cachePlot','<h3>'+charts.hit_rate[0]+'</h3>')+plotPanel('thirdPlot',chooser)+'</section>'+
       "<section class=\"sheet split\"><div class=\"detailAction\"><h2>"+msg("Сравнение")+"</h2>"+
       "<vetka-segments aria-label=\""+msg("Группировать по")+"\">"+tabs+'</vetka-segments></div>'+
-      '<div data-part="filters" class="comparisonFilters"></div><div data-part="groups"></div></section>'+
+      '<div class="comparisonTools"><div data-part="filters" class="comparisonFilters"></div>'+
+      '<select hidden class="ui-control" id="compareView" aria-label="'+msg("Сравнение")+'">'+
+      options([['traffic',msg("Запросы")],['prices',msg("Расходы")]])+'</select></div><div data-part="groups"></div></section>'+
       '<details class="sheet cacheCompare" hidden><summary>'+msg("Кеш по приложениям")+'</summary>'+
       '<label>'+msg("Модель, узел и размер входа")+'<select class="ui-control" id="cacheBand"></select></label>'+
       '<div data-part="cacheRows"></div></details>'+analysisPanel()+'<div data-part="metrics"></div><div data-part="nodes"></div>'+
@@ -584,6 +618,7 @@ function drawReport(data) {
   const missing=data.node_dropped?'<p class="warn">'+msg("Пропущено замеров узлов")+' · '+number(data.node_dropped)+'</p>':'';
   update(part('warning'),warning+unavailable+missing+marks);
   update(part('summary'),summary);
+  update(part('cost'),costSummary(t));
   update(part('notes'),notes);
   renderCache(data,part('cacheRows'));
   update(part('insights'),insights(data)+failureSummary(t.failure_counts));
@@ -609,7 +644,10 @@ function drawReport(data) {
   choose.onchange();
   const focused=document.activeElement;
   update(part('filters'),comparisonFilters(data));
-  update(part('groups'),breakdown(data));
+  const view=$('compareView');
+  view.hidden=!(data.groups_total||t).cost;
+  view.onchange=()=>update(part('groups'),breakdown(data,!view.hidden&&view.value==='prices'));
+  view.onchange();
   if(!focused.isConnected&&focused.matches('.drill,[data-remove-filter],[data-clear-filters]')){
     const next=[...part('groups').querySelectorAll('.drill')].find(el=>
       el.dataset.field===focused.dataset.field&&el.dataset.label===focused.dataset.label);

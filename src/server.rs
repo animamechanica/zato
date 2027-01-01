@@ -1093,6 +1093,48 @@ impl Runtime {
                     _moving = moving;
                     (next, state, mutation)
                 }
+                Change::Prices {
+                    id,
+                    mut pricing,
+                    reason,
+                } => {
+                    if pricing.is_empty() || reason.trim().is_empty() || reason.len() > 512 {
+                        return Err(INVALID);
+                    }
+                    let mut doc = old.bundle.document.clone();
+                    let node = doc["registry.yaml"]["deployments"]
+                        .as_array_mut()
+                        .ok_or(INVALID)?
+                        .iter_mut()
+                        .find(|d| d["id"] == id)
+                        .ok_or(INVALID)?;
+                    for o in node["offerings"].as_array_mut().ok_or(INVALID)? {
+                        if let Some(price) = pricing.remove(o["id"].as_str().ok_or(INVALID)?) {
+                            if o["approved"] != true {
+                                return Err(INVALID);
+                            }
+                            if price == Default::default() {
+                                o.as_object_mut().ok_or(INVALID)?.remove("pricing");
+                            } else {
+                                o["pricing"] = json!(price);
+                            }
+                        }
+                    }
+                    if !pricing.is_empty() {
+                        return Err(INVALID);
+                    }
+                    let bundle = self.stage_capacity(&old, doc).await?;
+                    let mut state = old.activation.clone();
+                    if bundle.digest != old.bundle.digest {
+                        state.previous_digest = Some(old.bundle.digest.clone());
+                    }
+                    let next = Prepared {
+                        rules: old.rules.clone(),
+                        bundle,
+                        upstreams: old.upstreams.clone(),
+                    };
+                    (next, state, Mutation::Settings(id, reason))
+                }
                 Change::Node {
                     id,
                     reason,
@@ -1232,6 +1274,11 @@ fn effective(rules: &crate::sharing::Sharing, state: &Activation) -> Arc<crate::
     Arc::new(merged)
 }
 pub enum Change {
+    Prices {
+        id: String,
+        pricing: BTreeMap<String, zato::pricing::Pricing>,
+        reason: String,
+    },
     Group(groups::Edit),
     Credential(String, Box<Upstream>, tempfile::TempPath),
     Sync(String),

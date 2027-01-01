@@ -1,6 +1,27 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "rate": { "type": "number", "minimum": 0, "maximum": 1000000000 },
+    "rates": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "description": "USD per indicated unit. Zero is an explicit free rate.",
+      "properties": {
+        "input_per_million": { "$ref": "#/$defs/rate" },
+        "output_per_million": { "$ref": "#/$defs/rate" },
+        "cache_read_per_million": { "$ref": "#/$defs/rate" },
+        "cache_write_per_million": { "$ref": "#/$defs/rate" },
+        "audio_per_minute": { "$ref": "#/$defs/rate" },
+        "characters_per_million": { "$ref": "#/$defs/rate" },
+        "per_request": { "$ref": "#/$defs/rate" }
+      }
+    },
+    "pricing": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "rate": { "$ref": "#/$defs/rates" },
+        "reference": { "$ref": "#/$defs/rates" }
+      }
+    },
     "tokenHints": {
       "type": "object",
       "additionalProperties": false,
@@ -282,6 +303,8 @@
                   "type": "boolean"
                 },
                 "token_hints": { "$ref": "#/$defs/tokenHints" },
+                "pricing": { "$ref": "#/$defs/pricing" },
+                "provider_pricing": { "$ref": "#/$defs/rates" },
                 "provider_tokens": { "$ref": "#/$defs/tokenHints" },
                 "domains": {
                   "type": "object",

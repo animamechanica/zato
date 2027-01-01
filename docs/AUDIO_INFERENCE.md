@@ -167,6 +167,13 @@ live capture. Without revisions the client sends 24000 Hz.
 
 ## Accounting
 
+Set [model pricing](AGENT_API.md#pricing)
+separately for each node and operation. The USD rate per minute uses the
+measured recording length or Realtime audio sent, excluding idle time.
+Speech synthesis uses the number of input characters. A reference price
+of 0.006 USD per minute gives a cloud estimate of 0.36 USD for one hour.
+
+
 In Analytics filter by key, operation, provider, requested model or
 resolved model. The same filters work on `POST /admin/v1/analytics`.
 `active_realtime` is a current count. Closed sessions and HTTP requests

@@ -47,7 +47,9 @@ pub struct Usage {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub service: BTreeMap<&'static str, Value>,
     #[serde(skip)]
-    from_timings: bool,
+    pub(crate) from_timings: bool,
+    #[serde(skip)]
+    pub(crate) reported_usd: Option<f64>,
 }
 
 impl Usage {
@@ -108,6 +110,7 @@ impl Usage {
     pub fn from_embeddings(raw: &Value) -> Self {
         let prompt_tokens = raw["prompt_tokens"].as_u64();
         Self {
+            reported_usd: crate::pricing::reported(raw),
             prompt_tokens,
             complete: prompt_tokens.is_some()
                 && raw
@@ -119,6 +122,7 @@ impl Usage {
 
     fn audio_duration(&mut self, body: &Value) -> Option<f64> {
         let usage = &body["usage"];
+        self.reported_usd = crate::pricing::reported(usage);
         let seconds = [
             body["duration"].as_f64(),
             usage["seconds"]
@@ -257,6 +261,7 @@ impl Usage {
                     .is_some_and(|(n, total)| n <= total))
             && (reasoning.is_none() || output_text.is_some());
         Self {
+            reported_usd: crate::pricing::reported(raw),
             prompt_tokens: input,
             completion_tokens: output,
             input_uncached,
@@ -648,6 +653,7 @@ impl Diagnostics {
     }
 }
 pub struct Trace {
+    pub quote: Option<Box<crate::pricing::Quote>>,
     pub diagnostics: Diagnostics,
     downstream: Duration,
     header_wait: Duration,
@@ -699,6 +705,7 @@ impl Trace {
         path: &str,
     ) -> Self {
         let trace = Self {
+            quote: None,
             diagnostics: Diagnostics::default(),
             downstream: Duration::ZERO,
             header_wait: Duration::ZERO,

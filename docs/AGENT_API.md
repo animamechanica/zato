@@ -928,6 +928,72 @@ grant = {
 }
 ```
 
+<a id="pricing"></a>
+
+## Estimate spending and local savings
+
+Open **Models → select a model → Model pricing**. Choose the node and
+operation when a model has several routes. Enter USD rates in **My rate**
+or leave the entire column empty to use server prices. Enter **0** for a
+free rate. For private processing, use **Cloud cost** to compare the
+same usage against another tariff. This sends no requests to the cloud.
+
+For automation, read `GET deployments/{id}/settings`. Match an approved
+offer by its model and operation and use its **offer ID**. Send a separate
+`POST deployments/{id}/settings` with the quoted revision in `If-Match`.
+This example uses illustrative rates for two offers on the same node.
+
+```json
+{
+  "pricing": {
+    "local.chat": {
+      "rate": {"input_per_million": 0.1, "output_per_million": 0.4},
+      "reference": {"input_per_million": 1, "output_per_million": 4, "cache_read_per_million": 0.25}
+    },
+    "local.stt": {"reference": {"audio_per_minute": 0.006}}
+  },
+  "reason": "Compare the local models with cloud pricing"
+}
+```
+
+Each entry replaces both manual rates for that offer. Send `{}` as the
+value of an offer ID to clear them. Other offers and runtime settings stay
+unchanged. A conflicting revision returns 412. Read the new settings before
+retrying. Prices apply to new calls, including streams, at route selection.
+Changing prices leaves historical totals unchanged.
+
+* Specify input and output per million tokens, or just input for embeddings.
+  `cache_read_per_million` and `cache_write_per_million` replace the input
+  price for the corresponding tokens. Missing cache counts use the regular
+  price. Output already includes reasoning tokens.
+* Use `audio_per_minute` for recorded audio and Realtime, and
+  `characters_per_million` for speech synthesis. A fixed `per_request`
+  amount can be added to any rate or used alone.
+* A manual `rate` takes precedence over an explicit `usage.cost_usd` or
+  `usage.cost` with `usage.currency` set to `USD`, then `provider_pricing`.
+  The latter comes from the model's `pricing` in the last successful
+  `/v1/models` scan, falling back to the imported snapshot before a scan.
+  Refresh the node after a price change. ZATO accepts the units above or
+  the flat USD rates used by OpenRouter
+  per token (`prompt`, `completion`, `input_cache_read`, `input_cache_write`)
+  and per `request`. Unsupported currencies, conditional tariffs and unknown
+  nonzero charges are skipped.
+
+**Analytics → Comparison → Spend** shows estimates and coverage by key,
+node, model or any other dimension. `POST analytics` includes the optional
+`cost` object in `total`, `series[]`, `groups[].stats` and `groups_total`.
+`estimated_usd`, `cloud_usd` and `savings_usd` each have a separate count
+(`priced_calls`, `cloud_calls`, `savings_calls`). Compare these counts with
+`model_calls`. Missing rates or usage leave the corresponding amount unknown.
+Savings are the cloud estimate minus the cost of the same local calls.
+They can be negative. With a reference alone, the comparison assumes zero
+local fees and counts these calls in `reference_only_calls`. Hardware and
+power costs require a manual rate.
+
+These are usage estimates. Failed requests, interrupted streams without
+final counts and history gaps can leave totals incomplete. A provider invoice
+may include additional charges. Request details show the price source.
+
 <a id="stats"></a>
 
 ## Investigate latency and usage

@@ -167,6 +167,14 @@ function detailActions(section,item) {
     if(item.discovery)$('openInventory').onclick=()=>inventory(item);
   }
   if(section==='models'){
+    const prices=document.createElement('button');
+    prices.type='button';
+    prices.id='editPrices';
+    prices.className='ui-button secondary';
+    prices.innerHTML=icon('chart')+msg("Тарифы модели");
+    const revision=snapshot.config.revision;
+    prices.onclick=()=>editPrices(item,revision);
+    $('detail').append(prices);
     const ops=new Set(item.offers.filter(isApp).map(o=>o.operation));
     for(const op of ops){
       const button=document.createElement('button');
@@ -195,6 +203,70 @@ function detailActions(section,item) {
   button.onclick=open;
   if(section==='nodes')$('detail').prepend(button);
   else $('detail').append(button);
+}
+function editPrices(model,revision,index=0) {
+  const offer=model.offers[index];
+  const op=offer.operation;
+  const local=!offer.external&&offer.processing_chain_private;
+  const columns=local?['rate','reference']:['rate'];
+  const headings={rate:msg("Мой тариф"),reference:msg("В облаке")};
+  const tokens=isText(offer)||op==='decision.evaluate';
+  const fields=[];
+  if(tokens){
+    fields.push(['input_per_million',msg("Входные токены")]);
+    if(op!=='text.embed')fields.push(['output_per_million',msg("Выходные токены")]);
+    fields.push(['cache_read_per_million',msg("Чтение кеша")],['cache_write_per_million',msg("Запись в кеш")]);
+  }else if(op==='audio.speak')fields.push(['characters_per_million',msg("За 1 млн символов")]);
+  else if(op.startsWith('audio.'))fields.push(['audio_per_minute',msg("За минуту аудио")]);
+  fields.push(['per_request',msg("За вызов")]);
+  const route=o=>nodeLabel(o.node)+' · '+(textOperations[o.operation]?.[0]||o.operation);
+  const selector=model.offers.length===1?code(model.id+' · '+route(offer)):
+    code(model.id)+'<label>'+msg("Узел и операция")+'<select id="priceRoute">'+options(model.offers.map((o,i)=>[String(i),route(o)]),String(index))+'</select></label>';
+  const rows=fields.map(([field,label])=>'<span>'+label+'</span>'+columns.map(col=>{
+    const current=offer.pricing?.[col]?.[field];
+    return '<input id="'+col+'-'+field+'" inputmode="decimal" type="text" maxlength="32" aria-label="'+
+      esc(headings[col]+' · '+label)+'" placeholder="—" value="'+(current??'')+'">';
+  }).join('')).join('');
+  const hint=msg("Без своего тарифа используется цена сервера. 0 означает бесплатно.");
+  const provider=offer.provider_pricing;
+  const detected=provider?'<p class="help">'+msg("Тариф сервера")+' · '+
+    fields.filter(([f])=>provider[f]!=null).map(([f,label])=>label+' '+usd(provider[f])).join(' · ')+'</p>':'';
+  form(msg("Тарифы модели"),'chart',selector+
+    '<div class="priceGrid'+(local?' local':'')+'"><strong>USD</strong>'+
+    columns.map(col=>'<strong>'+headings[col]+'</strong>').join('')+rows+'</div>'+
+    detected+'<p class="help">'+(tokens?msg("Цены за 1 млн токенов. Без отдельной цены кеш считается по тарифу входа.")+' ':'')+
+    hint+(local?' '+msg("Облачный тариф нужен только для сравнения."):'')+'</p>',
+    msg("Сохранить"),async()=>{
+      const pricing={};
+      for(const col of columns){
+        const prices={};
+        for(const [field] of fields){
+          const input=$(col+'-'+field);
+          const raw=input.value.trim().replace(',','.');
+          if(!raw)continue;
+          if(!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)||Number(raw)>1e9||
+              (Number(raw)===0&&/[1-9]/.test(raw.split(/e/i)[0])))
+            return feedback(msg("Введите неотрицательную цену в USD."),input);
+          prices[field]=Number(raw);
+        }
+        if(tokens&&Object.keys(prices).some(k=>k!=='per_request')){
+          for(const [field] of fields.filter(([k])=>k==='input_per_million'||k==='output_per_million')){
+            if(prices[field]==null)return feedback(msg("Заполните основные цены за токены. Для бесплатных укажите 0."),$(col+'-'+field));
+          }
+        }
+        if(Object.keys(prices).length)pricing[col]=prices;
+      }
+      await api(admin+'deployments/'+encodeURIComponent(offer.node)+'/settings',
+        {pricing:{[offer.id]:pricing},reason:'Model pricing · '+offer.id},revision);
+      await complete(msg("Тарифы сохранены для новых запросов"));
+    });
+  if($('priceRoute')){
+    const select=$('priceRoute');
+    select.onchange=()=>editPrices(model,revision,Number(select.value));
+    $('edit').addEventListener('input',()=>{
+      select.disabled=[...$('edit').querySelectorAll('input')].some(i=>i.value!==i.defaultValue);
+    });
+  }
 }
 function stepper(id,label,value,max,min=1) {
   const attrs=max==null?'placeholder="'+msg("Авто")+'" aria-describedby="'+(id==='tokens'?'chatHints':'previewHints')+'"':

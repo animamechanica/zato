@@ -17,6 +17,7 @@ ASR, LIVE, DIAR, VAD, VOICE = ("audio." + s for s in
                                ("transcribe", "realtime", "diarize", "vad", "embed.speaker"))
 CATALOG = [
     dict(id="recognizer", capabilities=["transcription", "realtime"], revision="rev-2",
+         pricing=dict(audio_per_minute=0.006, currency="USD"),
          response_formats=["json", "verbose_json", "ambient_json"], max_seconds=2),
     dict(id="joint", capabilities=["transcription", "diarization"],
          response_formats=["diarized_json"], max_seconds=3600),
@@ -94,10 +95,14 @@ def exercise(server, admin, data, op):
     imports.extend(dict(model=r["id"]) for r in CATALOG[1:])
     draft = probe(audio_imports=imports)
     offers = {o["model"]: o for o in draft["offers"]}
+    assert offers["speech"]["provider_pricing"] == {"audio_per_minute": 0.006}
     assert offers["turns"]["limits"]["max_input_bytes"] == 256 << 20
     assert offers["joint"]["limits"]["max_audio_seconds"] == 3600
     assert offers["vector"]["audio_response_model"] == "vendor/vector"
-    change(admin, op, rev, CONFIG+"/activate", dict(digest=draft["digest"]))
+    active = change(admin, op, rev, CONFIG+"/activate", dict(digest=draft["digest"]))
+    change(admin, op, active["revision"], ADMIN+"/deployments/private/settings",
+           dict(pricing={offers["joint"]["id"]: dict(reference=dict(audio_per_minute=0.012))},
+                reason="compare speech prices"))
     wait_until(lambda: call(admin, CONSOLE, op)["nodes"][0]["state"] == "ready")
     def grant(models, operations):
         return issue(admin, op, providers=["private"], models=models, operations=operations,
@@ -154,6 +159,14 @@ def exercise(server, admin, data, op):
     wait_until(lambda: report(worker)["metrics"].get("service.preemptions") == [1,1])
     for key in (device, worker):
         r = report(key)
+        cost = r["total"]["cost"]
+        if key == worker:
+            assert cost["priced_calls"] == 0 and cost["estimated_usd"] is None
+            assert cost["cloud_usd"] == cost["savings_usd"] == 0.0004
+        else:
+            assert cost["priced_calls"] == 1 and cost["estimated_usd"] == 0.0002
+            assert cost["cloud_usd"] is None and cost["savings_usd"] is None
+        assert r["groups"][0]["stats"]["cost"] == cost
         assert r["metrics"]["service.audio_seconds"] == [2,1]
         assert r["metrics"]["service.rtf"][0] > 0
         assert r["groups"][0]["metrics"]["service.audio_seconds"] == [2,1]

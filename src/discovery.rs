@@ -29,6 +29,7 @@ use std::{
 use zato::registry::revision_family as family;
 use zato::{
     auth::DiscoveryMode as Mode,
+    pricing::{Pricing, Quote, Rates},
     registry::{Bundle, CHAT, Deployment, EMBED, Offer, RESPONSES, TokenHints},
 };
 
@@ -46,6 +47,7 @@ struct Scan {
     ids: BTreeSet<String>,
     profiles: HashMap<String, Vec<String>>,
     tokens: HashMap<String, TokenHints>,
+    prices: HashMap<String, Rates>,
     media: HashMap<String, Vec<String>>,
     audio_info: HashMap<String, audio::Info>,
     audio: HashMap<String, &'static str>,
@@ -208,7 +210,35 @@ fn advertised_tokens(row: &Value) -> TokenHints {
 }
 
 impl Cache {
-    // Catalog and console only. No lookups on the inference path.
+    fn rates(&self, d: &Deployment, o: &Offer) -> Option<Rates> {
+        let scans = self.scans.lock().unwrap();
+        match scans.get(&d.id).filter(|s| s.checked != 0) {
+            Some(s) => s.prices.get(&o.upstream_model)?.for_operation(&o.operation),
+            None => o.provider_pricing,
+        }
+    }
+
+    pub fn quote(&self, d: &Deployment, o: &Offer) -> Option<Box<Quote>> {
+        let manual = o.pricing;
+        let provider = if manual.rate.is_none() {
+            self.rates(d, o)
+        } else {
+            None
+        };
+        (manual != Pricing::default() || provider.is_some())
+            .then(|| Box::new(Quote { manual, provider }))
+    }
+
+    pub fn describe_pricing(&self, row: &mut Value, d: &Deployment, o: &Offer) {
+        if o.pricing != Pricing::default() {
+            row["pricing"] = json!(o.pricing);
+        }
+        if let Some(rate) = self.rates(d, o) {
+            row["provider_pricing"] = json!(rate);
+        }
+    }
+
+    // Token hints are only for the catalog and console.
     pub fn provider_tokens(
         &self,
         d: &Deployment,
@@ -357,6 +387,20 @@ async fn read(
     }
     Ok(bytes)
 }
+impl Scan {
+    fn price_offer(&self, offer: &mut Value) {
+        if let Some(rate) = self
+            .prices
+            .get(offer["upstream_model"].as_str().unwrap_or_default())
+            .and_then(|rate| rate.for_operation(offer["operation"].as_str()?))
+        {
+            offer["provider_pricing"] = json!(rate);
+        } else if let Some(o) = offer.as_object_mut() {
+            o.remove("provider_pricing");
+        }
+    }
+}
+
 async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault> {
     if let Some(id) = &upstream.gateway {
         return relay::inventory(upstream, id).await;
@@ -390,6 +434,9 @@ async fn inventory(upstream: &crate::transport::Upstream) -> Result<Scan, Fault>
             .profiles
             .insert(id.to_owned(), connect::profiles(row, upstream.external));
         catalog.tokens.insert(id.to_owned(), advertised_tokens(row));
+        if let Some(rate) = Rates::advertised(row) {
+            catalog.prices.insert(id.to_owned(), rate);
+        }
         catalog
             .media
             .insert(id.to_owned(), crate::chat::media::advertised(row));

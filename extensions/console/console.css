@@ -288,6 +288,15 @@ dd {text-align:right;font:13px/1.6 var(--font-mono);overflow-wrap:anywhere}
 #nodeGroup svg {width:15px;height:15px;color:var(--muted-foreground)}
 .nodeModels dt,.nodeModels dd>div {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .modelHints {display:grid;min-width:0;gap:3px}
+.priceGrid {display:grid;grid-template-columns:1fr minmax(0,1.25fr);gap:10px 12px;align-items:center;font-size:14px}
+.priceGrid.local {grid-template-columns:minmax(0,1.1fr) repeat(2,minmax(0,1fr))}
+.priceGrid :is(span,strong) {overflow-wrap:anywhere}
+.priceGrid strong:not(:first-child) {text-align:center}
+.priceGrid input.ui-control {text-align:right;padding-inline:10px;font-variant-numeric:tabular-nums}
+.priceGrid span:last-of-type {color:var(--muted-foreground)}
+#detail form:has(.priceGrid) {gap:12px}
+#detail form:has(.priceGrid)>code {overflow-wrap:anywhere}
+#detail form:has(.priceGrid) .footer {position:static}
 .tokenAdvice {white-space:pre-line;overflow-wrap:anywhere}
 .tokenNotes,#tokenSettings {display:block;overflow-wrap:anywhere}
 .tokenNotes summary {cursor:pointer;font-weight:750}
@@ -724,6 +733,28 @@ label.localePicker {position:relative;display:inline-flex;align-items:center;jus
 #moreFilters>div {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:8px}
 .workCounts {display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:14px;font-size:14px}
 .workCounts span {white-space:nowrap}
+.spend a,.priceHelp a {color:inherit;text-decoration:underline;text-underline-offset:3px;font-size:14px}
+.spend dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-block:12px 4px}
+.spend dl>div {display:grid;grid-template-columns:1fr;border:0;padding:0;gap:4px}
+.spend dt {font-weight:750}
+.spend dd {text-align:left;font:850 clamp(20px,3cqw,30px)/1.2 var(--font-sans);font-variant-numeric:tabular-nums}
+.spend small {font-size:13px;color:var(--muted-foreground)}
+.spend p {margin-top:12px}
+.comparisonTools {display:flex;align-items:start;gap:12px;flex-wrap:wrap}
+#compareView {width:auto;max-width:100%;margin-left:auto;margin-bottom:8px;min-height:36px;font-size:14px}
+#report .costTable :is(th,td):not(:first-child) {white-space:normal;overflow-wrap:anywhere}
+@container(max-width:680px){
+  .spend dl {grid-template-columns:1fr;gap:12px}
+  .spend dl>div {grid-template-columns:1fr auto;align-items:baseline}
+  .spend dd {text-align:right}
+  .spend small {grid-column:1/-1}
+  #report .split .costTable :is(th,td):nth-last-child(2) {padding-right:0}
+}
+@container(max-width:440px){
+  #report .costTable tr {grid-template-columns:repeat(3,minmax(0,1fr));column-gap:5px}
+  #report .costTable :is(th,td):nth-child(3) {text-align:center}
+  #report .costTable td {font-size:13px}
+}
 .configurationKey::before {content:'▼';margin-right:6px;color:var(--foreground)}
 #report .split vetka-segments {display:grid;grid-template-columns:repeat(10,auto);flex:1 1 max-content;min-width:0;border-radius:20px}
 #report .split vetka-segments button {padding-inline:6px;font-size:14px}

@@ -142,6 +142,7 @@ pub async fn open(
         return Err(UNAVAILABLE);
     }
     trace.model_revision(s.bundle.registry.model(&o.model));
+    trace.quote = s.discovery.quote(d, o);
     trace.attempt(&q.model, &o.model, &d.provider, &d.id, 0);
     let start = Instant::now();
     let result = timeout(WRITE, trace.upstream(request.send())).await;

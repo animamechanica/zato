@@ -167,6 +167,14 @@ class LaunchTests(unittest.TestCase):
         jsonschema.validate(update, schema)
         jsonschema.validate({k: v for k, v in update.items() if k != 'name'}, schema)
         jsonschema.validate(update | {'token_hints': {'a.chat': {'output': 512}, 'a.respond': {}}}, schema)
+        prices = dict(reason='Compare local calls with a cloud model',
+                      pricing={'a.chat': {'reference': {'input_per_million': 1, 'output_per_million': 4}}})
+        jsonschema.validate(prices, schema)
+        jsonschema.validate(dict(prices, pricing={'a.chat': {}}), schema)
+        for invalid in [prices | update, dict(prices, pricing={}),
+                        dict(prices, pricing={'a.chat': {'rate': {'per_request': -1}}})]:
+            with self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate(invalid, schema)
         for invalid in [dict(token_hints={'a.chat': {'context': 0}}), dict(base_url='https://other.example'), dict(auth_mode='none'),
                         dict(name='я'*81), dict(name='node\n'), dict(reason=' '),
                         dict(max_inflight=0), dict(timeout_secs=91), dict(draining=1)]:

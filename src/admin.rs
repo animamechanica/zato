@@ -135,6 +135,7 @@ async fn console(State(s): State<Shared>, h: HeaderMap) -> Result<Json<Value>, F
                         "features":o.features, "limit":o.limits.max_inflight
                     });
                     s.discovery.describe_tokens(&mut row, d, o);
+                    s.discovery.describe_pricing(&mut row, d, o);
                     offers.push(row);
             }
             let aliases: Vec<_> = r
@@ -475,6 +476,7 @@ async fn node_details(
                 row["token_hints"] = json!(o.token_hints);
                 row["provider_tokens"] = json!(s.discovery.provider_tokens(d, o).0);
             }
+            s.discovery.describe_pricing(&mut row, d, o);
             row
         })
         .collect();
@@ -519,8 +521,23 @@ async fn edit_node(
     req: Request,
 ) -> Result<Json<Value>, Fault> {
     let rev = expected(&h)?;
-    let (
-        EditNode {
+    #[derive(Deserialize)]
+    #[serde(untagged, deny_unknown_fields)]
+    enum Edit {
+        Prices {
+            pricing: BTreeMap<String, zato::pricing::Pricing>,
+            reason: String,
+        },
+        Node(EditNode),
+    }
+    let (edit, _) = read_json(req, 65536).await?;
+    let change = match edit {
+        Edit::Prices { pricing, reason } => Change::Prices {
+            id,
+            pricing,
+            reason,
+        },
+        Edit::Node(EditNode {
             reserve_for,
             group_limit,
             offer_limits,
@@ -530,22 +547,20 @@ async fn edit_node(
             max_inflight,
             timeout_secs,
             reason,
+        }) => Change::Node {
+            id,
+            reason,
+            draining,
+            reserve_for,
+            group_limit,
+            offer_limits,
+            token_hints,
+            settings: Some(NodeSettings {
+                name,
+                max_inflight,
+                timeout_secs,
+            }),
         },
-        _,
-    ) = read_json(req, 65536).await?;
-    let change = Change::Node {
-        id,
-        reason,
-        draining,
-        reserve_for,
-        group_limit,
-        offer_limits,
-        token_hints,
-        settings: Some(NodeSettings {
-            name,
-            max_inflight,
-            timeout_secs,
-        }),
     };
     let s = app.publish(bearer(&h)?, rev, change).await?;
     Ok(Json(revision(&s)))
@@ -989,6 +1004,7 @@ async fn check_model(
     );
     trace.check_mode(check.stream, variant);
     trace.model_revision(s.bundle.registry.model(&o.model));
+    trace.quote = s.discovery.quote(d, o);
     trace.attempt(&o.model, &o.model, &d.provider, &d.id, len);
     let request = s.upstreams[&d.id]
         .routed(&binding.path, s.gateway_id, &[], o)?

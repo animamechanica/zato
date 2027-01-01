@@ -40,7 +40,7 @@ test-integration: python debug
 	    balancing buffers chat_agents chat_media connect decisions direct discovery \
 	    forecast guest_limits image_app images job_credentials jobs limits logging_options \
 	    media media_keepalive music_app nodes operator_session optional_media peers pilot \
-	    probe_pool publication qualified_models quickstart restore_private serve_lock sharing \
+	    pricing probe_pool publication qualified_models quickstart restore_private serve_lock sharing \
 	    shutdown speech stages telemetry tenants text transport upgrade; do \
 	    echo "== $$suite =="; $(PY) tests/$$suite.py; done
 	@if [ "$$(uname -s)" = Linux ]; then $(PY) tests/backup_crash.py; fi
@@ -51,7 +51,7 @@ browsers:
 
 test-browser: python debug browsers
 	@set -e; for browser in $(BROWSERS); do \
-	    for mode in default first review telemetry peers layout map; do \
+	    for mode in default first review telemetry peers layout map pricing; do \
 	        echo "== $$browser / $$mode =="; \
 	        set --; if [ "$$mode" != default ]; then set -- "--$$mode"; fi; \
 	        $(PY) tests/forms.py --browser "$$browser" "$$@"; \

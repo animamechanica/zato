@@ -663,10 +663,11 @@ paths:
     post:
       operationId: updateDeploymentSettings
       description: |
-        Replace the runtime settings and drain state in one audited revision.
+        Replace the runtime settings and drain state, or submit a pricing-only
+        edit for specific offers. Both forms create an audited revision.
         Use the quoted configuration revision from the same snapshot. Changes
-        survive restart and compatible activations. Group and offer limit
-        changes publish a validated package in the same revision. Other
+        survive restart and compatible activations. Group and offer limit,
+        token hint and pricing changes publish a validated package. Other
         edits preserve the digest. The certified origin, credentials and
         model bindings stay unchanged.
       parameters:
@@ -682,7 +683,9 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DeploymentUpdate'
+              oneOf:
+              - $ref: '#/components/schemas/DeploymentUpdate'
+              - $ref: '#/components/schemas/PricingUpdate'
             example:
               name: NeuralDeep
               draining: false
@@ -947,6 +950,9 @@ paths:
         models[].offers[].requires_private marks operations or profiles that
         require a private processing chain even for keys allowing external use.
         Offers describe published routes. See nodes[].state for current health.
+        Offers optionally carry pricing and provider_pricing as in deploymentSettings.
+        requests[].cost, when present, gives estimated_usd, cloud_usd,
+        savings_usd and source (manual, usage, catalog or null).
       responses:
         '200': {description: Operator dashboard snapshot}
   /admin/v1/console/inspect:
@@ -1316,6 +1322,22 @@ components:
         cache_input, cached, hit_rate, p50_ms, p95_ms, ttfb_ms, ttft_ms,
         ttft_samples]
       properties:
+        cost:
+          type: object
+          description: |
+            Present for measured USD estimates. Each total covers its own
+            sample count. Missing amounts are null. Savings are signed and
+            compare the same local calls with the cloud reference rate.
+          additionalProperties: false
+          properties:
+            estimated_usd: {type: [number, 'null'], minimum: 0}
+            cloud_usd: {type: [number, 'null'], minimum: 0}
+            savings_usd: {type: [number, 'null']}
+            priced_calls: {type: integer, minimum: 0}
+            cloud_calls: {type: integer, minimum: 0}
+            savings_calls: {type: integer, minimum: 0}
+            reference_only_calls: {type: integer, minimum: 0, description: Comparisons assuming zero local fees}
+          required: [estimated_usd, cloud_usd, savings_usd, priced_calls, cloud_calls, savings_calls, reference_only_calls]
         requests: {type: integer, minimum: 0}
         work_samples: {type: integer, minimum: 0}
         attempts: {type: integer, minimum: 0}
@@ -1621,6 +1643,46 @@ components:
       minimum: 1
       maximum: 90
       description: Seconds to wait for upstream Chat and Responses headers.
+    UnitPrice:
+      type: number
+      minimum: 0
+      maximum: 1000000000
+    Rates:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: |
+        USD per indicated unit. For token pricing supply both input and output
+        except for embeddings, which use input alone. Cache rates default to
+        the input rate. Use audio minutes for speech input, characters for TTS.
+        A per-call fee can stand alone or be added to usage-based charges.
+      properties:
+        input_per_million: {$ref: '#/components/schemas/UnitPrice'}
+        output_per_million: {$ref: '#/components/schemas/UnitPrice'}
+        cache_read_per_million: {$ref: '#/components/schemas/UnitPrice'}
+        cache_write_per_million: {$ref: '#/components/schemas/UnitPrice'}
+        audio_per_minute: {$ref: '#/components/schemas/UnitPrice'}
+        characters_per_million: {$ref: '#/components/schemas/UnitPrice'}
+        per_request: {$ref: '#/components/schemas/UnitPrice'}
+    Pricing:
+      type: object
+      additionalProperties: false
+      properties:
+        rate: {$ref: '#/components/schemas/Rates'}
+        reference:
+          $ref: '#/components/schemas/Rates'
+          description: Optional comparison tariff for private processing chains.
+    PricingUpdate:
+      type: object
+      additionalProperties: false
+      required: [pricing, reason]
+      properties:
+        reason: {type: string, pattern: '\S', maxLength: 512}
+        pricing:
+          type: object
+          minProperties: 1
+          description: Replace manual rates by approved offer ID on this node. Use an empty object for an ID to clear both rates. Other offers are unchanged.
+          additionalProperties: {$ref: '#/components/schemas/Pricing'}
     TokenHints:
       type: object
       additionalProperties: false
@@ -1658,6 +1720,8 @@ components:
               disabled: {type: boolean, description: Upstream model disabled on this node}
               token_hints: {$ref: '#/components/schemas/TokenHints'}
               provider_tokens: {$ref: '#/components/schemas/TokenHints'}
+              pricing: {$ref: '#/components/schemas/Pricing'}
+              provider_pricing: {$ref: '#/components/schemas/Rates'}
               model:
                 type: string
                 minLength: 1

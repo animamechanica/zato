@@ -52,6 +52,8 @@ pub(super) struct RecentRecord<'a> {
     pub output_limit_exceeded: Option<bool>,
     attempts: usize,
     usage: &'a Usage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost: Option<crate::pricing::Estimate>,
     context_chars: Option<&'a Context>,
     revision: i64,
     task_id: Option<&'a str>,
@@ -110,6 +112,11 @@ impl<'a> RecentRecord<'a> {
             output_limit_exceeded: limit.map(|(cap, actual)| actual > cap),
             attempts: t.attempts,
             usage: &t.usage,
+            cost: t
+                .quote
+                .as_deref()
+                .unwrap_or(&crate::pricing::Quote::EMPTY)
+                .estimate(&t.usage, outcome),
             context_chars: m.context_chars.as_ref(),
             revision: m.config_revision,
             task_id: m.task_id.as_deref(),

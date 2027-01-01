@@ -515,6 +515,7 @@ pub async fn connect(
         _ => return Err(INVALID),
     }
     let ms = start.elapsed().as_millis();
+    catalog.price_offer(&mut offer);
     model["output_fingerprint"] = offer["output_fingerprint"].clone();
     let reg = &mut doc["registry.yaml"];
     reg["models"].as_array_mut().ok_or(INVALID)?.push(model);

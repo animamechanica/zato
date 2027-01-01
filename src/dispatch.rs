@@ -178,6 +178,7 @@ pub async fn send(
             .filter(|t| !t.is_zero())
             .ok_or(TIMEOUT)?;
         trace.model_revision(s.bundle.registry.model(&o.model));
+        trace.quote = s.discovery.quote(d, o);
         trace.attempt(
             &q.model,
             &o.model,

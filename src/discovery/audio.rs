@@ -379,6 +379,7 @@ pub(super) async fn prepare(
                 }
                 _ => return Err(INVALID),
             }
+            catalog.price_offer(&mut offer);
             doc["registry.yaml"]["deployments"]
                 .as_array_mut()
                 .ok_or(INVALID)?

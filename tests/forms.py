@@ -131,11 +131,18 @@ def main():
     parser.add_argument("--telemetry", action="store_true")
     parser.add_argument("--peers",action="store_true")
     parser.add_argument("--layout", action="store_true")
+    parser.add_argument("--pricing", action="store_true")
     parser.add_argument("--walk", action="store_true")
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
+        if args.pricing:
+            from core import issue
+            with gateway(root, {"a": a}, extra=operations, stderr_logs=False) as (data, admin, op, _):
+                token = issue(admin, op, providers=["a"])["secret"]
+                run_browser(args, admin, data, op, token, Path(__file__).with_name("pricing.cjs"))
+            return
         if args.telemetry:
             from core import ROUTE, chat, issue
             from telemetry import stack

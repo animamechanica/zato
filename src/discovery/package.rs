@@ -312,6 +312,9 @@ pub(super) async fn prepare(
         offer["id"] = json!(name);
         offer["model"] = json!(model);
         offer["upstream_model"] = json!(id);
+        // A newly imported sibling must not inherit the template's prices.
+        offer.as_object_mut().ok_or(INVALID)?.remove("pricing");
+        inventory.price_offer(&mut offer);
         if !vectors {
             offer.as_object_mut().ok_or(INVALID)?.remove("token_hints");
             offer["provider_tokens"] = json!(inventory.tokens[id]);
@@ -329,6 +332,7 @@ pub(super) async fn prepare(
     } else {
         for o in offers.iter_mut().filter(|o| o["model"] == model) {
             o["upstream_model"] = json!(id);
+            inventory.price_offer(o);
             o["provider_tokens"] = json!(inventory.tokens[id]);
             if o["operation"] == CHAT {
                 crate::chat::media::configure(o, &inventory.media[id])?;

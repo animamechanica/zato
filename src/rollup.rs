@@ -194,8 +194,41 @@ impl Histogram {
     }
 }
 
+// Round once per request. Integer sums preserve sub-cent estimates and
+// signed savings across minute, hour and day compaction and grouping.
+#[derive(Default, Serialize, Deserialize)]
+struct Money {
+    picodollars: i128,
+    count: usize,
+}
+impl Money {
+    fn add(&mut self, value: &Value) {
+        if let Some(n) = value.as_f64() {
+            self.picodollars = self.picodollars.saturating_add((n * 1e12).round() as i128);
+            self.count += 1;
+        }
+    }
+    fn merge(&mut self, other: &Self) {
+        self.picodollars = self.picodollars.saturating_add(other.picodollars);
+        self.count += other.count;
+    }
+    fn usd(&self) -> Option<f64> {
+        (self.count != 0).then(|| self.picodollars as f64 / 1e12)
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Costs {
+    estimated: Money,
+    cloud: Money,
+    savings: Money,
+    reference_only: usize,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Totals {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    costs: Option<Box<Costs>>,
     pub requests: usize,
     errors: usize,
     #[serde(default)]
@@ -280,6 +313,13 @@ impl Totals {
     }
     pub fn merge(&mut self, other: &Self) {
         self.requests += other.requests;
+        if let Some(other) = &other.costs {
+            let cost = self.costs.get_or_insert_default();
+            cost.estimated.merge(&other.estimated);
+            cost.cloud.merge(&other.cloud);
+            cost.savings.merge(&other.savings);
+            cost.reference_only += other.reference_only;
+        }
         self.errors += other.errors;
         self.work.known += other.work.known;
         self.work.attempts += other.work.attempts;
@@ -315,6 +355,14 @@ impl Totals {
     fn record(&mut self, r: &Value) {
         self.requests += 1;
         self.work.record(r);
+        if let Some(v) = r.get("cost") {
+            let cost = self.costs.get_or_insert_default();
+            cost.estimated.add(&v["estimated_usd"]);
+            cost.cloud.add(&v["cloud_usd"]);
+            cost.savings.add(&v["savings_usd"]);
+            cost.reference_only +=
+                usize::from(v["savings_usd"].is_number() && v["estimated_usd"].is_null());
+        }
         self.errors += usize::from(r["outcome"] != "ok");
         self.durations.observe(&r["ms"]);
         if let Some(times) = r["stage_ms"].as_object() {
@@ -382,7 +430,7 @@ impl Totals {
         let stages=self.stages.into_iter().map(|(stage,h)| (stage,json!({
             "samples":h.count(),"p50_ms":h.fractional_ms(50),"p95_ms":h.fractional_ms(95),"p99_ms":h.fractional_ms(99)
         }))).collect::<serde_json::Map<_,_>>();
-        json!({
+        let mut result = json!({
             "stages":stages,"failure_counts":self.failures,
             "requests": self.requests,"errors":self.errors,"complete":self.complete,
             "work_samples":self.work.known,"attempts":self.work.attempts,"model_calls":self.work.calls,
@@ -408,7 +456,15 @@ impl Totals {
             "upstream_samples":self.upstream_us.count(),
             "ttfb_ms":self.ttfb.percentile(50), "ttft_ms":self.ttft.percentile(50),
             "ttft_p95_ms":self.ttft.percentile(95),"ttft_samples":self.ttft.count()
-        })
+        });
+        if let Some(c) = self.costs {
+            result["cost"] = json!({
+                "estimated_usd":c.estimated.usd(), "cloud_usd":c.cloud.usd(), "savings_usd":c.savings.usd(),
+                "priced_calls":c.estimated.count, "cloud_calls":c.cloud.count, "savings_calls":c.savings.count,
+                "reference_only_calls":c.reference_only,
+            });
+        }
+        result
     }
 }
 

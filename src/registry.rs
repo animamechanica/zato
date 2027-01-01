@@ -224,6 +224,9 @@ pub struct TokenHints {
 #[derive(Deserialize, PartialEq)]
 pub struct Offer {
     #[serde(default)]
+    pub pricing: crate::pricing::Pricing,
+    pub provider_pricing: Option<crate::pricing::Rates>,
+    #[serde(default)]
     pub token_hints: TokenHints,
     #[serde(default)]
     pub provider_tokens: TokenHints,
@@ -592,6 +595,20 @@ impl Bundle {
                 return Err(format!("{}: unknown disabled model", d.id));
             }
             for o in &d.offerings {
+                if [o.pricing.rate, o.pricing.reference, o.provider_pricing]
+                    .into_iter()
+                    .flatten()
+                    .any(|r| !r.valid_for(&o.operation))
+                    || o.pricing.reference.is_some()
+                        && !r.provider(&d.provider).is_some_and(|p| {
+                            p.data_policy == "private" && p.processing_chain_private
+                        })
+                {
+                    return Err(format!(
+                        "{}: invalid pricing for operation or provider",
+                        o.id
+                    ));
+                }
                 if !matches!(o.operation.as_str(), CHAT | RESPONSES)
                     && (o.token_hints != TokenHints::default()
                         || o.provider_tokens != TokenHints::default())

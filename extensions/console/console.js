@@ -574,6 +574,9 @@ function inspect(section,v) {
       [msg("Первый токен SSE"),ms(v.ttft_ms)],[msg("Входные токены"),v.usage.prompt_tokens],
       [msg("Из кеша"),v.usage.input_cache_read],[msg("Запись в кеш"),v.usage.input_cache_write],
       [msg("Выходные токены"),v.usage.completion_tokens],[msg("Рассуждение"),v.usage.output_reasoning],
+      ...(v.cost?.estimated_usd!=null?[[msg("Расходы"),usd(v.cost.estimated_usd)+' · '+
+        ({manual:msg("Мой тариф"),catalog:msg("Тариф сервера"),usage:msg("Ответ сервера")})[v.cost.source]]]:[]),
+      ...(v.cost?.cloud_usd!=null?[[msg("В облаке"),usd(v.cost.cloud_usd)],[msg("Экономия"),usd(v.cost.savings_usd)]]:[]),
       ...(v.output_limit ? [[msg("Лимит ответа"), v.output_limit+" "+msg("ток.")],
         ...(v.output_limit_exceeded ? [[msg("Нарушение"),msg("Узел превысил лимит на")+" "+(v.usage.completion_tokens-v.output_limit)+" "+msg("ток.")]] : [])] : []),
       [msg("Источник"),v.usage_source],[msg("Конфигурация"),'r'+v.revision]]);
