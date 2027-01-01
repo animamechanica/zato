@@ -10,7 +10,11 @@
 - **Share on your terms.** Give each app or gateway a key. Choose which models and operations it can use, when it expires and how many requests it can run at once.
 - **See where time goes.** The built-in console separates gateway overhead from total latency and shows load, errors and token usage when available. Analytics exclude prompts and responses.
 
-## Install from [crates.io](https://crates.io/crates/zato)
+## Install
+
+[Download a ready-to-run build](https://github.com/animamechanica/zato/releases/latest) for Linux or macOS. The archives and Debian packages include the optional network helper. [Installation guide](docs/QUICKSTART.md#downloads)
+
+### Install from [crates.io](https://crates.io/crates/zato)
 
 On Linux or macOS you need Rust, Cargo, a C compiler and a running model server. Run as a regular user.
 
@@ -30,7 +34,7 @@ On subsequent starts, run only the last command. Keep the `state` directory priv
 
 ## Connect a friend’s ZATO
 
-To use Tailscale or Headscale, build the [optional network helper](docs/AGENT_OPS.md#tailnet) from source and open **System → Network**. ZATO gets its own address. Only the API is enabled on that network by default. You can enable the console on the same HTTPS address.
+To connect over Tailscale or Headscale, open **System → Network**. Cargo users can [add the matching network helper](docs/AGENT_OPS.md#tailnet). ZATO gets its own address. Only the API is enabled on that network by default. You can enable the console on the same HTTPS address.
 
 Both ports listen on loopback by default. Share only the data port over a private network and keep the console local. To share models, issue a key marked **For another ZATO** and select the models it can access. The other person adds a ZATO node and imports those models from its catalog.
 

@@ -10,7 +10,11 @@
 - **Tus reglas de acceso.** Crea una clave para cada aplicación o pasarela. Elige los modelos y las operaciones que permite, la fecha de caducidad y el máximo de solicitudes simultáneas.
 - **Tiempos de respuesta claros.** La consola distingue la latencia de la pasarela del tiempo total de respuesta. Muestra la carga, los errores y el consumo de tokens cuando está disponible. Las estadísticas excluyen el contenido de las solicitudes y respuestas.
 
-## Instalación desde [crates.io](https://crates.io/crates/zato)
+## Instalación
+
+[Descarga la versión para Linux o macOS](https://github.com/animamechanica/zato/releases/latest). Los archivos y los paquetes Debian incluyen el módulo de red opcional. [Guía de instalación](../QUICKSTART.md#downloads)
+
+### Instalación desde [crates.io](https://crates.io/crates/zato)
 
 En Linux o macOS necesitas Rust, Cargo, un compilador de C y un servidor de modelos en funcionamiento. Ejecuta los comandos como usuario sin privilegios.
 
@@ -30,7 +34,7 @@ Para los siguientes arranques basta con el último comando. Restringe el acceso 
 
 ## Conectar el ZATO de un amigo
 
-Para usar Tailscale o Headscale, compila el [módulo de red opcional](../AGENT_OPS.md#tailnet) desde el código fuente y abre **Sistema → Red**. ZATO tendrá su propia dirección. Por defecto solo estará disponible la API. Puedes activar la consola en la misma dirección HTTPS.
+Para conectar Tailscale o Headscale, abre **Sistema → Red**. Si usas Cargo, [añade el módulo de red de la misma versión](../AGENT_OPS.md#tailnet). ZATO tendrá su propia dirección. Por defecto solo estará disponible la API. Puedes activar la consola en la misma dirección HTTPS.
 
 Por defecto, ambos puertos solo aceptan conexiones locales. Comparte únicamente el puerto de datos por una red privada y mantén la consola en local. Quien aloja los modelos crea una clave **Para otro ZATO** con acceso a los modelos acordados. La otra persona añade un nodo de tipo ZATO e importa los modelos de su catálogo.
 

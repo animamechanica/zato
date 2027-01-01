@@ -10,7 +10,11 @@
 - **Deine Zugriffsregeln.** Vergib für jede App und jedes Gateway einen eigenen Schlüssel. Lege Modelle, Aktionen, Gültigkeitsdauer und die Anzahl gleichzeitiger Anfragen fest.
 - **Laufzeiten im Blick.** Die Konsole zeigt die zusätzliche Latenz des Gateways getrennt von der gesamten Antwortzeit. Sie erfasst Auslastung, Fehler und, sofern verfügbar, den Tokenverbrauch. Inhalte von Anfragen und Antworten bleiben aus der Statistik heraus.
 
-## Installation über [crates.io](https://crates.io/crates/zato)
+## Installation
+
+[Lade eine fertige Version](https://github.com/animamechanica/zato/releases/latest) für Linux oder macOS herunter. Die Archive und Debian-Pakete enthalten das optionale Netzwerkmodul. [Installationsanleitung](../QUICKSTART.md#downloads)
+
+### Installation über [crates.io](https://crates.io/crates/zato)
 
 Unter Linux oder macOS brauchst du Rust, Cargo, einen C-Compiler und einen laufenden Modellserver. Führe die Befehle ohne Root-Rechte aus.
 
@@ -30,7 +34,7 @@ Für spätere Starts reicht der letzte Befehl. Schütze das Verzeichnis `state` 
 
 ## Das ZATO eines Freundes anbinden
 
-Für Tailscale oder Headscale erstellst du das [optionale Netzwerkmodul](../AGENT_OPS.md#tailnet) aus dem Quellcode und öffnest **System → Netzwerk**. ZATO erhält eine eigene Adresse. Standardmäßig ist dort nur die API erreichbar. Du kannst die Konsole unter derselben HTTPS-Adresse aktivieren.
+Öffne für Tailscale oder Headscale **System → Netzwerk**. Bei einer Installation über Cargo kannst du [das passende Netzwerkmodul ergänzen](../AGENT_OPS.md#tailnet). ZATO erhält eine eigene Adresse. Standardmäßig ist dort nur die API erreichbar. Du kannst die Konsole unter derselben HTTPS-Adresse aktivieren.
 
 Beide Ports sind anfangs nur lokal erreichbar. Gib im privaten Netzwerk nur den Datenport frei. Die Konsole bleibt lokal. Wer die Modelle bereitstellt, erstellt für die vereinbarten Modelle einen Schlüssel vom Typ **Für ein anderes ZATO**. Die andere Person fügt einen ZATO-Knoten hinzu und importiert die Modelle aus dessen Katalog.
 

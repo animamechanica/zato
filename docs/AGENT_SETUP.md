@@ -21,9 +21,11 @@ This example assumes a local OpenAI-compatible server running model
 `tiny` at `http://127.0.0.1:8081/v1`. The gateway must be able to reach it.
 ZATO leaves model installation and loading to the server.
 
-If ZATO is missing, install it with `cargo install zato` using Rust,
-Cargo and a C compiler. If you have the prebuilt archive, run `./zato`
-from the unpacked directory in place of `zato` below.
+If ZATO is missing, use the [prebuilt downloads](QUICKSTART.md#downloads)
+for Linux or macOS. Verify the checksum and keep both executables together.
+Use `./zato` from the extracted directory or `/usr/bin/zato` with the Debian
+package. Alternatively, `cargo install zato` builds the gateway alone
+using Rust, Cargo and a C compiler.
 
 Choose a working directory for the gateway. `init` creates a private
 directory, database, operator key and master key. On restart, run only

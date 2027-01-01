@@ -223,11 +223,16 @@ Go helper uses [tsnet](https://pkg.go.dev/tailscale.com/tsnet) without root,
 a TUN device or a system Tailscale installation. It accepts incoming
 connections. ZATO still reaches model servers through the host network.
 
-### Build the gateway and helper together
+### Install the gateway and helper
 
-The published crate `zato 0.9.0` predates the Network page. For this
-feature, build both binaries from the same source revision. On Linux
-or macOS, install Git, Make, Rust, a C compiler and Go 1.27.4 or newer.
+The [Linux and macOS downloads](QUICKSTART.md#downloads) include both
+executables. Keep them together and skip to device registration.
+Cargo installs only `zato`. Use `zato --version` to select the matching
+release and put its `zato-tailnet` alongside `zato`, or set
+`ZATO_TAILNET_BIN` to its absolute path before starting the gateway.
+
+To build both from source on Linux or macOS, install Git, Make, Rust,
+a C compiler and Go 1.27.4 or newer.
 The standard gateway without the helper still builds with Rust and a
 C compiler alone.
 

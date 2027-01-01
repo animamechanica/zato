@@ -7,6 +7,10 @@ network. Each gateway controls its own keys and concurrency limits.
 
 ## Install and start
 
+[GitHub Releases](https://github.com/animamechanica/zato/releases) offers
+Linux x86-64 and ARM64 archives, Debian packages and a universal macOS
+archive. They include the optional Tailscale and Headscale helper.
+
 On Linux or macOS, use a recent Rust toolchain and a C compiler for the
 bundled SQLite build. The binary includes the web console. You supply
 the inference server.
@@ -24,9 +28,9 @@ For subsequent starts, run `zato start state` from the same directory.
 2. Connect a model server under **Nodes**, select a model and apply the configuration.
 3. Issue a client key under **Access keys**. Give your app that key, the model name and `http://127.0.0.1:8080/v1` as its base URL.
 
-For a separate device on Tailscale or Headscale, see the
-[optional network helper](https://zato.computer/docs/ops/#tailnet).
-Build it alongside the gateway from the same source revision.
+Cargo installs the gateway alone. To give it a separate address on Tailscale
+or Headscale, put the [network helper](https://zato.computer/docs/ops/#tailnet)
+from the matching release alongside `zato`.
 
 Both ports listen on loopback by default. Keep the operator key out of client
 apps. To share models, expose only the data port over a private network.

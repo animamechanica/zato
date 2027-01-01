@@ -1,5 +1,51 @@
 # Start ZATO on Linux or macOS
 
+<a id="downloads"></a>
+
+## Download a ready-to-run build
+
+Choose a file from [GitHub Releases](https://github.com/animamechanica/zato/releases).
+The official downloads include the web console and the optional
+`zato-tailnet` helper. They run without Rust or Go.
+
+| System | Archive | Debian or Ubuntu package |
+| --- | --- | --- |
+| Linux x86-64 | `zato-linux-x86_64.tar.gz` | `amd64.deb` |
+| Linux ARM64 | `zato-linux-arm64.tar.gz` | `arm64.deb` |
+| macOS 13 or later, Apple silicon or Intel | `zato-macos-universal.tar.gz` | — |
+
+Compare the file's SHA-256 digest with `SHA256SUMS` from the same release.
+Use `sha256sum` on Linux or `shasum -a 256` on macOS.
+
+The macOS 0.10.0 executables have ad hoc signatures and have not been
+notarized by Apple. If macOS blocks them, use the Cargo installation below
+or build both executables from source.
+
+For an archive, extract it and open the extracted directory in a terminal.
+Keep both executables side by side. Run the following as a regular user.
+
+```sh
+./zato --version
+./zato init "$HOME/zato-state"
+./zato start "$HOME/zato-state"
+```
+
+In the examples below, use `./zato` and your chosen state directory.
+Keep state outside the download so upgrades can replace the executables.
+
+On Debian or Ubuntu, download the package matching `dpkg --print-architecture`.
+For version 0.10.0, run this from your downloads directory.
+
+```sh
+sudo apt install "./zato_0.10.0-1_$(dpkg --print-architecture).deb"
+/usr/bin/zato init "$HOME/zato-state"
+/usr/bin/zato start "$HOME/zato-state"
+```
+
+The package installs both executables under `/usr/bin`. It does not start
+a service or add a package repository. For updates, install the new package
+and reuse the existing state. Run `init` only for a new instance.
+
 ## Install with Cargo
 
 You need Rust, Cargo and a C compiler. As a regular user, choose a working
@@ -15,23 +61,10 @@ Run `init` once. To restart the gateway later, run `zato start state`
 from the same directory. If your shell cannot find `zato`, add Cargo’s
 binary directory (usually `$HOME/.cargo/bin`) to your `PATH`.
 
-## Alternative for the Linux x86_64 archive
-
-If you downloaded the prebuilt archive, use these commands in the
-unpacked directory instead. This option needs no Rust toolchain.
-
-    sha256sum -c zato.sha256
-    chmod +x zato
-    ./zato init state
-    ./zato start state
-
-In the remaining examples, use `./zato` in place of `zato` for the
-prebuilt archive.
-
 ## Connect a model server
 
-Open http://127.0.0.1:9091 and sign in with the contents of
-`state/operator.key`. Only the service needs `state/master.key`. Keep the
+Open http://127.0.0.1:9091 and sign in with `operator.key` from your state
+directory. Only the service needs `master.key`. Keep the
 whole state directory together and private. Both ports default to loopback.
 To change them, run `zato start state 18080 19091`.
 
@@ -55,9 +88,9 @@ model or its contract changes, check and publish the bundle again.
 
 ## Reach ZATO over Tailscale or Headscale
 
-To use your models from another device without opening public ports,
-[build the gateway and optional network helper together](AGENT_OPS.md#tailnet).
-The published `zato 0.9.0` crate predates this feature. In **System → Network**,
+The downloads include the helper. Cargo installs only the gateway. For
+a Cargo installation, [add the matching network helper](AGENT_OPS.md#tailnet).
+In **System → Network**,
 join Tailscale or enter your Headscale control URL. Copy the HTTPS address
 ending in `/v1` into your app and keep using its ZATO client key. The console
 is optional and shares the same hostname and HTTPS port.
@@ -65,7 +98,7 @@ is optional and shares the same hostname and HTTPS port.
 ## Set up ZATO with an agent
 
 Start with `llms.txt` if the agent can read files. Otherwise attach
-`llms-full.txt` from the Linux archive. The docs directory includes
+`llms-full.txt` from the archive. The docs directory includes
 `AGENT_SETUP.md` for connecting a node via the operator API,
 `AGENT_API.md` for applications with a client key and `AGENT_OPS.md`
 for upgrades and recovery.

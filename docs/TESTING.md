@@ -14,6 +14,29 @@ cargo build --release --locked
 ./target/release/zato start state
 ```
 
+## Verify distribution packages
+
+`make test-release` exercises the standalone gateway without Go. For a full
+release, stage `zato` and `zato-tailnet` from the same commit in a clean
+directory. Build the helper with `CGO_ENABLED=0`, `-tags ts_omit_logtail`
+and `-trimpath`. Use static Linux binaries and combine both macOS slices
+of each executable with `lipo` before signing. Keep the third-party
+notices for all included dependencies in `target/notices.txt`.
+
+For static x86-64 binaries in `target/release` on a Debian build host, run
+
+```sh
+python3 scripts/package-release.py linux-x86_64 --notices target/notices.txt --deb
+tar -xzf target/zato-linux-x86_64.tar.gz -C target
+ZATO_TEST_BIN=target/zato-linux-x86_64/zato .venv/bin/python tests/quickstart.py
+```
+
+For ARM64 select `linux-arm64` and for universal macOS select
+`macos-universal` without `--deb`. Use `--bin-dir` to select the matching
+pair of executables. Check the architecture, verify both executables in
+each package, install and remove each Debian package in an isolated
+environment, and generate `SHA256SUMS` from the finished downloads.
+
 ## Commands
 
 | Command | Coverage |

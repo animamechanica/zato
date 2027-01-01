@@ -4,7 +4,8 @@
 > API to call models and manage access. Use the local zato binary to start,
 > back up and upgrade a gateway.
 
-For a new install on Linux or macOS, run `cargo install zato`.
+For Linux and macOS, [download a prebuilt release](docs/QUICKSTART.md#downloads)
+with the optional Tailscale helper or run `cargo install zato` for the gateway alone.
 Follow the [quickstart](docs/QUICKSTART.md) for the first run. Reuse an
 existing gateway and its state if one is already configured.
 

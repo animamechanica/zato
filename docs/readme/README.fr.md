@@ -10,7 +10,11 @@
 - **Vos règles d’accès.** Créez une clé par application ou passerelle. Définissez les modèles et opérations autorisés, la date d’expiration et le nombre de requêtes simultanées.
 - **Les temps de réponse en détail.** La console distingue la latence de la passerelle du temps de réponse total. Elle affiche la charge, les erreurs et la consommation de tokens lorsque celle-ci est disponible. Les statistiques excluent le contenu des requêtes et des réponses.
 
-## Installation depuis [crates.io](https://crates.io/crates/zato)
+## Installation
+
+[Téléchargez une version prête à l’emploi](https://github.com/animamechanica/zato/releases/latest) pour Linux ou macOS. Les archives et les paquets Debian incluent le module réseau facultatif. [Guide d’installation](../QUICKSTART.md#downloads)
+
+### Installation depuis [crates.io](https://crates.io/crates/zato)
 
 Sous Linux ou macOS, il vous faut Rust, Cargo, un compilateur C et un serveur de modèles en marche. Lancez les commandes sans privilèges administrateur.
 
@@ -30,7 +34,7 @@ Pour les démarrages suivants, seule la dernière commande est nécessaire. Limi
 
 ## Connecter le ZATO d’un ami
 
-Pour utiliser Tailscale ou Headscale, compilez le [module réseau facultatif](../AGENT_OPS.md#tailnet) à partir des sources, puis ouvrez **Système → Réseau**. ZATO obtient sa propre adresse. Par défaut, seule l’API est accessible. Vous pouvez activer la console à la même adresse HTTPS.
+Pour utiliser Tailscale ou Headscale, ouvrez **Système → Réseau**. Avec Cargo, [ajoutez le module réseau de la même version](../AGENT_OPS.md#tailnet). ZATO obtient sa propre adresse. Par défaut, seule l’API est accessible. Vous pouvez activer la console à la même adresse HTTPS.
 
 Par défaut, les deux ports acceptent uniquement les connexions locales. Partagez le seul port de données sur un réseau privé et gardez la console en local. La personne qui héberge les modèles crée une clé **Pour un autre ZATO** donnant accès aux modèles convenus. L’autre ajoute un nœud de type ZATO et importe les modèles depuis son catalogue.
 

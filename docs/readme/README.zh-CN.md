@@ -10,7 +10,11 @@
 - **灵活的访问权限。** 为每个应用或网关单独签发密钥，指定可用的模型、操作、有效期和并发请求上限。
 - **清晰的耗时明细。** 内置控制台分别显示网关处理耗时和总响应时间，还能查看负载、错误以及模型返回的词元用量。统计数据不包含请求和响应的正文。
 
-## 从 [crates.io](https://crates.io/crates/zato) 安装
+## 安装
+
+[下载 Linux 或 macOS 预编译版本](https://github.com/animamechanica/zato/releases/latest)。压缩包和 Debian 软件包都包含可选的网络模块。[安装指南](../QUICKSTART.md#downloads)
+
+### 从 [crates.io](https://crates.io/crates/zato) 安装
 
 在 Linux 或 macOS 上需要安装 Rust、Cargo 和 C 编译器，并准备一台正在运行的模型服务器。以普通用户身份执行以下命令。
 
@@ -30,7 +34,7 @@ zato start state
 
 ## 连接朋友的 ZATO
 
-要使用 Tailscale 或 Headscale，请从源码构建[可选网络模块](../AGENT_OPS.md#tailnet)，然后打开**系统 → 网络**。ZATO 将获得独立地址。默认只开放 API，也可以在同一 HTTPS 地址启用控制台。
+要使用 Tailscale 或 Headscale，请打开**系统 → 网络**。如果通过 Cargo 安装，请[添加相同版本的网络模块](../AGENT_OPS.md#tailnet)。ZATO 将获得独立地址。默认只开放 API，也可以在同一 HTTPS 地址启用控制台。
 
 默认情况下，两个端口都只接受本机连接。通过私有网络共享时，只开放数据端口，控制台仍限本机访问。模型提供方为约定共享的模型签发一把 **用于另一个 ZATO** 的密钥。另一方添加 ZATO 类型的节点，再从目录中导入这些模型。
 

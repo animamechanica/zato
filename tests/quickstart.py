@@ -8,7 +8,7 @@ import tempfile
 
 from activation import CONFIG, change
 from connect import CONNECT, Provider, models
-from core import CONSOLE, KEYS, call, chat, issue, request, wait_until
+from core import ADMIN, CONSOLE, KEYS, call, chat, issue, request, wait_until
 from mock_chat import BIN, ROUTE, backend
 
 EXE = Path(os.environ.get("ZATO_TEST_BIN", BIN)).resolve()
@@ -33,6 +33,9 @@ def exercise(root, app, launch=start):
     for name in ("master.key", "operator.key"):
         assert (root / name).stat().st_mode & 0o777 == 0o600
     with launch(root) as (admin, data):
+        if EXE.with_name("zato-tailnet").is_file():
+            # The packaged helper must answer before any network enrollment.
+            wait_until(lambda: call(admin, ADMIN + "/tailnet", token)["state"] == "off")
         view = call(admin, CONSOLE, token)
         assert not view["models"] and not view["nodes"]
         revision = view["config"]["revision"]
