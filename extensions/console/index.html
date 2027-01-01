@@ -14,12 +14,14 @@
   <link rel="preload" as="script" href="/map.js">
   <link rel="preload" as="script" href="/console.js">
   <link rel="preload" as="script" href="/analytics.js">
+  <link rel="preload" as="script" href="/network.js">
   <link rel="preload" as="script" href="/forms.js">
   <link rel="preload" as="script" href="/app-forms.js">
 </head>
 <body hidden class="shell-grid locked">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
   <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="networkIcon" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M10.5 7.7 6.4 15.3m7.1-7.6 4.1 7.6M8 18h8"/></symbol>
   <symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.2M6 17.5h.2M15 6.5h3M15 17.5h3"/></symbol>
   <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
   <symbol id="key" viewBox="0 0 24 24"><path d="M14 13.5A6 6 0 1 0 10.5 10L2 18.5V22h4v-3h3v-2h1.5Z"/><circle cx="17" cy="7" r=".8"/></symbol>
@@ -76,6 +78,7 @@
     </div>
     <div class="sidebar-group config" hidden>
       <p class="sidebar-label">Система</p>
+      <a id="networkLink" href="#network"><svg><use href="#networkIcon"/></svg>Сеть</a>
       <button id="revision" title="Открыть конфигурацию"></button>
     </div>
   </nav>

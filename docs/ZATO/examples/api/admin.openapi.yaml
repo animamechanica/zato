@@ -11,6 +11,62 @@ servers:
 security:
 - Operator: []
 paths:
+  /admin/v1/tailnet:
+    get:
+      operationId: tailnetStatus
+      summary: Inspect the optional tailnet device on a Unix gateway
+      responses:
+        '200':
+          description: A login URL is for the current operator only. Never log the body.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TailnetStatus'}
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    post:
+      operationId: manageTailnet
+      summary: Connect, disconnect, or forget the current local device identity
+      description: |
+        Connection is asynchronous. Poll GET until ready. Disconnect before
+        changing settings. Login state is separate for each control URL.
+        A disconnect closes active tailnet connections. Logout also clears the
+        saved identity on disk. Revoke the device separately on the coordinator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+                additionalProperties: false
+                required: [action]
+                properties:
+                  action: {const: connect}
+                  config: {$ref: '#/components/schemas/TailnetConfig'}
+                  auth_key: {type: string, writeOnly: true, maxLength: 4096}
+              - type: object
+                additionalProperties: false
+                required: [action]
+                properties:
+                  action: {enum: [disconnect, logout]}
+      responses:
+        '200':
+          description: Command accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TailnetStatus'}
+        '409':
+          description: Already connected or gateway upgrade in progress
+        '503':
+          description: Companion or state unavailable
+        default:
+          description: Safe error
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /admin/v1/status:
     get:
       operationId: status
@@ -1119,6 +1175,39 @@ components:
       type: http
       scheme: bearer
   schemas:
+    TailnetConfig:
+      type: object
+      additionalProperties: false
+      required: [hostname, api, console, https]
+      properties:
+        hostname: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+        control_url: {type: string, maxLength: 1024, description: Empty for Tailscale or HTTPS origin of a compatible server}
+        tags:
+          type: array
+          maxItems: 16
+          items: {type: string, pattern: '^tag:[A-Za-z][A-Za-z0-9-]*$'}
+        api: {type: boolean}
+        console: {type: boolean}
+        https: {type: boolean}
+      anyOf:
+      - properties: {api: {const: true}, console: {const: false}}
+      - properties: {console: {const: true}, https: {const: true}}
+    TailnetStatus:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          enum: ['off', connecting, login, approval, certificate, no_certificate, certificate_failed, ready, failed, unavailable, not_installed]
+        enabled: {type: boolean}
+        config: {$ref: '#/components/schemas/TailnetConfig'}
+        remembered: {type: boolean}
+        dns: {type: string}
+        ip: {type: string}
+        login_url: {type: string, format: uri}
+        api_url: {type: string, format: uri}
+        console_url: {type: string, format: uri}
+        certificate: {enum: [pending, ready, unavailable, failed]}
     KeySettings:
       type: object
       additionalProperties: false

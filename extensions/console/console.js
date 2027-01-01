@@ -7,7 +7,7 @@ const state = (text,tone='') => {
   return '<span class="state ui-badge badge-pill '+variant+' '+tone+'">'+(glyph?icon(glyph):'')+esc(text)+'</span>';
 };
 const admin = '/admin/v1/';
-const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),map:msg("Карта маршрутов"),nodes:msg("Узлы"),groups:msg("Пулы ресурсов"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов")};
+const titles = {analytics:msg("Статистика"),overview:msg("Обзор шлюза"),map:msg("Карта маршрутов"),nodes:msg("Узлы"),groups:msg("Пулы ресурсов"),models:msg("Модели"),keys:msg("Ключи доступа"),requests:msg("Журнал запросов"),network:msg("Сеть")};
 const states = {closed:msg("Вне расписания"),ready:msg("Готов"),cold:msg("Холодный"),unavailable:msg("Недоступен"),unknown:msg("Неизвестно"),draining:msg("Выводится")};
 const rejectionLabels={outside_hours:msg("Вне расписания"),provider_pin:msg("Другой провайдер"),provider_policy:msg("Закрыт ключом"),not_ready:msg("Не готов"),group_capacity:msg("Пул занят"),node_capacity:msg("Узел занят"),
         capacity:msg("Нет мест"),parameter_value:msg("Лимит вне диапазона"),parameters:msg("Параметр не поддержан"),
@@ -127,7 +127,7 @@ async function api(url, body, revision) {
   if(body) headers['Content-Type']='application/json';
   const response=await fetch(url,{headers,method:body?'POST':'GET',
     body:body?JSON.stringify(body):undefined, cache:'no-store', credentials:'omit',
-    signal:AbortSignal.timeout(url.endsWith("/key")?15000:url===admin+"connect"?135000:url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
+    signal:AbortSignal.timeout(url.endsWith("/key")||url===admin+"tailnet"?15000:url===admin+"connect"?135000:url===admin+"discovery"?(body.action==="prepare"?135000:9500):url===admin+"check-model"?35000:6000), redirect:'error'});
   if(response.status===401 && token===sentToken)logout(sessionPattern.test(token)
     ?msg("Сессия завершена. Войдите снова."):token?msg("Ключ оператора недействителен."):'');
   if(!response.ok){
@@ -412,7 +412,8 @@ function restoreRowAction(label) {
 function render() {
   if(!snapshot)return;
   $('statsLink').hidden=!!snapshot.stand;
-  if(snapshot.stand&&page==='analytics')page='overview';
+  $('networkLink').hidden=!!snapshot.stand;
+  if(snapshot.stand&&['analytics','network'].includes(page))page='overview';
   $('poolNav').hidden=page!=='groups'&&!sharedPools.size;
   $('poolLink').hidden=page!=='nodes'||!$('poolNav').hidden||!snapshot.nodes.length;
   configureActions();
@@ -427,6 +428,7 @@ function render() {
   $('pageTitle').textContent=titles[page];
   document.title='ZATO · '+titles[page];
   if(page==='analytics') return renderAnalytics();
+  if(page==='network') return renderNetwork();
   if(page==='map') return renderMap();
   const focused=focusedRowAction();
   if(page==='overview') {

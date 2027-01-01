@@ -165,6 +165,7 @@ signals to the main service process.
 | Variable                | Purpose                                       |
 |-------------------------|-----------------------------------------------|
 | ZATO_TAILNET_IP         | Bind both ports to a Linux tailscale0 IPv4    |
+| ZATO_TAILNET_BIN        | Absolute path to the optional zato-tailnet helper |
 | ZATO_DATA_IPS           | Allowed direct peers on the data port         |
 | ZATO_ADMIN_IPS          | Allowed direct peers on the admin port        |
 | ZATO_GUEST_IPS          | Peers denied direct access to both ports      |
@@ -209,6 +210,64 @@ The address must match the node in the bundle. `POST connect` saves the
 binding automatically. Avoid a duplicate entry for that node in the file.
 After configuring an OTLP receiver, an operator must separately enable
 export in [logging settings](AGENT_API.md#stats).
+
+<a id="tailnet"></a>
+
+### Optional standalone Tailscale device
+
+ZATO can join a tailnet with its own address, independent of the host VPN.
+The optional Go companion runs without root or a TUN device. The regular
+Rust build and `cargo install zato` have no Go dependency. From the matching
+source checkout on Linux or macOS with Go installed, run the following for
+a Cargo installation.
+
+```sh
+make tailnet
+install -m 755 target/release/zato-tailnet "${CARGO_HOME:-$HOME/.cargo}/bin/zato-tailnet"
+```
+
+For other installations, put the helper next to the executable that starts
+the gateway, or set `ZATO_TAILNET_BIN` to an absolute path. Keep executables
+writable only by the installer. Restart once after installation. The
+supervisor starts the helper, restarts it if it exits and keeps it alive
+across worker upgrades. The standalone server also manages a helper.
+The build disables Tailscale log uploads. No network is joined on first
+startup until an operator selects **System → Network → Connect**.
+
+For a separately supervised helper, run
+`zato-tailnet -dir state/control.db.tailnet` under the gateway user before
+starting the worker. Use just one launch method. The directory name is
+the full control database path with `.tailnet` appended. It must be owned
+by the service user, mode 0700, on a private local filesystem with short
+Unix socket paths. Keep the directory out of version control and public
+backups. It contains machine keys, separate by control URL. Do not copy
+live identities between hosts. Grant the UI access only to trusted operators.
+
+| Port inside the tailnet | Access |
+|---|---|
+| 443 | HTTPS client API by default. The optional console and admin API share this port. |
+| 80 | Explicit HTTP mode for the client API only, replaces 443 |
+
+Enable the API, console or both. When both are enabled, clients use
+`https://zato.example.com/v1` and operators open `https://zato.example.com/`.
+The console requires an operator key. ZATO checks keys, direct
+peer allowlists and guest exclusions using the original peer IP. No
+forwarded address from a remote client is trusted on this connection.
+Changing these settings leaves existing host listeners and upstream
+routes alone. Disconnecting closes the tailnet streams immediately.
+Keep an independent management route when reconfiguring the device.
+
+For HTTPS, enable MagicDNS and node certificates on the control server.
+Headscale needs a version and DNS provider that support node certificates.
+With acme-dns, register the new hostname and delegate its challenge record.
+Public certificate issuance can disclose the hostname. For deployments
+without certificate support, HTTP must be explicitly selected for the API.
+The console always requires HTTPS on the standalone device.
+
+See [device control and login](AGENT_API.md#tailnet). Test using a second
+device. Without a key, expect 401 at each enabled API route (`/v1/models`,
+`/admin/v1/status`) and 404 at disabled routes. Test an authorized stream
+across a worker upgrade.
 
 ## Quotas and schedules
 

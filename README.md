@@ -30,6 +30,8 @@ On subsequent starts, run only the last command. Keep the `state` directory priv
 
 ## Connect a friend’s ZATO
 
+For a separate Tailscale or Headscale device, install the [optional tailnet helper](docs/AGENT_OPS.md#tailnet) and open **System → Network**. The device has its own address and access rules. The console stays off the new network by default.
+
 Both ports listen on loopback by default. Share only the data port over a private network and keep the console local. To share models, issue a key marked **For another ZATO** and select the models it can access. The other person adds a ZATO node and imports those models from its catalog.
 
 The host processes requests routed to their models. Direct access to the underlying model servers is configured separately. [Federation guide](docs/AGENT_API.md#peer)

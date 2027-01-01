@@ -21,7 +21,13 @@ use zato::{
 };
 
 pub fn router(s: Runtime, data_addr: std::net::SocketAddr) -> Router {
-    Router::new()
+    let routes = Router::new();
+    #[cfg(unix)]
+    let routes = routes.route(
+        "/admin/v1/tailnet",
+        get(crate::tailnet::status).post(crate::tailnet::change),
+    );
+    routes
         .route("/admin/v1/status", get(status))
         .route(
             "/admin/v1/deployments/{id}/key",

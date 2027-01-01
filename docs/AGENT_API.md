@@ -529,6 +529,38 @@ leaves the key's provider and operation lists intact.
   and up to 100 staged directories. Validate a bundle regardless of its
   directory name.
 
+<a id="tailnet"></a>
+
+## Manage a tailnet device
+
+On Unix, open **System → Network** or use the operator API. See
+[installation and port policy](AGENT_OPS.md#tailnet). This device handles
+incoming traffic. Model connections still use the host network.
+
+1. Read `GET /admin/v1/tailnet`. Keep the response private. It can contain
+   a temporary sign-in URL. An absent companion reports `not_installed`.
+2. With the operator's approval, send `POST /admin/v1/tailnet` with this
+   body to register an API-only device on Tailscale.
+
+```json
+{"action":"connect","config":{"hostname":"zato","api":true,"console":false,"https":true,"control_url":"","tags":[]}}
+```
+
+3. For Headscale or another compatible service, set `control_url` to its
+   HTTPS URL. Optional tags use the form `tag:zato`. Supply a one-time
+   `auth_key` alongside `action` from a secret store, or open `login_url`
+   in the operator's browser. Keep credentials and login links out of logs.
+4. Poll GET for `ready`. Use the returned `api_url` with a regular scoped
+   client key. If the state is `approval`, approve the device on the control
+   server. For `no_certificate` or `certificate_failed`, check the domain
+   and certificate settings. HTTPS stays required until explicitly changed.
+5. From a separate management connection, send `{"action":"disconnect"}`
+   to disconnect and retain the device. Use `{"action":"connect"}` to
+   reconnect with saved settings. To change settings, disconnect first and
+   supply a complete new config. `{"action":"logout"}` forgets the local
+   identity for the selected control server. Remove the old device on the
+   coordinator if access must be revoked.
+
 <a id="connect"></a>
 
 ## Connect a server or model

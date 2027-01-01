@@ -20,6 +20,8 @@ mod resources;
 mod server;
 mod sharing;
 mod stream;
+#[cfg(unix)]
+mod tailnet;
 mod telemetry;
 mod text;
 mod transport;

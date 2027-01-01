@@ -95,6 +95,7 @@ fn main() {
         "extensions/console/console.js",
         "extensions/console/map.js",
         "extensions/console/analytics.js",
+        "extensions/console/network.js",
         "extensions/console/forms.js",
         "extensions/console/app-forms.js",
         "ui/index.html",

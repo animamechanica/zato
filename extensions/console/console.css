@@ -905,3 +905,19 @@ tr:has(.more[aria-expanded=true]) {background:var(--accent-muted)}
   #mapCompact {display:none}
   .mapBar button {font-size:14px;padding-inline:8px}
 }
+
+#tailnet {display:grid;max-width:680px;gap:18px;padding-bottom:20px;overflow-wrap:anywhere}
+#netForm {display:grid;gap:16px}
+#tailnet :is(input:not([type=checkbox]),select) {width:100%;min-width:0}
+#tailnet :is(.detailAction,code,form,label,details) {min-width:0}
+#tailnet code {white-space:normal;overflow-wrap:anywhere}
+#tailnet .netAccess {display:grid;gap:10px;border-block:1px solid var(--border-subtle);padding-block:14px}
+#tailnet details>label {margin-top:14px}
+#tailnet summary {cursor:pointer;font-weight:750}
+#tailnet :is(.help,.feedback) {margin:0}
+#netConnect {margin-inline-start:auto}
+#netConfirm {display:flex;flex-wrap:wrap;gap:6px}
+#tailnet[aria-busy] button {pointer-events:none}
+@container(max-width:425px) {
+  #tailnet .detailAction :is(.ui-button,.primary,.secondary) {width:100%;justify-content:center}
+}

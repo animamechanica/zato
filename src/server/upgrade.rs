@@ -438,6 +438,7 @@ pub(super) async fn supervise(store: Store, ip: Ipv4Addr, data: u16, admin: u16)
         data: listener(ip, data).await?.into_std()?,
         admin: listener(ip, admin).await?.into_std()?,
     };
+    crate::tailnet::manage(store.path())?;
     let path = store.path().with_added_extension("sock");
     if let Ok(meta) = path.symlink_metadata() {
         if !meta.file_type().is_socket() {

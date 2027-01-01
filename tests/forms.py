@@ -132,11 +132,16 @@ def main():
     parser.add_argument("--peers",action="store_true")
     parser.add_argument("--layout", action="store_true")
     parser.add_argument("--pricing", action="store_true")
+    parser.add_argument("--network", action="store_true")
     parser.add_argument("--walk", action="store_true")
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp, backend(handler=ConsoleApp) as a, backend(tls(Path(temp))) as b:
         root = Path(temp)
+        if args.network:
+            with gateway(root, {"a": a}, stderr_logs=False) as (data, admin, op, _):
+                run_browser(args, admin, data, op, None, Path(__file__).with_name("network.cjs"))
+            return
         if args.pricing:
             from core import issue
             with gateway(root, {"a": a}, extra=operations, stderr_logs=False) as (data, admin, op, _):

@@ -1359,6 +1359,12 @@ pub async fn serve(
     };
     #[cfg(unix)]
     let replacing = handoff.is_some();
+    #[cfg(unix)]
+    if worker.is_none() {
+        crate::tailnet::manage(store.path())?;
+    }
+    #[cfg(unix)]
+    let tailnet = crate::tailnet::prepare(store.path())?;
     #[cfg(not(unix))]
     let (serve_lock, data, admin, replacing) = (
         store.lock_server()?,
@@ -1443,6 +1449,8 @@ pub async fn serve(
     let origin = format!("http://{}", admin.local_addr()?);
     let (stop, mut data_stop) = tokio::sync::watch::channel(());
     let mut admin_stop = data_stop.clone();
+    #[cfg(unix)]
+    let network_stop = data_stop.clone();
     let public = crate::forwarded::direct(
         http::router(runtime.clone(), origin).layer(axum::Extension(proxies)),
         "ZATO_DATA_IPS",
@@ -1459,7 +1467,12 @@ pub async fn serve(
     announce(&data, &admin, revision)?;
     tokio::spawn(crate::discovery::poll(runtime.clone()));
     let serving = async move {
+        #[cfg(unix)]
+        let network = crate::tailnet::serve(tailnet, public.clone(), control.clone(), network_stop);
+        #[cfg(not(unix))]
+        let network = std::future::ready(Ok::<_, std::io::Error>(()));
         tokio::try_join!(
+            network,
             axum::serve(
                 // SSE headers and first event can be separate short writes.
                 data.tap_io(|tcp| {

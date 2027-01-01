@@ -96,6 +96,10 @@ function configureActions() {
   $('refreshModels').hidden=!!snapshot.stand||page!=='nodes'||!snapshot.nodes.some(n=>n.discovery);
   button.hidden=!!snapshot.stand;
   if(snapshot.stand)return;
+  if(page==='network'){
+    button.hidden=$('test').hidden=true;
+    return;
+  }
   if(page==='groups'){
     $('test').hidden=true;
     button.innerHTML=icon('plus')+msg("Новый пул");

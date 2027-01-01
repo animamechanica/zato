@@ -1,7 +1,7 @@
 # All suites use disposable fixtures. Keep separate suites off each other's ports.
 .NOTPARALLEL:
 .PHONY: test test-full test-integration test-browser test-release audit bench bench-compare \
-        python debug release browsers
+        python debug release browsers tailnet test-tailnet
 
 PY = .venv/bin/python
 BROWSERS ?= chromium webkit
@@ -29,6 +29,14 @@ debug:
 release:
 	cargo build --locked --release
 
+tailnet:
+	mkdir -p target/release
+	cd extensions/tailnet && CGO_ENABLED=0 go build -mod=readonly -tags ts_omit_logtail -trimpath -ldflags="-s -w" -o ../../target/release/zato-tailnet .
+
+test-tailnet: python debug
+	cd extensions/tailnet && go test -mod=readonly -tags ts_omit_logtail ./...
+	$(PY) tests/tailnet.py
+
 test-integration: python debug
 	$(PY) tests/admin_contract.py
 	$(PY) tests/core.py --sdk --slow
@@ -41,7 +49,7 @@ test-integration: python debug
 	    forecast guest_limits image_app images job_credentials jobs limits logging_options \
 	    media media_keepalive music_app nodes operator_session optional_media peers pilot \
 	    pricing probe_pool publication qualified_models quickstart restore_private serve_lock sharing \
-	    shutdown speech stages telemetry tenants text transport upgrade; do \
+	    shutdown speech stages tailnet telemetry tenants text transport upgrade; do \
 	    echo "== $$suite =="; $(PY) tests/$$suite.py; done
 	@if [ "$$(uname -s)" = Linux ]; then $(PY) tests/backup_crash.py; fi
 
@@ -51,7 +59,7 @@ browsers:
 
 test-browser: python debug browsers
 	@set -e; for browser in $(BROWSERS); do \
-	    for mode in default first review telemetry peers layout map pricing; do \
+	    for mode in default first review telemetry peers layout map pricing network; do \
 	        echo "== $$browser / $$mode =="; \
 	        set --; if [ "$$mode" != default ]; then set -- "--$$mode"; fi; \
 	        $(PY) tests/forms.py --browser "$$browser" "$$@"; \
