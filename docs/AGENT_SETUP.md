@@ -10,6 +10,11 @@ For a running gateway, start at step 2. Check existing node IDs and
 [add the model to the right node](AGENT_API.md#connect). To connect a
 second ZATO, use [catalog import](AGENT_API.md#peer).
 
+For remote clients, you can [join Tailscale or Headscale](AGENT_OPS.md#tailnet)
+as a separate device. Ask the operator which network and services to
+enable. Use the [device API](AGENT_API.md#tailnet) to check the connection.
+Apps need their own ZATO key even after the device joins the network.
+
 ## 1. Start a new instance
 
 This example assumes a local OpenAI-compatible server running model

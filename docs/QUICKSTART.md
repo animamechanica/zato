@@ -53,6 +53,15 @@ To change them, run `zato start state 18080 19091`.
 A draft does not enable routes. Leave staged files untouched. If the
 model or its contract changes, check and publish the bundle again.
 
+## Reach ZATO over Tailscale or Headscale
+
+To use your models from another device without opening public ports,
+[build the gateway and optional network helper together](AGENT_OPS.md#tailnet).
+The published `zato 0.9.0` crate predates this feature. In **System → Network**,
+join Tailscale or enter your Headscale control URL. Copy the HTTPS address
+ending in `/v1` into your app and keep using its ZATO client key. The console
+is optional and shares the same hostname and HTTPS port.
+
 ## Set up ZATO with an agent
 
 Start with `llms.txt` if the agent can read files. Otherwise attach

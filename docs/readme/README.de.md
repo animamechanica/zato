@@ -30,6 +30,8 @@ Für spätere Starts reicht der letzte Befehl. Schütze das Verzeichnis `state` 
 
 ## Das ZATO eines Freundes anbinden
 
+Für Tailscale oder Headscale erstellst du das [optionale Netzwerkmodul](../AGENT_OPS.md#tailnet) aus dem Quellcode und öffnest **System → Netzwerk**. ZATO erhält eine eigene Adresse. Standardmäßig ist dort nur die API erreichbar. Du kannst die Konsole unter derselben HTTPS-Adresse aktivieren.
+
 Beide Ports sind anfangs nur lokal erreichbar. Gib im privaten Netzwerk nur den Datenport frei. Die Konsole bleibt lokal. Wer die Modelle bereitstellt, erstellt für die vereinbarten Modelle einen Schlüssel vom Typ **Für ein anderes ZATO**. Die andere Person fügt einen ZATO-Knoten hinzu und importiert die Modelle aus dessen Katalog.
 
 Anfragen verarbeitet der Betreiber des jeweiligen Modells. Den direkten Zugriff auf die Modellserver regelt ihr separat. [Anleitung zur Föderation](../AGENT_API.md#peer)

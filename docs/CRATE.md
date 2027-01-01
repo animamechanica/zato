@@ -24,6 +24,10 @@ For subsequent starts, run `zato start state` from the same directory.
 2. Connect a model server under **Nodes**, select a model and apply the configuration.
 3. Issue a client key under **Access keys**. Give your app that key, the model name and `http://127.0.0.1:8080/v1` as its base URL.
 
+For a separate device on Tailscale or Headscale, see the
+[optional network helper](https://zato.computer/docs/ops/#tailnet).
+Build it alongside the gateway from the same source revision.
+
 Both ports listen on loopback by default. Keep the operator key out of client
 apps. To share models, expose only the data port over a private network.
 

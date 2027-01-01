@@ -30,6 +30,8 @@ Nas próximas inicializações, use apenas o último comando. Restrinja o acesso
 
 ## Conectar o ZATO de um amigo
 
+Para usar Tailscale ou Headscale, compile o [módulo de rede opcional](../AGENT_OPS.md#tailnet) a partir do código-fonte e abra **Sistema → Rede**. O ZATO recebe um endereço próprio. Por padrão, só a API fica disponível. Você pode ativar o console no mesmo endereço HTTPS.
+
 Por padrão, as duas portas só aceitam conexões locais. Compartilhe apenas a porta de dados por uma rede privada e mantenha o console local. Quem hospeda os modelos cria uma chave **Para outro ZATO** com acesso aos modelos combinados. A outra pessoa adiciona um nó do tipo ZATO e importa os modelos do catálogo.
 
 As solicitações são processadas por quem hospeda o modelo. O acesso direto aos servidores de modelos é configurado separadamente. [Guia de federação](../AGENT_API.md#peer)

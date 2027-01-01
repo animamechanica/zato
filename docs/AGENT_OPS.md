@@ -9,6 +9,7 @@ owner on the ZATO host. Paths and ports refer to the local example.
 |------------------------------|-----------------------------------------|
 | Models, nodes, permissions   | Operator HTTP API                       |
 | Node capacity or API key     | Operator HTTP API                       |
+| Tailscale or Headscale device | [System → Network](#tailnet) or operator API |
 | Network binding, global cap  | Service environment and policy files    |
 | Guest certificate            | Reverse proxy                           |
 | Request handler code         | New binary via the supervisor           |
@@ -213,18 +214,86 @@ export in [logging settings](AGENT_API.md#stats).
 
 <a id="tailnet"></a>
 
-### Optional standalone Tailscale device
+## Connect ZATO to Tailscale or Headscale
 
-ZATO can join a tailnet with its own address, independent of the host VPN.
-The optional Go companion runs without root or a TUN device. The regular
-Rust build and `cargo install zato` have no Go dependency. From the matching
-source checkout on Linux or macOS with Go installed, run the following for
-a Cargo installation.
+ZATO can join your private network as a device with its own name, IP
+address and access rules. You can give a phone or another gateway access
+to ZATO without exposing the host or opening a public port. The optional
+Go helper uses [tsnet](https://pkg.go.dev/tailscale.com/tsnet) without root,
+a TUN device or a system Tailscale installation. It accepts incoming
+connections. ZATO still reaches model servers through the host network.
+
+### Build the gateway and helper together
+
+The published crate `zato 0.9.0` predates the Network page. For this
+feature, build both binaries from the same source revision. On Linux
+or macOS, install Git, Make, Rust, a C compiler and Go 1.27.4 or newer.
+The standard gateway without the helper still builds with Rust and a
+C compiler alone.
 
 ```sh
+git clone https://github.com/animamechanica/zato.git
+cd zato
+cargo build --release --locked
 make tailnet
-install -m 755 target/release/zato-tailnet "${CARGO_HOME:-$HOME/.cargo}/bin/zato-tailnet"
 ```
+
+For a new instance, run the following from the checkout. Run `init` only
+once. If you already have a gateway, keep its existing state and skip this
+step.
+
+```sh
+./target/release/zato init "$HOME/zato-state"
+./target/release/zato start "$HOME/zato-state"
+```
+
+### Register the device
+
+1. Sign in to the local console at `http://127.0.0.1:9091` with the
+   operator key from `$HOME/zato-state/operator.key` for the example above.
+   Open **System → Network**. Choose a unique device
+   name, for example `zato`.
+2. Select **Tailscale** or select **Headscale or another server** and
+   enter the control server's HTTPS URL, such as `https://vpn.example.com`.
+   Other self-hosted coordinators must implement the Tailscale control
+   protocol. The URL points to the coordinator, not a model server.
+3. Keep **API** enabled for apps. Enable **Console** only if you want
+   remote administration. Leave **HTTPS** on. For a tagged device, choose
+   tags allowed by the network policy under **Advanced**.
+4. Choose **Connect** and follow the sign-in link. For unattended setup,
+   provide a one-time registration key before connecting. Approve the
+   device on the coordinator if requested. This key is only for joining
+   the network. Continue to issue ZATO client keys for model access.
+5. Once connected, copy the API address shown in the console. For example,
+   use `https://zato.example.com/v1` as the OpenAI base URL and
+   `https://zato.example.com/` for the console. Both use port 443 and
+   keep separate credentials. Use the actual DNS name of your device.
+
+### HTTPS and permissions
+
+Enable MagicDNS and node certificates on the control server.
+On Headscale, configure a DNS provider that supports node certificates.
+With [acme-dns](https://headscale.net/development/ref/dns/#acme-dns),
+register each device name separately and publish its challenge CNAME.
+Public certificate issuance can disclose the hostname. Issuing a certificate
+does not publish the gateway on the public internet.
+
+| Port inside the tailnet | Access |
+|---|---|
+| 443 | HTTPS client API by default. The optional console and admin API share this port. |
+| 80 | Explicit HTTP mode for the client API only, replaces 443 |
+
+Use the network policy to restrict who can reach the device. ZATO checks
+keys, direct peer allowlists and guest exclusions using the original peer
+IP. It ignores client-supplied forwarding headers on this connection.
+Enabling the device leaves existing host listeners and upstream routes alone.
+
+Test from a second device. Without a key, expect 401 at each enabled
+API route (`/v1/models`, `/admin/v1/status`) and 404 at disabled routes.
+With a client key, verify the expected model list and check that
+`/admin/v1/status` still returns 401.
+
+### Existing installations and upgrades
 
 For other installations, put the helper next to the executable that starts
 the gateway, or set `ZATO_TAILNET_BIN` to an absolute path. Keep executables
@@ -243,31 +312,26 @@ Unix socket paths. Keep the directory out of version control and public
 backups. It contains machine keys, separate by control URL. Do not copy
 live identities between hosts. Grant the UI access only to trusted operators.
 
-| Port inside the tailnet | Access |
-|---|---|
-| 443 | HTTPS client API by default. The optional console and admin API share this port. |
-| 80 | Explicit HTTP mode for the client API only, replaces 443 |
-
-Enable the API, console or both. When both are enabled, clients use
-`https://zato.example.com/v1` and operators open `https://zato.example.com/`.
-The console requires an operator key. ZATO checks keys, direct
-peer allowlists and guest exclusions using the original peer IP. No
-forwarded address from a remote client is trusted on this connection.
-Changing these settings leaves existing host listeners and upstream
-routes alone. Disconnecting closes the tailnet streams immediately.
 Keep an independent management route when reconfiguring the device.
+Disconnect closes tailnet streams immediately and preserves the device
+identity. Forget removes the local identity for this coordinator. Revoke
+the old device on the coordinator to remove its network access.
 
-For HTTPS, enable MagicDNS and node certificates on the control server.
-Headscale needs a version and DNS provider that support node certificates.
-With acme-dns, register the new hostname and delegate its challenge record.
-Public certificate issuance can disclose the hostname. For deployments
-without certificate support, HTTP must be explicitly selected for the API.
-The console always requires HTTPS on the standalone device.
+### Troubleshoot the connection
 
-See [device control and login](AGENT_API.md#tailnet). Test using a second
-device. Without a key, expect 401 at each enabled API route (`/v1/models`,
-`/admin/v1/status`) and 404 at disabled routes. Test an authorized stream
-across a worker upgrade.
+Check [device status](AGENT_API.md#tailnet) from the local console or API.
+
+| State | What to check |
+|---|---|
+| `not_installed` | Check the helper path, execute permissions and gateway version. Restart the launcher after installing the helper. |
+| `unavailable` | Check the helper process, state directory owner and control socket. |
+| `login` or `approval` | Complete sign-in or approve the device on the coordinator. |
+| `no_certificate` | Verify MagicDNS and certificate support for this device name. |
+| `certificate_failed` | Check the challenge record in public DNS and the coordinator's DNS provider. The helper retries after five minutes. |
+
+If HTTPS is unavailable, the helper keeps the listener closed. The
+console always requires HTTPS. You can explicitly opt into HTTP for
+API-only use inside the private network.
 
 ## Quotas and schedules
 

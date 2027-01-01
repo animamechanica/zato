@@ -16,6 +16,8 @@ existing gateway and its state if one is already configured.
 - [Connect a model](docs/AGENT_API.md#connect) or
   [update a node and its key](docs/AGENT_API.md#node-settings).
 - [Connect another ZATO](docs/AGENT_API.md#peer) with a gateway key.
+- [Join Tailscale or Headscale](docs/AGENT_OPS.md#tailnet) with a separate
+  device identity and [manage the connection](docs/AGENT_API.md#tailnet).
 - [Grant, restrict or revoke access](docs/AGENT_API.md#keys).
 - [Diagnose failures](docs/AGENT_API.md#errors) or
   [investigate latency](docs/AGENT_API.md#stats).

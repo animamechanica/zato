@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from urllib.parse import urldefrag
+from urllib.parse import urldefrag, urlsplit
 
 from connect import Provider, models
 from core import ADMIN, MODELS, call
@@ -18,6 +18,10 @@ def links(root):
     for path in [root / "llms.txt", *(root / "docs").glob("AGENT*.md")]:
         text = path.read_text()
         for link in re.findall(r"\]\(([^)]+)\)", text):
+            url = urlsplit(link)
+            if url.scheme or url.netloc:
+                assert url.scheme == "https" and url.hostname and url.username is None, (path, link)
+                continue
             name, anchor = urldefrag(link)
             target = path.parent / name if name else path
             assert target.is_file(), (path, link)
